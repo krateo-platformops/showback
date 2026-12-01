@@ -1,0 +1,28 @@
+[
+  {
+    "org": "org-a",
+    "tenant": "tenant-1",
+    "service": "compute",
+    "resourceId": "vm-42",
+    "metric": "cpu_core_hours",
+    "quantity": 4,
+    "unit": "core-hour",
+    "windowStart": "2026-01-10T10:00:00Z",
+    "windowEnd": "2026-01-10T11:00:00Z",
+    "tags": {
+      "project": "alpha",
+      "environment": "prod"
+    }
+  },
+  {
+    "org": "org-a",
+    "tenant": "tenant-1",
+    "service": "storage",
+    "resourceId": "vol-7",
+    "metric": "block_gb_hours",
+    "quantity": 100,
+    "unit": "GiB-hour",
+    "windowStart": "2026-01-10T10:00:00Z",
+    "windowEnd": "2026-01-10T11:00:00Z"
+  }
+]

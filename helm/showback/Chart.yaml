@@ -1,0 +1,19 @@
+apiVersion: v2
+name: showback
+description: >-
+  Agnostic showback/rating engine over ClickHouse: contract-emitted usage
+  records x versioned price lists, rated inside ClickHouse and served to
+  Krateo dashboards.
+type: application
+version: CHART_VERSION
+appVersion: "CHART_VERSION"
+home: https://github.com/krateo-platformops/showback
+# Where this chart's appVersion is tagged. The installer's pin gate resolves a pin by matching
+# appVersion against tags in these repos; without it the pin is unresolvable and refused.
+sources:
+  - https://github.com/krateo-platformops/showback
+keywords:
+  - krateo
+  - showback
+  - finops
+  - clickhouse

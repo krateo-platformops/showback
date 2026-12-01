@@ -1,0 +1,46 @@
+replicaCount: 1
+
+image:
+  repository: ghcr.io/krateo-platformops/showback
+  tag: "CHART_VERSION"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  # Create a dedicated ServiceAccount for the deployment.
+  create: true
+  # Override the generated ServiceAccount name ("" = chart fullname).
+  name: ""
+
+service:
+  type: ClusterIP
+  port: 8080
+
+clickhouse:
+  # ClickHouse native-protocol address (host:port).
+  address: clickhouse.observability.svc:9000
+  # Database created/migrated at startup (when migrate is true).
+  database: showback
+  username: default
+  # Inline password: rendered into a chart-managed Secret. Prefer
+  # existingSecret in real deployments.
+  password: ""
+  # Name of a pre-existing Secret holding the ClickHouse password. Takes
+  # precedence over .password.
+  existingSecret: ""
+  # Key inside the (existing or chart-managed) Secret.
+  existingSecretKey: password
+
+# Apply the embedded ClickHouse DDL at startup (idempotent).
+migrate: true
+
+resources: {}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

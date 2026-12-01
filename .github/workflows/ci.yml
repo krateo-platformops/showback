@@ -1,0 +1,78 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: go build ./...
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+      # Chart.yaml and values.yaml carry the CHART_VERSION placeholder; release-tag.yaml stamps
+      # the real version from the tag. helm lint rejects a non-semver version, so CI stamps a
+      # throwaway one into the working copy first.
+      - name: Stamp a CI version
+        run: sed -i 's/CHART_VERSION/0.0.0-ci/g' helm/showback/Chart.yaml helm/showback/values.yaml
+      - name: No hand-maintained version left
+        run: |
+          set -euo pipefail
+          git diff --quiet -- helm/showback/Chart.yaml && { echo "::error::Chart.yaml has no CHART_VERSION placeholder"; exit 1; } || true
+          git diff --quiet -- helm/showback/values.yaml && { echo "::error::values.yaml image tag is not the CHART_VERSION placeholder"; exit 1; } || true
+      - name: Lint chart
+        run: helm lint helm/showback
+      - name: Template chart
+        run: helm template test helm/showback > /dev/null
+
+  # The release pipeline's smoke test, run on every PR without pushing, so it is proven
+  # before any tag rather than for the first time on a release.
+  image-smoke:
+    runs-on: ubuntu-latest
+    services:
+      clickhouse:
+        # The ClickHouse the Krateo platform ships (krateo-observability clickstack). showback's
+        # DDL uses refreshable materialized views, GA since 24.10. Testing against an older
+        # server fails the migration ("experimental"), which says nothing about the platform.
+        image: clickhouse/clickhouse-server:26.8-alpine
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: "1"
+        ports:
+          - 9000:9000
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 5s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: showback:ci
+          provenance: false
+      - name: Smoke test against ClickHouse
+        run: hack/smoke.sh showback:ci

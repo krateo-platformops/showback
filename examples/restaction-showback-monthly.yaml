@@ -1,0 +1,30 @@
+# Sample snowplow RESTAction reading monthly showback from the engine.
+# Widgets (tables/charts) can bind to the `items` array it returns.
+#
+# Per-tag semantics: every tag_key is a COMPLETE partitioning of total spend —
+# a usage record with N tag keys appears once under each of its N keys, so
+# summing rows across DIFFERENT tagKey values multiplies cost by N.
+# Always pin a single tagKey per widget (as below). If you query tagKey=*
+# (all keys at once), the widget MUST group by .tagKey and never total the
+# flat list.
+---
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: showback-monthly-by-project
+  namespace: krateo-system
+spec:
+  api:
+  - name: showback
+    continueOnError: true
+    errorKey: showbackError
+    endpointRef:
+      name: showback-endpoint
+      namespace: krateo-system
+    # One tag key pinned: these rows sum to the true total (for usage carrying
+    # this key; use tagKey=untagged for the null bucket).
+    path: ${ "/v1/showback?granularity=monthly&tagKey=project" }
+  filter: |
+    {
+      "items": .showback.items
+    }
