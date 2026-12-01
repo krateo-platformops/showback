@@ -1,0 +1,86 @@
+# Build and publish the showback image on a bare-semver tag.
+#
+# Fires on the SAME tag as release-tag.yaml, so the chart version and the image tag are one
+# number by construction.
+#
+# The image is then run against a real ClickHouse before the release counts as good:
+# showback migrates its schema at startup, and the usage_records table it creates is the
+# contract other components write into (e.g. the OpenStack blueprint's usage emitter). An
+# image that pushes but cannot migrate would fail at install time instead of here.
+
+name: release-image
+
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/showback
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    services:
+      clickhouse:
+        # The ClickHouse the Krateo platform ships (krateo-observability clickstack). showback's
+        # DDL uses refreshable materialized views, GA since 24.10. Testing against an older
+        # server fails the migration ("experimental"), which says nothing about the platform.
+        image: clickhouse/clickhouse-server:26.8-alpine
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: "1"
+        ports:
+          - 9000:9000
+          - 8123:8123
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 5s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "VERSION=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=0.0.0-dev" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}:${{ env.VERSION }}
+          provenance: false
+
+      - name: Smoke test against ClickHouse (migrate, readyz, usage_records)
+        run: hack/smoke.sh "${IMAGE}:${VERSION}"
+
+      - name: Push
+        run: docker push "${IMAGE}:${VERSION}"
+
+      - name: Report anonymous pullability
+        run: |
+          # GHCR creates new packages PRIVATE. Clusters pull without credentials, so a private
+          # package fails at install exactly like a missing one. This step REPORTS and never
+          # fails the release.
+          repo="${{ github.repository_owner }}/showback"
+          tok=$(curl -sSL "https://ghcr.io/token?scope=repository:${repo}:pull" 2>/dev/null | sed -n 's/.*"token":"\([^"]*\)".*/\1/p' || true)
+          code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${tok}" \
+                 -H "Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.manifest.v1+json" \
+                 "https://ghcr.io/v2/${repo}/manifests/${VERSION}" || true)
+          if [ "$code" = "200" ]; then echo "anonymous pull OK"; else
+            echo "::warning::${IMAGE}:${VERSION} is not anonymously pullable (HTTP ${code}); set the package's visibility before clusters can pull it"; fi

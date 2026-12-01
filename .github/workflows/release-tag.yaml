@@ -1,0 +1,68 @@
+# Publish the chart on a bare-semver tag.
+#
+# Charts live at helm/<chart-name>/, release tags are bare semver, and every version in the
+# repo is stamped from the tag rather than hand-maintained (Chart.yaml version and
+# appVersion, and the image tag in values.yaml). Before this pipeline, showback had never
+# been released: nothing could install it without a local build (showback#7).
+
+name: release-tag
+
+on:
+  push:
+    tags:
+      - "[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  OCI_REPO: oci://ghcr.io/${{ github.repository_owner }}/charts
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Resolve version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "VERSION=${GITHUB_REF_NAME}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=0.0.0-dev" >> "$GITHUB_ENV"
+          fi
+
+      # krateo-blueprints/charts PUBLISHING.md rule 14: charts are pushed through the organisation's chart-push
+      # action, whose push.sh retries GHCR's tag read-after-write race (and only that) onto the same digest. Locate
+      # mode: it outputs push.sh's path, and the next step runs it once per chart.
+      - name: Locate the shared chart push
+        id: chart-push
+        uses: krateo-platformops/.github/.github/actions/chart-push@3ff640fd0dbef64c29b7a63a88b98da7f99e8052 # 1.0.1
+
+      - name: Stamp, package and push
+        env:
+          CHART_PUSH: ${{ steps.chart-push.outputs.path }}
+          # push.sh reads the manifest back with these, after the registry login above.
+          REGISTRY_USERNAME: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir=helm/showback
+          name=$(grep -E '^name:' "$dir/Chart.yaml" | head -1 | awk '{print $2}')
+          [ "$name" = "$(basename "$dir")" ] || { echo "::error::chart name '$name' != directory"; exit 1; }
+          sed -i "s/CHART_VERSION/${VERSION}/g" "$dir/Chart.yaml" "$dir/values.yaml"
+          if grep -rq CHART_VERSION "$dir/Chart.yaml" "$dir/values.yaml"; then
+            echo "::error::CHART_VERSION left unstamped"; exit 1
+          fi
+          mkdir -p /tmp/pkg
+          helm package "$dir" --version "${VERSION}" --app-version "${VERSION}" --destination /tmp/pkg
+          bash "${CHART_PUSH}" "/tmp/pkg/${name}-${VERSION}.tgz" "${OCI_REPO}"
+          echo "pushed ${name}:${VERSION}"

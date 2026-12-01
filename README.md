@@ -1,2 +1,148 @@
 # showback
-Krateo showback/rating engine over ClickHouse (usage x versioned price lists)
+
+Agnostic showback/rating engine over ClickHouse: contract-emitted usage
+records x versioned price lists, applied identically to every service.
+
+The engine is a **generic mechanism**. Actual tariffs, service names and
+metrics are external configuration owned by whoever assembles a platform on
+top of it — this repo only ships placeholder examples.
+
+## How it works
+
+All rating happens **inside ClickHouse** (the same data plane already used
+for observability); the Go service is a thin ingest/query layer plus
+schema migration.
+
+```
+UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, dedup by record_id)
+                                    │  (insert-time materialized view + range
+                                    │   dictionary over the versioned price_list:
+                                    │   temporal join on window_start)
+                                    ▼
+                             showback_records (ReplacingMergeTree; rated=0 ⇒ showback_unrated)
+                                    │  refreshable MVs: periodic full recompute
+                                    │  over showback_records FINAL, atomic swap
+                                    ├──▶ showback_daily ──────▶ showback_monthly (view)
+                                    └──▶ showback_daily_by_tag ▶ showback_monthly_by_tag (view)
+                                         (tags map exploded; untagged = '' null bucket)
+```
+
+- **Versioned price list** (`ddl/002`): one row per `(service, metric,
+  valid_from)` validity period with **half-open** `[valid_from, valid_to)`
+  semantics — a period ends exactly where the next one starts. A price change
+  never mutates history: the open period is closed and a new period row is
+  inserted. The `price_periods` view (`ddl/003`) deduplicates (`FINAL`) and
+  exposes `valid_to - 1s` as the inclusive upper bound, because
+  `RANGE_HASHED` dictionaries match ranges inclusively; the
+  `COMPLEX_KEY_RANGE_HASHED` dictionary (`ddl/004`,
+  `range_lookup_strategy 'max'`) then rates a window starting exactly at a
+  change instant at the **new** price (boundaries at second granularity).
+- **Rating** (`ddl/006`): a materialized view rates every inserted usage
+  record with `dictGet(..., window_start)` — the price valid **in the usage
+  period**, so historization holds across price changes. Usage with **no
+  covering price period is never silently zero-rated**: it is written with
+  `rated = 0` and `cost = NULL`, excluded from every rollup, and surfaced by
+  the `showback_unrated` dead-letter view (`ddl/007`) — fix the tariff gap,
+  then re-rate the window.
+- **Per-tag showback** (`ddl/010-011`): the `tags` map is exploded per
+  `(tag_key, tag_value)`; untagged usage lands in the `''` null bucket.
+  **Contract: each `tag_key` is a complete partitioning of total spend** (a
+  record with N tag keys appears under each of its N keys). Never sum rows
+  across different tag keys — pin one `tagKey` per widget, or group by it.
+- **Rollups** (`ddl/008-013`): the daily rollups are **refreshable
+  materialized views** (ClickHouse ≥ 24.12) — every refresh recomputes the
+  rollup from the **deduplicated** rated table (`FROM showback_records
+  FINAL`) and atomically swaps it in. This makes re-delivery of a
+  `recordId` idempotent end-to-end: an insert-time incremental rollup would
+  sum the duplicate before the ReplacingMergeTree collapses it, permanently
+  double-counting. Trade-off: rollups lag ingest by at most the refresh
+  interval (5 min); `showback_records` stays near-real-time. Monthly rollups
+  are plain views over daily.
+- **Re-rating**: `POST /v1/admin/rerate?from=&to=` re-feeds deduplicated raw
+  usage through the rating MV (newer `rated_at` supersedes), collapses
+  superseded rows (`OPTIMIZE ... FINAL`), then forces and awaits an
+  out-of-schedule rollup refresh — rollups are consistent when the call
+  returns, with no DELETE mutations anywhere.
+
+## API
+
+| Method | Path | Description |
+|---|---|---|
+| `POST` | `/v1/usage` | Ingest UsageRecords (object or array). Idempotent: `recordId` defaults to a deterministic hash of the usage window. |
+| `POST` | `/v1/pricelists` | Upsert price periods; closes overlapping open periods, reloads the dictionary. |
+| `GET` | `/v1/pricelists` | List price periods. |
+| `GET` | `/v1/showback` | Query rollups. Params: `org`, `tenant`, `service`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). |
+| `POST` | `/v1/admin/rerate` | Recompute a window (`from`, `to` required). |
+| `GET` | `/healthz`, `/readyz` | Probes. |
+
+Snowplow widgets consume `GET /v1/showback` through a `RESTAction`
+(see `examples/restaction-showback-monthly.yaml`).
+
+The engine has no authentication and filters only by the parameters a query names. Whoever
+can reach the API, or call a RESTAction pointing at it, sees what that query returns: pin
+`tenant` (and `org`) in the RESTAction for each audience, and restrict who can reach the
+Service.
+
+### Price list format
+
+`POST /v1/pricelists` takes one price entry or an array of them. Unknown fields are
+rejected (`400`), so a misspelt field cannot load as a zero price.
+
+| Field | Required | Meaning |
+|---|---|---|
+| `priceListId` | yes | Which price list version this period belongs to. |
+| `service`, `metric` | yes | The usage this price rates: matched exactly against `UsageRecord.service` and `.metric`. |
+| `unit` | yes | Free text, stored and listed, never used in rating. Write it as what one `unitPrice` buys. |
+| `unitPrice` | yes | `>= 0`. Each usage record costs `quantity × unitPrice`: the price is per record, so for a metric sampled every 5 minutes it is the price of one unit held for 5 minutes. |
+| `currency` | no | Default `EUR`. Rollups are per currency. |
+| `validFrom` | yes | RFC3339. The period is half-open, `[validFrom, validTo)`. |
+| `validTo` | no | RFC3339, after `validFrom`. Omitted means open-ended. |
+
+Posting a period whose `validFrom` falls inside an open period of the same
+`(service, metric)` closes that one at the new `validFrom`. Posting an existing
+`(service, metric, validFrom)` again replaces it, including its `validTo`: to make
+re-posting a whole price history idempotent, give every period but the last its `validTo`.
+
+## Run
+
+```sh
+export CLICKHOUSE_ADDR=localhost:9000     # native protocol
+export CLICKHOUSE_DATABASE=showback
+go run .                                  # migrates schema, listens on :8080
+
+# seed a placeholder price list (real tariffs are external input)
+curl -X POST localhost:8080/v1/pricelists -d @examples/pricelist-placeholder.json
+curl -X POST localhost:8080/v1/usage      -d @examples/usage-record.json
+# rollups refresh every 5 min; force one immediately with a no-op rerate,
+# then query a single tag key (see the per-tag contract above)
+curl 'localhost:8080/v1/showback?granularity=daily&tagKey=project'
+```
+
+Requires **ClickHouse ≥ 24.12** (refreshable materialized views).
+
+## Deploy
+
+Helm chart in `chart/showback` (values validated by
+`values.schema.json`):
+
+```sh
+helm install showback chart/showback \
+  --set clickhouse.address=clickhouse.observability.svc:9000
+```
+
+## Configuration
+
+| Env | Default | Description |
+|---|---|---|
+| `CLICKHOUSE_ADDR` | `localhost:9000` | ClickHouse native address |
+| `CLICKHOUSE_DATABASE` | `showback` | Database (created on migrate) |
+| `CLICKHOUSE_USERNAME` | `default` | User |
+| `CLICKHOUSE_PASSWORD` | — | Password (Secret-mounted in the chart) |
+| `MIGRATE` | `true` | Apply embedded DDL at startup |
+| `PORT` | `8080` | HTTP port |
+
+Notes: quantities/costs are `Float64` (showback, not billing-grade
+accounting). The price dictionary source assumes the engine's ClickHouse
+user can read `price_periods`/`price_list` locally. Watch the
+`showback_unrated` view for usage no price period covers (tariff gaps):
+add the missing period, then `POST /v1/admin/rerate` for the window.
