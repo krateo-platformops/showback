@@ -68,7 +68,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/v1/usage` | Ingest UsageRecords (object or array). Idempotent: `recordId` defaults to a deterministic hash of the usage window. |
+| `POST` | `/v1/usage` | Ingest UsageRecords (object or array). Idempotent: `recordId` defaults to a deterministic hash of the usage window **and its source** (`source`, org, tenant, blueprint, resource, metric, window start), so two sources never collide on one window. |
 | `POST` | `/v1/pricelists` | Upsert price periods; closes overlapping open periods, reloads the dictionary. |
 | `GET` | `/v1/pricelists` | List price periods. |
 | `GET` | `/v1/showback` | Query rollups. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). |
@@ -85,6 +85,14 @@ engine filters only by the parameters a query names. Whoever
 can reach the API, or call a RESTAction pointing at it, sees what that query returns: pin
 `tenant` (and `org`) in the RESTAction for each audience, and restrict who can reach the
 Service.
+
+### Reserved blueprint names
+
+Blueprint names starting with `_` are reserved for platform use: `_platform` and `_unattributed`
+(host metering that belongs to no blueprint) and `_gateway` (LLM gateway spend). A Helm chart name
+cannot start with `_`, so these never collide with a real blueprint. showback does not enforce this:
+validation is unchanged (an empty blueprint is rejected, any other value is accepted), so the
+convention is the producers' to keep.
 
 ### Raw usage sum
 

@@ -2,8 +2,19 @@
 
 ## Unreleased
 
+### Breaking
+
+- The default `recordId` now includes the record's source: it is a hash of `(source, org, tenant,
+  blueprint, resourceId, metric, windowStart)`, so two sources can never collide on one window. A
+  re-send from one source is still the same record. Ids of rows written before 0.4.0 differ from the
+  ids the same records get now, so such rows will not deduplicate against new ones (no estate has
+  showback tables today; one that does should re-send nothing across the upgrade). A producer that
+  computes the id itself must put the source first.
+
 ### Added
 
+- Blueprint names starting with `_` are documented as reserved for platform use (`_platform`,
+  `_unattributed`, `_gateway`); validation is unchanged.
 - `GET /v1/usage/sum?tenant=&metric=&from=&to=[&source=]`: the exact total of raw usage over a
   range, independent of pricing, as `{tenant, metric, source, from, to, quantity, unit, records}`.
   It reads `usage_records` with `FINAL` (a window delivered again counts once, its newest version),
