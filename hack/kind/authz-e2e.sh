@@ -33,7 +33,7 @@ KCFG="$WORK/kind.kubeconfig"
 PASS=0 FAIL=0
 pass() { PASS=$((PASS + 1)); echo "PASS  $*"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL  $*"; }
-diag() { k -n $NS get pods -o wide; k -n $NS describe pods -l app.kubernetes.io/name=showback | tail -40; k -n $NS logs deploy/sb-showback --tail=30; }
+diag() { k -n $NS get pods -o wide; k -n $NS describe pods -l app.kubernetes.io/name=showback | tail -40; k -n $NS logs deploy/sb-showback --tail=30; echo '-- clickhouse'; k -n $NS logs deploy/clickhouse --previous --tail=30 2>&1 | grep -v -i password; }
 step() { echo; echo "== $*"; }
 k() { kubectl --kubeconfig "$KCFG" --context "kind-$CLUSTER" "$@"; }
 
