@@ -9,6 +9,12 @@
 # Callers are pods with a projected token (audience showback, 3600 s). The token is read inside
 # the pod by curl and never printed.
 #
+# ClickHouse runs WITHOUT a `default` user (hack/clickhouse/users-d.sh), and showback connects as
+# showback_app, whose only privileges are hack/clickhouse/grants.sql: the price dictionary must
+# price with showback's own credentials, and the raw usage sum (GET /v1/usage/sum) must answer
+# exactly: its reader is allowed its metric, denied another, 401 without a token; a re-sent
+# window counts once and unpriced usage counts.
+#
 # Proves: no token / garbage / a token for another audience -> 401; a mapped ServiceAccount
 # writes its own source (202, rows land) and not another (403, nothing stored), also for a
 # mixed batch and for a record without a source; an unmapped ServiceAccount -> 403; admin
@@ -57,6 +63,14 @@ docker cp "$WORK/showback" "$NODE:/opt/showback/showback" >/dev/null && docker e
 
 step "1. ClickHouse, ServiceAccounts, showback from the chart"
 k create ns $NS >/dev/null
+# ClickHouse without a default user: an admin for this harness, and showback_app with exactly the
+# documented grants. The passwords are random, live in a Secret / ConfigMap of this throwaway
+# cluster, and are never printed.
+ADMIN_PW=$(openssl rand -hex 16); APP_PW=$(openssl rand -hex 16)
+bash "$ROOT/hack/clickhouse/users-d.sh" "$ADMIN_PW" "$APP_PW" >"$WORK/users.xml"
+k -n $NS create configmap ch-users --from-file=users.xml="$WORK/users.xml" >/dev/null
+rm -f "$WORK/users.xml"
+k -n $NS create secret generic ch-admin --from-literal=pw="$ADMIN_PW" >/dev/null
 k -n $NS apply -f - >/dev/null <<'YAML'
 apiVersion: apps/v1
 kind: Deployment
@@ -70,8 +84,15 @@ spec:
       containers:
         - name: clickhouse
           image: clickhouse/clickhouse-server:26.8-alpine
-          env: [{name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}]
+          env:
+            - {name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}
+            - name: ADMIN_PW
+              valueFrom: {secretKeyRef: {name: ch-admin, key: pw}}
           ports: [{containerPort: 9000}]
+          volumeMounts: [{name: users, mountPath: /etc/clickhouse-server/users.d, readOnly: true}]
+      volumes:
+        - name: users
+          configMap: {name: ch-users}
 ---
 apiVersion: v1
 kind: Service
@@ -80,12 +101,14 @@ spec:
   selector: {app: clickhouse}
   ports: [{port: 9000}]
 YAML
-for sa in collector intruder ops; do k -n $NS create sa $sa >/dev/null; done
+for sa in collector intruder ops reaper; do k -n $NS create sa $sa >/dev/null; done
 P="system:serviceaccount:$NS"
 WRITERS='[{"user":"'$P':collector","sources":["cmp-usage-collector"]},{"user":"'$P':ops","admin":true}]'
+READERS='[{"user":"'$P':reaper","metrics":["llm_cost_usd"]}]'
 CHART=$(mktemp -d)
 cp -r "$ROOT/helm/showback" "$CHART/" && sed -i.bak 's/CHART_VERSION/0.0.0-e2e/g' "$CHART/showback/Chart.yaml" "$CHART/showback/values.yaml"
-render() { helm template sb "$CHART/showback" -n $NS --set clickhouse.address=clickhouse.$NS.svc:9000 --set-json "auth.writers=$WRITERS" "$@"; }
+render() { helm template sb "$CHART/showback" -n $NS --set clickhouse.address=clickhouse.$NS.svc:9000 --set-json "auth.writers=$WRITERS" --set-json "auth.readers=$READERS" \
+  --set clickhouse.username=showback_app --set clickhouse.password="$APP_PW" "$@"; }
 render --show-only templates/serviceaccount.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/auth-delegator.yaml | k apply -f - >/dev/null && pass "chart's ServiceAccount + auth-delegator binding applied"
 render --show-only templates/deployment.yaml | k -n $NS apply -f - >/dev/null
@@ -120,8 +143,8 @@ spec:
           - serviceAccountToken: {audience: showback, expirationSeconds: 3600, path: token}
 YAML
 }
-caller collector collector; caller intruder intruder; caller ops ops
-for p in collector intruder ops; do k -n $NS wait --for=condition=Ready pod/$p --timeout=300s >/dev/null || fail "pod $p"; done
+caller collector collector; caller intruder intruder; caller ops ops; caller reaper reaper
+for p in collector intruder ops reaper; do k -n $NS wait --for=condition=Ready pod/$p --timeout=300s >/dev/null || fail "pod $p"; done
 
 URL=http://sb-showback.$NS.svc:8080
 # post <pod> <path> <tokenfile|none|garbage> <body>  -> prints the HTTP code only
@@ -136,7 +159,8 @@ post() {
 }
 rec() { printf '{"org":"o","tenant":"t","blueprint":"b","resourceId":"%s","metric":"m","quantity":1,"unit":"u","windowStart":"2026-01-01T00:00:00Z","windowEnd":"2026-01-01T01:00:00Z"%s}' "$1" "${2:+,\"source\":\"$2\"}"; }
 want() { [ "$2" = "$3" ] && pass "$1 -> $2" || fail "$1: got $2, want $3"; }
-CH() { k -n $NS exec deploy/clickhouse -- clickhouse-client -q "$1"; }
+# The harness reads ClickHouse as `admin` (there is no default user); the password stays in the pod.
+CH() { k -n $NS exec deploy/clickhouse -- sh -c 'clickhouse-client --user admin --password "$ADMIN_PW" -q "$0"' "$1"; }
 TOK=/var/run/showback/token
 SATOK=/var/run/secrets/kubernetes.io/serviceaccount/token # audience: the API server, not showback
 
@@ -165,6 +189,35 @@ want "ops rerates"                      "$(post ops '/v1/admin/rerate?from=2026-
 want "ops cannot write usage"           "$(post ops /v1/usage $TOK "[$(rec ops1 cmp-usage-collector)]")" 403
 PRICE='{"priceListId":"p","blueprint":"b","metric":"m","unit":"u","unitPrice":0.05,"validFrom":"2026-01-01T00:00:00Z"}'
 want "ops loads a price"                "$(post ops /v1/pricelists $TOK "$PRICE")" 202
+
+step "5b. the price dictionary prices with showback's own credentials (no default user exists)"
+want "ops rerates after the price"      "$(post ops '/v1/admin/rerate?from=2026-01-01&to=2026-01-02' $TOK '')" 202
+n=$(CH "SELECT count() FROM showback.showback_records FINAL WHERE resource_id = 'own1' AND rated = 1" 2>&1)
+want "the usage is priced (dictGet works)" "$n" 1
+n=$(CH "SELECT toString(round(cost, 6)) FROM showback.showback_records FINAL WHERE resource_id = 'own1'" 2>&1)
+want "...at the loaded price"            "$n" 0.05
+if k -n $NS exec deploy/clickhouse -- clickhouse-client -q 'SELECT 1' >/dev/null 2>&1; then fail "the default user is open"; else pass "the default user is closed"; fi
+
+step "5c. raw usage sum (GET /v1/usage/sum)"
+# llm_cost_usd has NO price: unpriced usage must still be counted.
+recx() { printf '{"org":"o","tenant":"%s","blueprint":"b","resourceId":"%s","metric":"%s","quantity":%s,"unit":"usd","windowStart":"%s","windowEnd":"%s","source":"cmp-usage-collector"}' "$1" "$2" "$3" "$4" "$5" "$6"; }
+H1=2026-01-01T00:00:00Z; H2=2026-01-01T01:00:00Z; H3=2026-01-01T02:00:00Z; H24=2026-01-01T23:00:00Z; D2=2026-01-02T00:00:00Z; D2E=2026-01-02T01:00:00Z
+seed="[$(recx sumt s1 llm_cost_usd 0.25 $H1 $H2),$(recx sumt s2 llm_cost_usd 0.5 $H2 $H3),$(recx sumt s3 llm_cost_usd 1.25 $H24 $D2),$(recx sumt s4 llm_cost_usd 4 $D2 $D2E),$(recx other s5 llm_cost_usd 64 $H1 $H2),$(recx sumt s6 tokens 32 $H1 $H2)]"
+want "seed usage (unpriced metric)"     "$(post collector /v1/usage $TOK "$seed")" 202
+want "re-send one window (same record)" "$(post collector /v1/usage $TOK "[$(recx sumt s2 llm_cost_usd 0.5 $H2 $H3)]")" 202
+SUMQ="$URL/v1/usage/sum?tenant=sumt&metric=llm_cost_usd&source=cmp-usage-collector&from=$H1&to=$D2"
+get() { # get <pod> <url> [token-file]: body and status on the last line
+  local hdr=""; [ -n "${3:-}" ] && hdr='-H "Authorization: Bearer $(cat '$3')"'
+  k -n $NS exec "$1" -- sh -c "curl -s -w '\n%{http_code}' $hdr '$2'"; }
+out=$(get reaper "$SUMQ" $TOK); code=${out##*$'\n'}; body=${out%$'\n'*}
+want "the reader gets its metric"       "$code" 200
+case "$body" in *'"quantity":2,'*'"records":3'*) pass "sum = 0.25 + 0.5 + 1.25 = 2 over 3 records (re-sent window once, unpriced counted, [from,to))";; *) fail "sum body: $body";; esac
+n=$(CH "SELECT toString(sum(quantity)) FROM showback.usage_records FINAL WHERE tenant='sumt' AND metric='llm_cost_usd' AND window_start >= '2026-01-01 00:00:00' AND window_start < '2026-01-02 00:00:00'" 2>&1)
+want "...equal to ClickHouse itself"    "$n" 2
+want "the reader is denied another metric" "$(get reaper "$URL/v1/usage/sum?tenant=sumt&metric=tokens&from=$H1&to=$D2" $TOK | tail -1)" 403
+want "no token on the sum"              "$(get reaper "$SUMQ" | tail -1)" 401
+want "a writer is not a reader"         "$(get collector "$SUMQ" $TOK | tail -1)" 403
+want "invalid range is 400"             "$(get reaper "$URL/v1/usage/sum?tenant=sumt&metric=llm_cost_usd&from=$D2&to=$H1" $TOK | tail -1)" 400
 
 step "6. reads are unchanged"
 want "GET /v1/showback without a token" "$(k -n $NS exec collector -- curl -s -o /dev/null -w '%{http_code}' "$URL/v1/showback")" 200
