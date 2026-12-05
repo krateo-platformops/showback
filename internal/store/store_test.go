@@ -192,3 +192,51 @@ func TestDDLHasNoServiceColumn(t *testing.T) {
 		}
 	}
 }
+
+// The price dictionary reads price_periods through its own connection, so its source must carry
+// the credentials the app is configured with, escaped as a ClickHouse string literal.
+func TestStatementsWithDictionaryCredentials(t *testing.T) {
+	find := func(user, pass string) string {
+		stmts, err := StatementsWith("showback", user, pass)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range stmts {
+			if strings.Contains(s, "DICTIONARY") {
+				if strings.Contains(s, "{{source_auth}}") {
+					t.Errorf("unresolved token: %s", s)
+				}
+				return s
+			}
+		}
+		t.Fatal("no dictionary statement")
+		return ""
+	}
+	d := find("showback_app", "p'w\\x")
+	if !strings.Contains(d, `USER 'showback_app' PASSWORD 'p\'w\\x'`) {
+		t.Errorf("credentials not rendered and escaped: %s", d)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(strings.SplitN(d, "\n", 2)[0]), "--") && !strings.Contains(d, "CREATE OR REPLACE DICTIONARY") {
+		t.Error("the dictionary must be CREATE OR REPLACE so credentials reach an existing one")
+	}
+	// A password that looks like a token is not expanded.
+	if d := find("u", "{{database}}"); !strings.Contains(d, "PASSWORD '{{database}}'") {
+		t.Errorf("password was expanded: %s", d)
+	}
+	// Without credentials the source is unchanged.
+	if d := find("", ""); strings.Contains(d, "USER '") || strings.Contains(d, "PASSWORD '") {
+		t.Errorf("credentials rendered for an empty user: %s", d)
+	}
+}
+
+func TestRedactNeverLeaksThePassword(t *testing.T) {
+	s := &Store{pass: "s3cr'et"}
+	for _, in := range []string{"boom s3cr'et boom", `PASSWORD 's3cr\'et'`} {
+		if out := s.redact(in); strings.Contains(out, "s3cr") {
+			t.Errorf("%q -> %q", in, out)
+		}
+	}
+	if (&Store{}).redact("x") != "x" {
+		t.Error("no password: text unchanged")
+	}
+}

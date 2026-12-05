@@ -8,10 +8,15 @@
 -- slip in (e.g. a dictionary reload racing a period close), the period with
 -- the latest valid_from wins instead of silently resurrecting the old price.
 --
+-- The dictionary reads price_periods through its OWN connection, so it needs credentials: the
+-- ones showback itself is configured with (rendered into the SOURCE clause from the app config).
+-- Without them it reads as `default`, which breaks pricing on a ClickHouse that closes that user. CREATE OR REPLACE (not IF NOT EXISTS) so a changed user or a rotated
+-- password reaches an existing dictionary on the next start.
+--
 -- unit_price DEFAULT 0 is never used to rate: the rating MV (ddl/006) checks
 -- coverage via the price_list_id sentinel ('' = no period matched) and emits
 -- rated = 0 / NULL cost instead of a silent zero-rate.
-CREATE DICTIONARY IF NOT EXISTS {{database}}.price_dict
+CREATE OR REPLACE DICTIONARY {{database}}.price_dict
 (
     blueprint     String,
     metric        String,
@@ -22,7 +27,7 @@ CREATE DICTIONARY IF NOT EXISTS {{database}}.price_dict
     valid_to_incl DateTime
 )
 PRIMARY KEY blueprint, metric
-SOURCE(CLICKHOUSE(DB '{{database}}' TABLE 'price_periods'))
+SOURCE(CLICKHOUSE(DB '{{database}}' TABLE 'price_periods'{{source_auth}}))
 LIFETIME(MIN 30 MAX 90)
 LAYOUT(COMPLEX_KEY_RANGE_HASHED(RANGE_LOOKUP_STRATEGY 'max'))
 RANGE(MIN valid_from MAX valid_to_incl)

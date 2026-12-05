@@ -1,0 +1,210 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"testing"
+	"time"
+)
+
+func usage(id, tenant, metric, source, unit string, q float64, ws time.Time) UsageRecord {
+	r := UsageRecord{RecordID: id, Org: "o", Tenant: tenant, Blueprint: "b", ResourceID: id, Metric: metric, Quantity: q, Unit: unit,
+		WindowStart: ws, WindowEnd: ws.Add(time.Hour), Source: source}
+	return r
+}
+
+// The sum is exact over the deduplicated records, whatever the price list says: unpriced usage
+// counts, a re-delivered window counts once, the range is [from, to) on the window start.
+func TestUsageSum_Exact(t *testing.T) {
+	st := testStore(t, "sum")
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d := func(day, hour int) time.Time { return time.Date(2026, 3, day, hour, 0, 0, 0, time.UTC) }
+	// No price list at all: every record is unpriced.
+	recs := []UsageRecord{
+		usage("a1", "acme", "llm_cost_usd", "gateway", "usd", 0.25, d(1, 0)),
+		usage("a2", "acme", "llm_cost_usd", "gateway", "usd", 0.5, d(1, 1)),
+		usage("a3", "acme", "llm_cost_usd", "gateway", "usd", 1.25, d(1, 23)),
+		usage("a4", "acme", "llm_cost_usd", "gateway", "usd", 4, d(2, 0)),                   // at `to`: excluded
+		usage("a0", "acme", "llm_cost_usd", "gateway", "usd", 8, d(1, 0).Add(-time.Second)), // before `from`: excluded
+		usage("o1", "acme", "llm_cost_usd", "other", "usd", 16, d(1, 5)),                    // another source
+		usage("m1", "acme", "tokens", "gateway", "tokens", 32, d(1, 5)),                     // another metric
+		usage("t1", "globex", "llm_cost_usd", "gateway", "usd", 64, d(1, 5)),                // another tenant
+	}
+	for i := range recs {
+		if err := recs[i].Validate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.InsertUsage(ctx, recs); err != nil {
+		t.Fatal(err)
+	}
+	// The same window delivered again, in a later insert: it must count once. A changed quantity
+	// replaces the first version (the newest wins), as the table dedups.
+	again := []UsageRecord{recs[1], usage("a3", "acme", "llm_cost_usd", "gateway", "usd", 1.5, d(1, 23))}
+	again[0].RecordID = "a2"
+	time.Sleep(10 * time.Millisecond)
+	if err := st.InsertUsage(ctx, again); err != nil {
+		t.Fatal(err)
+	}
+	from, to := d(1, 0), d(2, 0)
+	got, err := st.UsageSum(ctx, SumParams{Tenant: "acme", Metric: "llm_cost_usd", Source: "gateway", From: from, To: to})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 0.25 + 0.5 (once) + 1.5 (newest version of a3)
+	if got.Quantity != 2.25 || got.Records != 3 || got.Unit != "usd" {
+		t.Errorf("sum %+v", got)
+	}
+	if got.Tenant != "acme" || got.Metric != "llm_cost_usd" || got.Source != "gateway" || !got.From.Equal(from) || !got.To.Equal(to) {
+		t.Errorf("echo %+v", got)
+	}
+	// Without a source filter every source counts.
+	all, err := st.UsageSum(ctx, SumParams{Tenant: "acme", Metric: "llm_cost_usd", From: from, To: to})
+	if err != nil || all.Quantity != 18.25 || all.Records != 4 {
+		t.Errorf("all sources: %v %+v", err, all)
+	}
+	// Nothing in range: zero, no unit.
+	none, err := st.UsageSum(ctx, SumParams{Tenant: "nobody", Metric: "llm_cost_usd", From: from, To: to})
+	if err != nil || none.Quantity != 0 || none.Records != 0 || none.Unit != "" {
+		t.Errorf("empty: %v %+v", err, none)
+	}
+	// Bound values, never SQL: a quote is just a tenant that matches nothing.
+	inj, err := st.UsageSum(ctx, SumParams{Tenant: "acme' OR '1'='1", Metric: "llm_cost_usd", From: from, To: to})
+	if err != nil || inj.Records != 0 {
+		t.Errorf("injection: %v %+v", err, inj)
+	}
+	// Different units in one range have no single total.
+	mixed := usage("u2", "acme", "llm_cost_usd", "gateway", "eur", 1, d(1, 7))
+	_ = mixed.Validate()
+	if err := st.InsertUsage(ctx, []UsageRecord{mixed}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UsageSum(ctx, SumParams{Tenant: "acme", Metric: "llm_cost_usd", Source: "gateway", From: from, To: to}); !errors.Is(err, ErrMixedUnits) {
+		t.Errorf("mixed units: %v", err)
+	}
+	// Millisecond precision of the range is honoured.
+	ms := usage("ms1", "ms", "llm_cost_usd", "gateway", "usd", 1, time.Date(2026, 3, 1, 0, 0, 0, 500_000_000, time.UTC))
+	_ = ms.Validate()
+	if err := st.InsertUsage(ctx, []UsageRecord{ms}); err != nil {
+		t.Fatal(err)
+	}
+	in, _ := st.UsageSum(ctx, SumParams{Tenant: "ms", Metric: "llm_cost_usd", From: time.Date(2026, 3, 1, 0, 0, 0, 500_000_000, time.UTC), To: time.Date(2026, 3, 1, 0, 0, 1, 0, time.UTC)})
+	out, _ := st.UsageSum(ctx, SumParams{Tenant: "ms", Metric: "llm_cost_usd", From: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2026, 3, 1, 0, 0, 0, 500_000_000, time.UTC)})
+	if in.Records != 1 || out.Records != 0 {
+		t.Errorf("ms precision: in=%d out=%d", in.Records, out.Records)
+	}
+}
+
+// openAs opens a Store on the shared test ClickHouse as the given user.
+func openAs(t *testing.T, db, user, pass string) *Store {
+	t.Helper()
+	st, err := Open(Config{Addr: os.Getenv("SHOWBACK_TEST_CLICKHOUSE"), Database: db, Username: user, Password: pass}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}
+
+// TestGrants_Lifecycle runs everything showback does against a ClickHouse that has no `default`
+// user, as the one application user whose only privileges are hack/clickhouse/grants.sql: a first
+// start (create database, tables, views, dictionary), a start on a pre-rename estate (014), usage
+// ingest through the rating chain (dictGet), price upsert and dictionary reload, every read, the
+// raw sum, rerate (OPTIMIZE) and the rollup refresh. hack/clickhouse/prove-grants.sh runs it once
+// with the full grants (must pass) and once per privilege with that one removed (must fail).
+//
+// Environment: SHOWBACK_TEST_CLICKHOUSE, SHOWBACK_TEST_APP_USER / _PASSWORD, and
+// SHOWBACK_TEST_ADMIN_USER / _PASSWORD (to seed a legacy estate and drop the database).
+func TestGrants_Lifecycle(t *testing.T) {
+	addr, appU := os.Getenv("SHOWBACK_TEST_CLICKHOUSE"), os.Getenv("SHOWBACK_TEST_APP_USER")
+	if addr == "" || appU == "" {
+		t.Skip("SHOWBACK_TEST_CLICKHOUSE / SHOWBACK_TEST_APP_USER not set")
+	}
+	appP := os.Getenv("SHOWBACK_TEST_APP_PASSWORD")
+	adminU, adminP := os.Getenv("SHOWBACK_TEST_ADMIN_USER"), os.Getenv("SHOWBACK_TEST_ADMIN_PASSWORD")
+	const db = "showback" // the grants are scoped to this database
+	ctx := context.Background()
+	admin := openAs(t, db, adminU, adminP)
+	dropDB := func() {
+		if err := admin.conn.Exec(ctx, "DROP DATABASE IF EXISTS "+db+" SYNC"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dropDB()
+	t.Cleanup(func() { _ = admin.conn.Exec(context.Background(), "DROP DATABASE IF EXISTS "+db+" SYNC") })
+
+	exercise := func(t *testing.T, st *Store) {
+		t.Helper()
+		from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		if err := st.UpsertPrices(ctx, []PriceEntry{{PriceListID: "p1", Blueprint: "b", Metric: "cpu", Unit: "core-hour", UnitPrice: 0.05, ValidFrom: from}}); err != nil {
+			t.Fatalf("upsert prices (dictionary reload): %v", err)
+		}
+		ws := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+		priced := usage("g1", "acme", "cpu", "adapter", "core-hour", 100, ws)
+		unpriced := usage("g2", "acme", "llm_cost_usd", "gateway", "usd", 0.75, ws)
+		for _, r := range []*UsageRecord{&priced, &unpriced} {
+			if err := r.Validate(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := st.InsertUsage(ctx, []UsageRecord{priced, unpriced}); err != nil {
+			t.Fatalf("insert usage (rating chain, dictGet): %v", err)
+		}
+		if err := st.Rerate(ctx, from, from.AddDate(0, 6, 0)); err != nil {
+			t.Fatalf("rerate (optimize, rollup refresh): %v", err)
+		}
+		rows, err := st.QueryShowback(ctx, QueryParams{Tenant: "acme", Granularity: "daily"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cost float64
+		for _, r := range rows {
+			cost += r.Cost
+		}
+		if cost != 5 {
+			t.Errorf("the dictionary did not price with the app credentials: cost %v rows %+v", cost, rows)
+		}
+		if _, err := st.ListPrices(ctx); err != nil {
+			t.Fatal(err)
+		}
+		sum, err := st.UsageSum(ctx, SumParams{Tenant: "acme", Metric: "llm_cost_usd", From: from, To: from.AddDate(0, 1, 0)})
+		if err != nil || sum.Quantity != 0.75 || sum.Records != 1 {
+			t.Errorf("sum: %v %+v", err, sum)
+		}
+	}
+
+	t.Run("first start", func(t *testing.T) {
+		app := openAs(t, db, appU, appP)
+		if err := app.Migrate(ctx); err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+		if err := app.Migrate(ctx); err != nil {
+			t.Fatalf("migrate again (idempotent, CREATE OR REPLACE of the dictionary): %v", err)
+		}
+		exercise(t, app)
+	})
+
+	t.Run("pre-rename estate", func(t *testing.T) {
+		dropDB()
+		applyLegacy(t, admin)
+		exec(t, admin, fmt.Sprintf(`INSERT INTO %s.usage_records (record_id, org, tenant, service, resource_id, metric, quantity, unit, window_start, window_end, tags, source) VALUES
+			('old1','o','acme','compute','r1','cpu',1,'u','2026-01-10 10:00:00','2026-01-10 11:00:00',{},'adapter')`, db))
+		exec(t, admin, fmt.Sprintf(`INSERT INTO %s.price_list (price_list_id, service, metric, unit, unit_price, currency, valid_from, valid_to) VALUES
+			('p0','compute','cpu','u',1,'EUR','2026-01-01 00:00:00', toDateTime('2106-02-07 06:28:15','UTC'))`, db))
+		app := openAs(t, db, appU, appP)
+		if err := app.Migrate(ctx); err != nil {
+			t.Fatalf("migrate a pre-rename estate (014: copy, EXCHANGE, drop): %v", err)
+		}
+		if n := scalar(t, admin, "SELECT count() FROM "+db+".usage_records FINAL WHERE blueprint = 'compute'"); n != "1" {
+			t.Errorf("the legacy row did not survive: %s", n)
+		}
+		exercise(t, app)
+	})
+}

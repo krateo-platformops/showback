@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Prove hack/clickhouse/grants.sql minimal-sufficient. Against a ClickHouse that has NO `default`
+# user (users-d.sh) the lifecycle test (internal/store TestGrants_Lifecycle) must
+#   - pass with the full list, and
+#   - fail when any single privilege of the list is removed.
+# The application user is created with SQL by `admin` (so privileges can be revoked and
+# regranted); the same grants are what users.d gives showback_app in production.
+#
+# env: CH_CONTAINER (docker container running ClickHouse, native port on 127.0.0.1:9000),
+#      ADMIN_PASSWORD, APP_PASSWORD
+set -uo pipefail
+cd "$(dirname "$0")/../.."
+: "${CH_CONTAINER:?}" "${ADMIN_PASSWORD:?}" "${APP_PASSWORD:?}"
+CH() { docker exec -e P="$ADMIN_PASSWORD" "$CH_CONTAINER" sh -c 'clickhouse-client --user admin --password "$P" -q "$0"' "$1"; }
+list=$(grep -v '^--' hack/clickhouse/grants.sql | tr '\n' ' ' | sed -E 's/^[[:space:]]*GRANT (.*) ON showback\.\*[[:space:]]*$/\1/')
+IFS=',' read -ra privs <<<"$list"
+privs=("${privs[@]/#[[:space:]]/}")
+echo "privileges (${#privs[@]}): ${privs[*]}"
+export SHOWBACK_TEST_CLICKHOUSE=127.0.0.1:9000 SHOWBACK_TEST_APP_USER=showback_app SHOWBACK_TEST_APP_PASSWORD="$APP_PASSWORD" \
+  SHOWBACK_TEST_ADMIN_USER=admin SHOWBACK_TEST_ADMIN_PASSWORD="$ADMIN_PASSWORD"
+run() { # run NAME PRIV...: the lifecycle test as showback_app holding exactly PRIV...; prints and returns go test's status
+  local name=$1; shift
+  local joined; joined=$(IFS=,; echo "$*")
+  CH "DROP USER IF EXISTS showback_app" >/dev/null
+  CH "CREATE USER showback_app IDENTIFIED WITH sha256_password BY '$APP_PASSWORD'" >/dev/null
+  [ $# -gt 0 ] && CH "GRANT $joined ON showback.* TO showback_app" >/dev/null
+  go test -count=1 -run 'TestGrants_Lifecycle$' -v ./internal/store >"$TMPOUT" 2>&1
+  local rc=$?
+  # A skipped test is not a pass.
+  if [ $rc = 0 ] && ! grep -q -- '--- PASS: TestGrants_Lifecycle' "$TMPOUT"; then rc=3; fi
+  return $rc
+}
+TMPOUT=$(mktemp); trap 'rm -f "$TMPOUT"' EXIT
+FAILS=0
+if run full "${privs[@]}"; then echo "PASS  full grants: the lifecycle passes with no default user"
+else echo "FAIL  full grants: the lifecycle fails"; sed 's/^/      /' "$TMPOUT" | tail -40; FAILS=$((FAILS+1)); fi
+for p in "${privs[@]}"; do
+  rest=(); for q in "${privs[@]}"; do [ "$q" != "$p" ] && rest+=("$q"); done
+  if run "without $p" "${rest[@]}"; then echo "FAIL  '$p' is not needed: the lifecycle passes without it"; FAILS=$((FAILS+1))
+  else echo "PASS  '$p' is needed: the lifecycle fails without it"; fi
+done
+echo; [ "$FAILS" = 0 ] && echo "grants are minimal-sufficient" || { echo "$FAILS problem(s)"; exit 1; }

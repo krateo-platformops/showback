@@ -143,3 +143,29 @@ func TestKubeReviewer(t *testing.T) {
 		t.Errorf("api error: %v", err)
 	}
 }
+
+func TestReaders(t *testing.T) {
+	a, _ := New(ModeEnforce, "showback", &fakeReviewer{}, nil, 0)
+	if err := a.SetReaders([]Reader{{User: "r", Metrics: []string{"m1"}}, {User: "all", Metrics: []string{"*"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if !a.IsReader("r") || a.IsReader("x") {
+		t.Error("IsReader")
+	}
+	if !a.MetricReadable("r", "m1") || a.MetricReadable("r", "m2") || a.MetricReadable("x", "m1") {
+		t.Error("metric map")
+	}
+	if !a.MetricReadable("all", "anything") {
+		t.Error("wildcard")
+	}
+	for name, rs := range map[string][]Reader{
+		"empty user":   {{Metrics: []string{"m"}}},
+		"no metrics":   {{User: "u"}},
+		"empty metric": {{User: "u", Metrics: []string{""}}},
+		"duplicate":    {{User: "u", Metrics: []string{"m"}}, {User: "u", Metrics: []string{"m"}}},
+	} {
+		if a.SetReaders(rs) == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

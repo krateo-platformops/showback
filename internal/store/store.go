@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -31,6 +32,9 @@ type Store struct {
 	conn driver.Conn
 	db   string
 	log  *slog.Logger
+	// user/pass are the configured ClickHouse credentials, also written into the price
+	// dictionary's source. pass is never logged: see redact.
+	user, pass string
 }
 
 // Open connects to ClickHouse. The database is created by Migrate.
@@ -50,7 +54,7 @@ func Open(cfg Config, log *slog.Logger) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connecting to clickhouse: %w", err)
 	}
-	return &Store{conn: conn, db: cfg.Database, log: log}, nil
+	return &Store{conn: conn, db: cfg.Database, log: log, user: cfg.Username, pass: cfg.Password}, nil
 }
 
 // Ping checks connectivity.
@@ -61,7 +65,20 @@ func (s *Store) Close() error { return s.conn.Close() }
 
 // Statements returns the embedded DDL rendered for the given database,
 // in apply order.
-func Statements(database string) ([]string, error) {
+func Statements(database string) ([]string, error) { return StatementsWith(database, "", "") }
+
+// chQuote escapes s for a ClickHouse single-quoted string literal.
+func chQuote(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s)
+}
+
+// StatementsWith is Statements with the credentials the price dictionary's source connects
+// with. An empty user leaves the source without credentials (ClickHouse then uses `default`).
+func StatementsWith(database, user, password string) ([]string, error) {
+	auth := ""
+	if user != "" {
+		auth = " USER '" + chQuote(user) + "' PASSWORD '" + chQuote(password) + "'"
+	}
 	entries, err := fs.ReadDir(ddl.FS, ".")
 	if err != nil {
 		return nil, err
@@ -80,13 +97,24 @@ func Statements(database string) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, strings.ReplaceAll(string(raw), "{{database}}", database))
+		// The database first, the credentials last: a password is never itself expanded.
+		sql := strings.ReplaceAll(string(raw), "{{database}}", database)
+		out = append(out, strings.ReplaceAll(sql, "{{source_auth}}", auth))
 	}
 	return out, nil
 }
 
-// Migrate creates the database and applies the embedded DDL (idempotent:
-// every statement is CREATE ... IF NOT EXISTS).
+// redact removes the configured password from text that may be logged or returned.
+func (s *Store) redact(text string) string {
+	if s.pass == "" {
+		return text
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(text, s.pass, "[redacted]"), chQuote(s.pass), "[redacted]")
+}
+
+// Migrate creates the database and applies the embedded DDL (idempotent: every statement is
+// CREATE ... IF NOT EXISTS, except the price dictionary, which is CREATE OR REPLACE so it picks
+// up the configured credentials).
 func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.conn.Exec(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS %s", s.db)); err != nil {
 		return fmt.Errorf("creating database %s: %w", s.db, err)
@@ -96,13 +124,15 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.migrateServiceToBlueprint(ctx); err != nil {
 		return err
 	}
-	stmts, err := Statements(s.db)
+	stmts, err := StatementsWith(s.db, s.user, s.pass)
 	if err != nil {
 		return err
 	}
 	for _, stmt := range stmts {
 		if err := s.conn.Exec(ctx, stmt); err != nil {
-			return fmt.Errorf("applying ddl: %w\n%s", err, stmt)
+			// The dictionary statement carries the password: neither it nor an error that
+			// echoes it may reach the log.
+			return fmt.Errorf("applying ddl: %s\n%s", s.redact(err.Error()), s.redact(stmt))
 		}
 	}
 	s.log.Info("schema migrated", slog.String("database", s.db), slog.Int("statements", len(stmts)))
@@ -188,7 +218,10 @@ func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
 			return err
 		}
 	}
-	return s.conn.Exec(ctx, fmt.Sprintf("SYSTEM RELOAD DICTIONARY %s.price_dict", s.db))
+	if err := s.conn.Exec(ctx, fmt.Sprintf("SYSTEM RELOAD DICTIONARY %s.price_dict", s.db)); err != nil {
+		return errors.New(s.redact(err.Error()))
+	}
+	return nil
 }
 
 // ListPrices returns the (deduplicated) price periods.
@@ -357,4 +390,52 @@ func (s *Store) RefreshRollups(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// SumParams selects raw usage to add up. Source "" matches every source.
+type SumParams struct {
+	Tenant, Metric, Source string
+	From, To               time.Time
+}
+
+// SumResult is the exact total of the deduplicated usage records of a range.
+type SumResult struct {
+	Tenant   string    `json:"tenant"`
+	Metric   string    `json:"metric"`
+	Source   string    `json:"source"`
+	From     time.Time `json:"from"`
+	To       time.Time `json:"to"`
+	Quantity float64   `json:"quantity"`
+	Unit     string    `json:"unit"`
+	Records  uint64    `json:"records"`
+}
+
+// ErrMixedUnits means the records of the range do not share one unit, so no single total exists.
+var ErrMixedUnits = errors.New("the records in the range have different units")
+
+const sumTime = "2006-01-02 15:04:05.000"
+
+// UsageSum adds up quantity over usage_records, independent of pricing: records without a price
+// (and showback-only ones) count like any other. The table is read with FINAL, so a record
+// delivered again (same record_id) counts once, its newest version. The range filters on the
+// record's window start, [From, To). Every value is a bound argument.
+func (s *Store) UsageSum(ctx context.Context, p SumParams) (SumResult, error) {
+	q := fmt.Sprintf(`SELECT toFloat64(sum(quantity)), count(), uniqExact(unit), anyLast(unit)
+	  FROM %s.usage_records FINAL
+	 WHERE tenant = ? AND metric = ?
+	   AND window_start >= toDateTime64(?, 3, 'UTC') AND window_start < toDateTime64(?, 3, 'UTC')`, s.db)
+	args := []any{p.Tenant, p.Metric, p.From.UTC().Format(sumTime), p.To.UTC().Format(sumTime)}
+	if p.Source != "" {
+		q += " AND source = ?"
+		args = append(args, p.Source)
+	}
+	res := SumResult{Tenant: p.Tenant, Metric: p.Metric, Source: p.Source, From: p.From.UTC(), To: p.To.UTC()}
+	var units uint64
+	if err := s.conn.QueryRow(ctx, q, args...).Scan(&res.Quantity, &res.Records, &units, &res.Unit); err != nil {
+		return SumResult{}, err
+	}
+	if units > 1 {
+		return SumResult{}, ErrMixedUnits
+	}
+	return res, nil
 }
