@@ -241,18 +241,20 @@ change the first `ON` clause). `SYSTEM RELOAD DICTIONARY` is the one exception: 
 grants it globally, not on a database:
 
 ```sql
-GRANT CREATE DATABASE, CREATE TABLE, CREATE VIEW, CREATE DICTIONARY, DROP TABLE, DROP VIEW, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*
+GRANT CREATE DATABASE, CREATE TABLE, CREATE DICTIONARY, DROP TABLE, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*
 ```
 
-What each is for: `CREATE DATABASE/TABLE/VIEW/DICTIONARY` (the start-up migration, including the
-materialized views and the price dictionary, which is replaced at every start), `DROP TABLE/VIEW/DICTIONARY`
-(the one-time rename migration rebuilds tables and recreates the views), `INSERT` (usage, price
+What each is for: `CREATE DATABASE/TABLE/DICTIONARY` (the start-up migration, including the
+views, which ClickHouse creates under `CREATE TABLE`, and the price dictionary, which is replaced at
+every start), `DROP TABLE/DICTIONARY` (the one-time rename migration rebuilds tables and recreates
+the views and the dictionary; `DROP TABLE` also covers views), `INSERT` (usage, price
 periods, the rename copy), `SELECT` (reads, the rating chain, the dictionary's source), `dictGet`
 (rating), `OPTIMIZE` (`POST /v1/admin/rerate`), `SYSTEM RELOAD DICTIONARY` (after a price upsert),
 `SYSTEM VIEWS` (the rollup refresh in re-rating). `hack/clickhouse/grants.sql` is the same
 statement, and `hack/clickhouse/prove-grants.sh` (CI job `grants`) proves it: against a ClickHouse
 with no `default` user the whole lifecycle passes with these privileges, and fails with any one
-of them removed.
+of them removed (`CREATE VIEW` and `DROP VIEW` were in the first list and the proof showed them
+unneeded, so they are not granted).
 
 ## Deploy
 
