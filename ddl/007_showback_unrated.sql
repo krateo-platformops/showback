@@ -1,4 +1,5 @@
--- Dead-letter view: usage that no price period covered (rated = 0).
+-- Dead-letter view: usage that no price period covered (rating_status = 'unpriced').
+-- Showback-only usage (source 'otel') is unrated by design, not a tariff gap, so it is not here.
 -- Operators watch this to detect tariff gaps; fixing them is
 -- "add the missing price period, then POST /v1/admin/rerate for the window".
 CREATE VIEW IF NOT EXISTS {{database}}.showback_unrated
@@ -17,4 +18,4 @@ SELECT
     tags,
     rated_at
 FROM {{database}}.showback_records FINAL
-WHERE rated = 0
+WHERE rated = 0 AND rating_status != 'showback_only'

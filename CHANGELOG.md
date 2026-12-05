@@ -16,4 +16,7 @@
 
 ### Added
 
+- In-child telemetry is showback only: usage with `source = 'otel'` is never priced. It is rated
+  `showback_only` (cost 0, no price, not in `showback_unrated`), and its quantity stays in the
+  rollups. New column `showback_records.rating_status` (`rated`, `unpriced`, `showback_only`).
 - A test against a real ClickHouse of the migration (estate with rows, empty estate, second run).

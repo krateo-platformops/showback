@@ -221,7 +221,11 @@ func TestMigrate_EstateWithRows(t *testing.T) {
 	if got := scalar(t, st, fmt.Sprintf("SELECT count() FROM %s.showback_unrated", st.db)); got != unratedBefore {
 		t.Errorf("unrated %s, before %s", got, unratedBefore)
 	}
-	// New usage rates on metric alone, through the recreated materialized view.
+	// Rows rated before the migration get their status from `rated`.
+	if got := scalar(t, st, fmt.Sprintf("SELECT toString(countIf(rating_status = 'rated' AND rated = 1)) || ' ' || toString(countIf(rating_status = 'unpriced' AND rated = 0)) || ' ' || toString(count()) FROM %s.showback_records FINAL", st.db)); !strings.HasSuffix(got, " 40") || strings.HasPrefix(got, "0 ") {
+		t.Errorf("rating_status of migrated rows: %s", got)
+	}
+	// New usage rates through the recreated materialized view.
 	if err := st.InsertUsage(ctx, []UsageRecord{{RecordID: "new-1", Org: "org", Tenant: "t0", Blueprint: "openstack", ResourceID: "x", Metric: "ram", Quantity: 10, Unit: "u",
 		WindowStart: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), WindowEnd: time.Date(2026, 3, 1, 1, 0, 0, 0, time.UTC)}}); err != nil {
 		t.Fatal(err)
@@ -316,5 +320,80 @@ func TestRating_ByBlueprintAndMetric(t *testing.T) {
 	prices, err := st.ListPrices(ctx)
 	if err != nil || len(prices) != 1 || prices[0].Blueprint != "openstack" {
 		t.Errorf("prices: %v %+v", err, prices)
+	}
+}
+
+// Usage measured inside the child (source 'otel') is showback only: never priced, still listed.
+func TestRating_OtelIsShowbackOnly(t *testing.T) {
+	st := testStore(t, "otel")
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := st.UpsertPrices(ctx, []PriceEntry{{PriceListID: "p1", Blueprint: "openstack", Metric: "cpu", Unit: "core-hour", UnitPrice: 0.05, ValidFrom: from}}); err != nil {
+		t.Fatal(err)
+	}
+	ws := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	mk := func(src, res, metric string) UsageRecord {
+		r := UsageRecord{Org: "o", Tenant: "t", Blueprint: "openstack", ResourceID: res, Metric: metric, Quantity: 100, Unit: "core-hour",
+			WindowStart: ws, WindowEnd: ws.Add(time.Hour), Source: src}
+		if err := r.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	// Same blueprint and metric: one adapter row, one otel row; plus an adapter row with no price.
+	recs := []UsageRecord{mk("adapter", "a", "cpu"), mk("otel", "b", "cpu"), mk("adapter", "c", "gpu")}
+	if err := st.InsertUsage(ctx, recs); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		t.Helper()
+		row := func(res string) string {
+			return scalar(t, st, fmt.Sprintf("SELECT concat(toString(rated), '|', rating_status, '|', ifNull(toString(cost), 'NULL'), '|', price_list_id, '|', toString(unit_price), '|', toString(quantity)) FROM %s.showback_records FINAL WHERE resource_id = '%s'", st.db, res))
+		}
+		if got := row("a"); got != "1|rated|5|p1|0.05|100" {
+			t.Errorf("%s: adapter row: %s", when, got)
+		}
+		if got := row("b"); got != "0|showback_only|0||0|100" {
+			t.Errorf("%s: otel row must not be priced and keeps its quantity: %s", when, got)
+		}
+		if got := row("c"); got != "0|unpriced|NULL||0|100" {
+			t.Errorf("%s: an unpriced adapter row is a tariff gap with NULL cost: %s", when, got)
+		}
+		// The dead-letter view lists the tariff gap, not the showback-only row.
+		if got := scalar(t, st, fmt.Sprintf("SELECT arrayStringConcat(arraySort(groupArray(resource_id)), ',') FROM %s.showback_unrated", st.db)); got != "c" {
+			t.Errorf("%s: showback_unrated lists %q, want only the tariff gap c", when, got)
+		}
+		if err := st.RefreshRollups(ctx); err != nil {
+			t.Fatal(err)
+		}
+		// The rollup keeps the otel quantity (cost 0) next to the priced adapter row.
+		if got := scalar(t, st, fmt.Sprintf("SELECT toString(sum(quantity)) || ' ' || toString(sum(cost)) FROM %s.showback_daily", st.db)); got != "200 5" {
+			t.Errorf("%s: rollup quantity/cost %s, want 200 5 (otel quantity listed, never priced)", when, got)
+		}
+	}
+	check("first rating")
+	// Re-rating the window (price history unchanged) keeps the behaviour.
+	if err := st.Rerate(ctx, ws.Add(-time.Hour), ws.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	check("after rerate")
+	// A retroactive price correction re-prices the adapter row, never the otel one.
+	if err := st.UpsertPrices(ctx, []PriceEntry{{PriceListID: "p2", Blueprint: "openstack", Metric: "cpu", Unit: "core-hour", UnitPrice: 0.5, ValidFrom: ws.Add(-time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Rerate(ctx, ws.Add(-time.Hour), ws.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	q := func(res string) string {
+		return scalar(t, st, fmt.Sprintf("SELECT concat(rating_status, '|', toString(cost), '|', price_list_id) FROM %s.showback_records FINAL WHERE resource_id = '%s'", st.db, res))
+	}
+	if got := q("a"); got != "rated|50|p2" {
+		t.Errorf("adapter row after the price correction: %s", got)
+	}
+	if got := q("b"); got != "showback_only|0|" {
+		t.Errorf("otel row after the price correction: %s", got)
 	}
 }

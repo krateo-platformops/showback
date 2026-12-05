@@ -11,7 +11,8 @@
 -- refresh time sums exactly one (the newest) version of every record_id.
 --
 -- rated = 1 filter: uncovered usage (dead-letter, ddl/007) must not
--- contribute a fake zero cost to totals.
+-- contribute a fake zero cost to totals. Showback-only usage (source 'otel', cost 0, no
+-- currency) is kept: its quantity is the point of showing it.
 --
 -- Freshness: rollups lag ingest by at most the refresh interval;
 -- /v1/admin/rerate forces an immediate out-of-schedule refresh.
@@ -29,5 +30,5 @@ SELECT
     sum(quantity)             AS quantity,
     sum(assumeNotNull(cost))  AS cost
 FROM {{database}}.showback_records FINAL
-WHERE rated = 1
+WHERE rated = 1 OR rating_status = 'showback_only'
 GROUP BY day, org, tenant, blueprint, metric, currency

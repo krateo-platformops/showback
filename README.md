@@ -103,6 +103,21 @@ Posting a period whose `validFrom` falls inside an open period of the same
 `(blueprint, metric, validFrom)` again replaces it, including its `validTo`: to make
 re-posting a whole price history idempotent, give every period but the last its `validTo`.
 
+### In-child telemetry is showback only (`source = 'otel'`)
+
+Only usage measured outside the child is billed. A usage record whose `source` is `otel`
+(telemetry measured inside the child) is **showback only and never priced**, whatever the price
+list holds for its `(blueprint, metric)`. The rating view (`ddl/006`) writes it to
+`showback_records` with `rated = 0`, no `price_list_id`, `unit_price` 0, `cost` 0 and
+`rating_status = 'showback_only'` (cost is 0, never NULL, so it cannot be mistaken for a tariff
+gap). It is not in `showback_unrated` (that view lists `rating_status = 'unpriced'`, the real
+tariff gaps), and it stays visible: the daily, monthly and per-tag rollups keep its quantity,
+with cost 0 and an empty currency. Every other source (`adapter`, the default, and any other
+name) is priced as before. Re-rating a window (`POST /v1/admin/rerate`) and retroactive price
+changes keep this, because the decision is made from the usage row's `source` each time.
+`showback_records.rating_status` (`rated`, `unpriced`, `showback_only`) is new; rows rated before
+it existed get `rated` or `unpriced` from their `rated` flag.
+
 ### Breaking change: `service` is now `blueprint`
 
 The usage field `service` was always the blueprint's name, and is now called `blueprint` everywhere:

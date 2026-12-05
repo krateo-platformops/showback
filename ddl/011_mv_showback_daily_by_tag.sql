@@ -19,5 +19,5 @@ SELECT
     sum(assumeNotNull(cost))  AS cost
 FROM {{database}}.showback_records FINAL
 ARRAY JOIN if(empty(tags), [('', '')], arrayZip(mapKeys(tags), mapValues(tags))) AS tag
-WHERE rated = 1
+WHERE rated = 1 OR rating_status = 'showback_only'
 GROUP BY day, org, tenant, blueprint, metric, currency, tag_key, tag_value
