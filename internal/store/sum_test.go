@@ -195,7 +195,7 @@ func TestGrants_Lifecycle(t *testing.T) {
 		dropDB()
 		applyLegacyAs(t, admin, adminU, adminP)
 		exec(t, admin, fmt.Sprintf(`INSERT INTO %s.usage_records (record_id, org, tenant, service, resource_id, metric, quantity, unit, window_start, window_end, tags, source) VALUES
-			('old1','o','acme','compute','r1','cpu',1,'u','2026-01-10 10:00:00','2026-01-10 11:00:00',{},'adapter')`, db))
+			('old1','o','legacy','compute','r1','cpu',1,'u','2026-01-10 10:00:00','2026-01-10 11:00:00',{},'adapter')`, db))
 		exec(t, admin, fmt.Sprintf(`INSERT INTO %s.price_list (price_list_id, service, metric, unit, unit_price, currency, valid_from, valid_to) VALUES
 			('p0','compute','cpu','u',1,'EUR','2026-01-01 00:00:00', toDateTime('2106-02-07 06:28:15','UTC'))`, db))
 		app := openAs(t, db, appU, appP)
