@@ -14,7 +14,7 @@
 # mixed batch and for a record without a source; an unmapped ServiceAccount -> 403; admin
 # endpoints need admin: true; reads stay open.
 #
-# Run it under the shared lock:  ~/krateo/heavy.sh bash hack/kind/authz-e2e.sh
+# Locally: under the shared lock, and only when the host is idle. CI runs it in the kind job.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -32,7 +32,7 @@ k() { kubectl --kubeconfig "$KCFG" --context "kind-$CLUSTER" "$@"; }
 
 # Disk gate: a kind cluster plus images needs room. Never prune anything.
 docker system df
-free_gb=$(df -g "$WORK" | awk 'NR==2{print $4}')
+free_gb=$(( $(df -Pk "$WORK" | awk 'NR==2{print $4}') / 1048576 ))
 if [ "${free_gb:-0}" -lt 10 ]; then echo "only ${free_gb}G free, need 10G: not starting"; exit 1; fi
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then echo "cluster $CLUSTER already exists and is not ours: not touching it"; exit 1; fi
 

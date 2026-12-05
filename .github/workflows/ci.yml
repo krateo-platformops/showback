@@ -107,3 +107,23 @@ jobs:
           provenance: false
       - name: Smoke test against ClickHouse
         run: hack/smoke.sh showback:ci
+
+  # TokenReview and per-source authorization against a REAL API server: projected ServiceAccount
+  # tokens, mapped and unmapped ServiceAccounts, admin and non-admin (hack/kind/authz-e2e.sh creates
+  # and deletes its own kind cluster).
+  authz-kind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v3.19.0
+      - name: Install kind and kubectl
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1
+        with:
+          install_only: true
+      - name: Write authorization e2e
+        run: bash hack/kind/authz-e2e.sh
