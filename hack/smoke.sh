@@ -4,12 +4,14 @@
 # write into) exists in the configured database.
 #
 #   usage: hack/smoke.sh <image>      (ClickHouse native on 127.0.0.1:9000, HTTP on :8123)
+# AUTH_MODE=off: outside a cluster there is no API server to review tokens with (enforce needs one).
+# The authorization itself is proven on kind by hack/kind/authz-e2e.sh.
 set -euo pipefail
 IMAGE="${1:?image}"
 DB="${CLICKHOUSE_DATABASE:-showback}"
 docker rm -f showback-smoke >/dev/null 2>&1 || true
 docker run -d --name showback-smoke --network host \
-  -e CLICKHOUSE_ADDR=127.0.0.1:9000 -e CLICKHOUSE_DATABASE="$DB" -e PORT=18080 "$IMAGE" >/dev/null
+  -e CLICKHOUSE_ADDR=127.0.0.1:9000 -e CLICKHOUSE_DATABASE="$DB" -e PORT=18080 -e AUTH_MODE=off "$IMAGE" >/dev/null
 trap 'docker rm -f showback-smoke >/dev/null 2>&1 || true' EXIT
 ok=""
 for _ in $(seq 1 60); do

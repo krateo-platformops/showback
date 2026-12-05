@@ -1,0 +1,18 @@
+{{- if eq .Values.auth.mode "enforce" }}
+# showback validates callers' ServiceAccount tokens with TokenReview. The built-in
+# system:auth-delegator ClusterRole grants exactly that (tokenreviews/subjectaccessreviews create).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%s-%s-auth-delegator" (include "showback.fullname" .) .Release.Namespace | trunc 253 | trimSuffix "-" }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "showback.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

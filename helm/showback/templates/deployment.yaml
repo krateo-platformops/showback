@@ -62,6 +62,14 @@ spec:
               value: {{ .Values.migrate | quote }}
             - name: PORT
               value: "8080"
+            - name: AUTH_MODE
+              value: {{ .Values.auth.mode | quote }}
+            - name: AUTH_AUDIENCE
+              value: {{ .Values.auth.audience | quote }}
+            - name: AUTH_CACHE_TTL
+              value: {{ .Values.auth.cacheTTL | quote }}
+            - name: AUTH_WRITERS
+              value: {{ .Values.auth.writers | default list | toJson | quote }}
           livenessProbe:
             httpGet:
               path: /healthz

@@ -3,6 +3,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,12 +12,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/krateo-platformops/showback/internal/auth"
 	"github.com/krateo-platformops/showback/internal/store"
 )
 
 // Routes registers all endpoints on a mux.
-func Routes(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
-	h := &handler{st: st, log: log}
+//
+// Write endpoints (POST /v1/usage, POST /v1/pricelists, POST /v1/admin/rerate) are protected by
+// az when its mode is enforce; mode off lifts that (tests only). A nil az refuses every write. Read endpoints are not: see the README.
+func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authenticator) {
+	h := &handler{st: st, log: log, auth: az}
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -30,9 +35,20 @@ func Routes(mux *http.ServeMux, st *store.Store, log *slog.Logger) {
 	mux.HandleFunc("POST /v1/admin/rerate", h.rerate)
 }
 
+// Backend is the part of the store the handlers use.
+type Backend interface {
+	Ping(ctx context.Context) error
+	InsertUsage(ctx context.Context, records []store.UsageRecord) error
+	UpsertPrices(ctx context.Context, entries []store.PriceEntry) error
+	ListPrices(ctx context.Context) ([]store.PriceEntry, error)
+	QueryShowback(ctx context.Context, q store.QueryParams) ([]store.ShowbackRow, error)
+	Rerate(ctx context.Context, from, to time.Time) error
+}
+
 type handler struct {
-	st  *store.Store
-	log *slog.Logger
+	st   Backend
+	log  *slog.Logger
+	auth *auth.Authenticator
 }
 
 func (h *handler) readyz(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +60,10 @@ func (h *handler) readyz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) ingestUsage(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
 	var records []store.UsageRecord
 	if err := decodeOneOrMany(r, &records); err != nil {
 		writeErr(w, http.StatusBadRequest, withFieldHints(err, usageFieldHints))
@@ -52,6 +72,22 @@ func (h *handler) ingestUsage(w http.ResponseWriter, r *http.Request) {
 	if len(records) == 0 {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("empty payload"))
 		return
+	}
+	// Authorize the whole batch before anything is validated or stored. The default source of
+	// a record that names none is checked like any other: nobody gets it for free.
+	if h.auth.Enforcing() {
+		for i := range records {
+			src := records[i].EffectiveSource()
+			if !h.auth.SourceAllowed(user, src) {
+				h.log.Warn("usage write denied", slog.String("user", user), slog.String("source", src), slog.Int("record", i))
+				msg := fmt.Sprintf("source %q is not permitted for %s", src, user)
+				if records[i].Source == "" {
+					msg = fmt.Sprintf("source %q (the default of a record without source) is not permitted for %s", src, user)
+				}
+				writeErr(w, http.StatusForbidden, errors.New(msg))
+				return
+			}
+		}
 	}
 	for i := range records {
 		if err := records[i].Validate(); err != nil {
@@ -68,6 +104,9 @@ func (h *handler) ingestUsage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) upsertPrices(w http.ResponseWriter, r *http.Request) {
+	if !h.requireAdmin(w, r) {
+		return
+	}
 	var entries []store.PriceEntry
 	if err := decodeOneOrMany(r, &entries); err != nil {
 		writeErr(w, http.StatusBadRequest, withFieldHints(err, priceFieldHints))
@@ -140,6 +179,9 @@ func (h *handler) queryShowback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) rerate(w http.ResponseWriter, r *http.Request) {
+	if !h.requireAdmin(w, r) {
+		return
+	}
 	from, err := parseTime(r.URL.Query().Get("from"))
 	if err != nil || from.IsZero() {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("from is required (RFC3339 or YYYY-MM-DD)"))
@@ -232,4 +274,60 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeErr(w http.ResponseWriter, code int, err error) {
 	writeJSON(w, code, map[string]string{"error": err.Error()})
+}
+
+// authenticate returns the caller of a write request. When it returns false the response is
+// already written: 401 for a missing or invalid token, 503 when the token could not be checked
+// (a 5xx so that a client retries instead of treating it as a refusal). The token is never logged.
+func (h *handler) authenticate(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if h.auth == nil {
+		// No Authenticator at all is a wiring bug, not "off": fail closed.
+		writeErr(w, http.StatusServiceUnavailable, errors.New("authentication is not configured"))
+		return "", false
+	}
+	if !h.auth.Enforcing() {
+		return "", true
+	}
+	token, ok := bearerToken(r)
+	if !ok {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeErr(w, http.StatusUnauthorized, errors.New("authorization: Bearer <token> is required"))
+		return "", false
+	}
+	user, err := h.auth.Authenticate(r.Context(), token)
+	switch {
+	case err == nil:
+		return user, true
+	case errors.Is(err, auth.ErrUnavailable):
+		h.log.Error("token review failed", slog.Any("err", err))
+		writeErr(w, http.StatusServiceUnavailable, errors.New("token review unavailable"))
+	default:
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeErr(w, http.StatusUnauthorized, errors.New("invalid token"))
+	}
+	return "", false
+}
+
+// requireAdmin authenticates the caller and requires an admin writer entry.
+func (h *handler) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+	user, ok := h.authenticate(w, r)
+	if !ok {
+		return false
+	}
+	if h.auth.Enforcing() && !h.auth.IsAdmin(user) {
+		h.log.Warn("admin write denied", slog.String("user", user), slog.String("path", r.URL.Path))
+		writeErr(w, http.StatusForbidden, fmt.Errorf("%s is not an admin writer", user))
+		return false
+	}
+	return true
+}
+
+func bearerToken(r *http.Request) (string, bool) {
+	const prefix = "bearer "
+	v := r.Header.Get("Authorization")
+	if len(v) <= len(prefix) || !strings.EqualFold(v[:len(prefix)], prefix) {
+		return "", false
+	}
+	t := strings.TrimSpace(v[len(prefix):])
+	return t, t != ""
 }

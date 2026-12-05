@@ -63,6 +63,19 @@ jobs:
         run: helm lint helm/showback
       - name: Template chart
         run: helm template test helm/showback > /dev/null
+      - name: Auth rendering and refusals
+        run: |
+          set -euo pipefail
+          c=helm/showback
+          out=$(helm template t $c -n krateo-system --set-json 'auth.writers=[{"user":"system:serviceaccount:krateo-system:c","sources":["s"]}]')
+          echo "$out" | grep -q 'name: system:auth-delegator'
+          echo "$out" | grep -A1 'name: AUTH_MODE' | grep -q 'value: "enforce"'
+          echo "$out" | grep -A1 'name: AUTH_WRITERS' | grep -q 'system:serviceaccount:krateo-system:c'
+          if helm template t $c --set auth.mode=off | grep -q 'auth-delegator'; then echo "::error::auth-delegator bound with auth off"; exit 1; fi
+          for bad in 'auth.mode=warn' 'auth.audience=' 'auth.bogus=1'; do
+            if helm template t $c --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
+          done
+          if helm template t $c --set-json 'auth.writers=[{"user":"x","admn":true}]' >/dev/null 2>&1; then echo "::error::accepted a misspelt writer field"; exit 1; fi
 
   # The release pipeline's smoke test, run on every PR without pushing, so it is proven
   # before any tag rather than for the first time on a release.
@@ -94,3 +107,23 @@ jobs:
           provenance: false
       - name: Smoke test against ClickHouse
         run: hack/smoke.sh showback:ci
+
+  # TokenReview and per-source authorization against a REAL API server: projected ServiceAccount
+  # tokens, mapped and unmapped ServiceAccounts, admin and non-admin (hack/kind/authz-e2e.sh creates
+  # and deletes its own kind cluster).
+  authz-kind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v3.19.0
+      - name: Install kind and kubectl
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1
+        with:
+          install_only: true
+      - name: Write authorization e2e
+        run: bash hack/kind/authz-e2e.sh

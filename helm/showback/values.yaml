@@ -34,6 +34,26 @@ clickhouse:
   # Key inside the (existing or chart-managed) Secret.
   existingSecretKey: password
 
+# Write authorization. Write endpoints (POST /v1/usage, POST /v1/pricelists,
+# POST /v1/admin/rerate) need `Authorization: Bearer <ServiceAccount token>`,
+# validated with a Kubernetes TokenReview for the audience below. Read
+# endpoints are not covered yet.
+auth:
+  # enforce: authenticate and authorize every write (default).
+  # off: NO authentication, any pod that reaches the Service can write any
+  #      source/blueprint/tenant. For the tests' legacy path only; NOT for production.
+  mode: enforce
+  # Audience the callers' projected tokens must be issued for.
+  audience: showback
+  # How long a positive TokenReview result is cached (per token hash). Max 60s.
+  cacheTTL: 60s
+  # Who may write what. Anyone not listed gets 403 (401 without a valid token).
+  #   - user: system:serviceaccount:<namespace>:<serviceaccount>
+  #     sources: [<usage source>, ...]   # every record's `source` must be in this list;
+  #                                      # a record without `source` counts as "adapter"
+  #     admin: false                     # true: may POST /v1/pricelists and /v1/admin/rerate
+  writers: []
+
 # Apply the embedded ClickHouse DDL at startup (idempotent).
 migrate: true
 
