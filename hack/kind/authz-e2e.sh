@@ -120,7 +120,7 @@ k -n $NS patch deploy sb-showback --type=json -p '[
  {"op":"add","path":"/spec/template/spec/containers/0/volumeMounts","value":[{"name":"bin","mountPath":"/opt/showback"}]},
  {"op":"add","path":"/spec/template/spec/volumes","value":[{"name":"bin","hostPath":{"path":"/opt/showback","type":"Directory"}}]},
  {"op":"add","path":"/spec/template/spec/securityContext/runAsUser","value":65532}]' >/dev/null
-k -n $NS rollout status deploy/clickhouse --timeout=300s >/dev/null && pass "clickhouse up" || { fail "clickhouse"; exit 1; }
+k -n $NS rollout status deploy/clickhouse --timeout=300s >/dev/null && pass "clickhouse up" || { fail "clickhouse"; diag; exit 1; }
 k -n $NS rollout status deploy/sb-showback --timeout=300s >/dev/null && pass "showback up (migrated, in enforce mode)" || { fail "showback"; diag; exit 1; }
 k -n $NS get deploy sb-showback -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="AUTH_MODE")].value}' | grep -qx enforce && pass "AUTH_MODE=enforce (chart default)" || fail "AUTH_MODE"
 
