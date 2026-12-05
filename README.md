@@ -230,6 +230,38 @@ curl 'localhost:8080/v1/showback?granularity=daily&tagKey=project'
 
 Requires **ClickHouse ≥ 24.12** (refreshable materialized views).
 
+## Retention
+
+Raw rows are kept for a configurable time, the daily rollups forever.
+
+| Table | Kind | Kept |
+|---|---|---|
+| `usage_records` | raw | `retention.rawMonths` (default 13) |
+| `showback_records` | raw (rated copy of usage) | `retention.rawMonths` |
+| `showback_daily`, `showback_daily_by_tag` | rollup | forever (no TTL) |
+| `showback_monthly`, `showback_monthly_by_tag`, `showback_unrated` | views | derived, no storage of their own |
+| `price_list` and the price views/dictionary | configuration | forever |
+
+- The TTL counts from the row's `window_start`, not from ingestion: a row is deleted `rawMonths`
+  months after the usage window it describes. `retention.rawMonths` (env `RAW_RETENTION_MONTHS`) is
+  an integer, at least 0; **`0` means no TTL: raw is kept forever**.
+- The start-up migration applies it with `ALTER TABLE ... MODIFY TTL` (or `REMOVE TTL` for 0) on both
+  raw tables, on a new estate and an existing one alike, and only when the table does not already
+  carry that value, so a restart does not rewrite the data. Changing the value and restarting
+  re-applies it. With `migrate: false` nothing is applied. ClickHouse deletes expired rows during
+  background merges, so they disappear some time after they expire, not at that instant.
+  Lowering the value deletes more; raising it cannot bring back rows already deleted.
+- The rollups are refreshed views over the raw tables, and a plain refresh would erase every day
+  whose raw rows were deleted. The two refreshable views therefore recompute only the live days (those
+  whose raw rows are all still inside the retention) and carry every earlier day over from the rollup
+  table itself, so the daily history outlives the raw rows. They embed the retention, so a start with
+  another value recreates the two views (the rollup tables, and their history, are kept).
+- `POST /v1/admin/rerate` answers `400` for a range that starts before the retention (`from` older
+  than `rawMonths` months ago): the raw rows are gone, re-rating would silently do nothing.
+  With `0` no range is refused. Daily rollups of days older than the raw retention are not
+  re-rated by any means; they keep the cost they had when the raw rows were deleted.
+- `GET /v1/usage/sum` reads `usage_records`, so a range older than the retention sums only what is left.
+
 ## ClickHouse user
 
 showback connects with the username and password in its configuration (`clickhouse.username`,
@@ -241,7 +273,7 @@ change the first `ON` clause). `SYSTEM RELOAD DICTIONARY` is the one exception: 
 grants it globally, not on a database:
 
 ```sql
-GRANT CREATE DATABASE, CREATE TABLE, CREATE DICTIONARY, DROP TABLE, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*
+GRANT CREATE DATABASE, CREATE TABLE, CREATE DICTIONARY, DROP TABLE, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, ALTER MODIFY TTL, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*
 ```
 
 What each is for: `CREATE DATABASE/TABLE/DICTIONARY` (the start-up migration, including the
@@ -249,7 +281,8 @@ views, which ClickHouse creates under `CREATE TABLE`, and the price dictionary, 
 every start), `DROP TABLE/DICTIONARY` (the one-time rename migration rebuilds tables and recreates
 the views and the dictionary; `DROP TABLE` also covers views), `INSERT` (usage, price
 periods, the rename copy), `SELECT` (reads, the rating chain, the dictionary's source), `dictGet`
-(rating), `OPTIMIZE` (`POST /v1/admin/rerate`), `SYSTEM RELOAD DICTIONARY` (after a price upsert),
+(rating), `OPTIMIZE` (`POST /v1/admin/rerate`), `ALTER MODIFY TTL` (the start-up migration sets or
+removes the raw retention TTL: see Retention), `SYSTEM RELOAD DICTIONARY` (after a price upsert),
 `SYSTEM VIEWS` (the rollup refresh in re-rating). `hack/clickhouse/grants.sql` is the same
 statement, and `hack/clickhouse/prove-grants.sh` (CI job `grants`) proves it: against a ClickHouse
 with no `default` user the whole lifecycle passes with these privileges, and fails with any one
@@ -274,6 +307,7 @@ helm install showback chart/showback \
 | `CLICKHOUSE_DATABASE` | `showback` | Database (created on migrate) |
 | `CLICKHOUSE_USERNAME` | `default` | User |
 | `CLICKHOUSE_PASSWORD` | — | Password (Secret-mounted in the chart) |
+| `RAW_RETENTION_MONTHS` | `13` | Months raw rows are kept (chart: `retention.rawMonths`); `0` keeps them forever: see Retention |
 | `MIGRATE` | `true` | Apply embedded DDL at startup |
 | `PORT` | `8080` | HTTP port |
 | `AUTH_MODE` | `enforce` | `enforce` or `off` (tests only): see Write authorization |

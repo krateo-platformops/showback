@@ -59,6 +59,13 @@ auth:
   #     metrics: [llm_cost_usd]
   readers: []
 
+# Retention of the RAW tables (usage_records, showback_records), counted from a row's window start.
+# The daily rollups (showback_daily, showback_daily_by_tag) are never expired.
+retention:
+  # Months raw rows are kept. Integer >= 0; 0 = no TTL, keep raw forever. POST /v1/admin/rerate
+  # refuses windows older than this (raw rows before it are gone).
+  rawMonths: 13
+
 # Apply the embedded ClickHouse DDL at startup (idempotent).
 migrate: true
 

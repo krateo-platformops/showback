@@ -105,7 +105,7 @@ func TestUsageSum_Exact(t *testing.T) {
 // openAs opens a Store on the shared test ClickHouse as the given user.
 func openAs(t *testing.T, db, user, pass string) *Store {
 	t.Helper()
-	st, err := Open(Config{Addr: os.Getenv("SHOWBACK_TEST_CLICKHOUSE"), Database: db, Username: user, Password: pass}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	st, err := Open(Config{Addr: os.Getenv("SHOWBACK_TEST_CLICKHOUSE"), Database: db, Username: user, Password: pass, RawMonths: 13}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

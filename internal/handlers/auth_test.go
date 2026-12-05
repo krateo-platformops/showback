@@ -18,6 +18,7 @@ import (
 type fakeBackend struct {
 	inserted, upserted, rerated int
 	sums                        []store.SumParams
+	rawMonths                   int
 	sumErr                      error
 }
 
@@ -34,6 +35,7 @@ func (f *fakeBackend) ListPrices(context.Context) ([]store.PriceEntry, error) { 
 func (f *fakeBackend) QueryShowback(context.Context, store.QueryParams) ([]store.ShowbackRow, error) {
 	return nil, nil
 }
+func (f *fakeBackend) RawMonths() int                                     { return f.rawMonths }
 func (f *fakeBackend) Rerate(context.Context, time.Time, time.Time) error { f.rerated++; return nil }
 func (f *fakeBackend) UsageSum(_ context.Context, p store.SumParams) (store.SumResult, error) {
 	f.sums = append(f.sums, p)
@@ -265,5 +267,28 @@ func TestTokenIsNeverInTheResponseOrLog(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "SECRET-TOKEN") {
 		t.Error("token written to the log")
+	}
+}
+
+func TestRerateRefusesWindowsOlderThanRawRetention(t *testing.T) {
+	mux, fb := server(t, auth.ModeEnforce, tokens)
+	fb.rawMonths = 13
+	day := func(months int) string { return time.Now().UTC().AddDate(0, -months, 0).Format("2006-01-02") }
+	to := time.Now().UTC().Format("2006-01-02")
+
+	w := do(mux, "POST", "/v1/admin/rerate?from="+day(14)+"&to="+to, "tr", "")
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "raw retention of 13 months") {
+		t.Errorf("a window starting before the retention: %d %s", w.Code, w.Body)
+	}
+	if fb.rerated != 0 {
+		t.Error("nothing may be re-rated for a refused window")
+	}
+	if w := do(mux, "POST", "/v1/admin/rerate?from="+day(12)+"&to="+to, "tr", ""); w.Code != 202 {
+		t.Errorf("a window inside the retention: %d %s", w.Code, w.Body)
+	}
+	// 0 keeps raw forever: nothing is too old.
+	fb.rawMonths = 0
+	if w := do(mux, "POST", "/v1/admin/rerate?from=2001-01-01&to="+to, "tr", ""); w.Code != 202 {
+		t.Errorf("retention 0: %d %s", w.Code, w.Body)
 	}
 }

@@ -32,6 +32,18 @@ func main() {
 		Password: os.Getenv("CLICKHOUSE_PASSWORD"),
 	}
 
+	// RAW_RETENTION_MONTHS: months raw usage/rated rows are kept (default 13); 0 keeps them forever.
+	if v := os.Getenv("RAW_RETENTION_MONTHS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			log.Error("RAW_RETENTION_MONTHS must be a whole number of months, 0 or more", slog.String("value", v))
+			os.Exit(1)
+		}
+		cfg.RawMonths = n
+	} else {
+		cfg.RawMonths = 13
+	}
+
 	st, err := store.Open(cfg, log)
 	if err != nil {
 		log.Error("store open failed", slog.Any("err", err))
