@@ -4,9 +4,11 @@ package handlers
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/krateo-platformops/showback/internal/store"
@@ -44,7 +46,7 @@ func (h *handler) readyz(w http.ResponseWriter, r *http.Request) {
 func (h *handler) ingestUsage(w http.ResponseWriter, r *http.Request) {
 	var records []store.UsageRecord
 	if err := decodeOneOrMany(r, &records); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeErr(w, http.StatusBadRequest, withFieldHints(err, usageFieldHints))
 		return
 	}
 	if len(records) == 0 {
@@ -68,7 +70,7 @@ func (h *handler) ingestUsage(w http.ResponseWriter, r *http.Request) {
 func (h *handler) upsertPrices(w http.ResponseWriter, r *http.Request) {
 	var entries []store.PriceEntry
 	if err := decodeOneOrMany(r, &entries); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+		writeErr(w, http.StatusBadRequest, withFieldHints(err, priceFieldHints))
 		return
 	}
 	if len(entries) == 0 {
@@ -99,10 +101,14 @@ func (h *handler) listPrices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) queryShowback(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Has("service") {
+		writeErr(w, http.StatusBadRequest, errors.New(`query parameter "service" was renamed to "blueprint": use ?blueprint=<name>`))
+		return
+	}
 	q := store.QueryParams{
 		Org:         r.URL.Query().Get("org"),
 		Tenant:      r.URL.Query().Get("tenant"),
-		Service:     r.URL.Query().Get("service"),
+		Blueprint:   r.URL.Query().Get("blueprint"),
 		Metric:      r.URL.Query().Get("metric"),
 		Granularity: r.URL.Query().Get("granularity"),
 		TagKey:      r.URL.Query().Get("tagKey"),
@@ -177,6 +183,28 @@ func decodeOneOrMany[T any](r *http.Request, out *[]T) error {
 	}
 	*out = []T{one}
 	return nil
+}
+
+// usageFieldHints and priceFieldHints name the replacement of a field that no longer exists.
+// There is no alias: a payload that still carries the old field is refused, not translated.
+var (
+	usageFieldHints = map[string]string{
+		"service": `field "service" was renamed to "blueprint": send {"blueprint": "<name>"} instead`,
+	}
+	priceFieldHints = map[string]string{
+		"service": `field "service" was renamed to "blueprint": send {"blueprint": "<name>"} instead`,
+	}
+)
+
+// withFieldHints turns encoding/json's `unknown field "x"` into a message that names what to
+// send instead, for the fields in hints.
+func withFieldHints(err error, hints map[string]string) error {
+	for field, hint := range hints {
+		if strings.Contains(err.Error(), fmt.Sprintf("unknown field %q", field)) {
+			return errors.New(hint)
+		}
+	}
+	return err
 }
 
 // decodeStrict decodes raw into v, rejecting fields v does not declare.

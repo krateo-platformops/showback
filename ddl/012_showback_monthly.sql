@@ -6,10 +6,10 @@ SELECT
     toStartOfMonth(day) AS month,
     org,
     tenant,
-    service,
+    blueprint,
     metric,
     currency,
     sum(quantity) AS quantity,
     sum(cost)     AS cost
 FROM {{database}}.showback_daily
-GROUP BY month, org, tenant, service, metric, currency
+GROUP BY month, org, tenant, blueprint, metric, currency

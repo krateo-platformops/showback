@@ -6,12 +6,17 @@
 -- rated = 0 marks usage with no covering price period: cost is NULL (never a
 -- silent zero) and the row is surfaced by the showback_unrated dead-letter
 -- view (ddl/007) while being excluded from every rollup.
+--
+-- rating_status says why: 'rated', 'unpriced' (no covering price period: a tariff gap)
+-- or 'showback_only'. Usage whose source is 'otel' (telemetry measured inside the
+-- child) is showback only and is NEVER priced: it carries cost 0 and no price, stays
+-- in the rollups as quantity, and is not a tariff gap, so it is not in showback_unrated.
 CREATE TABLE IF NOT EXISTS {{database}}.showback_records
 (
     record_id     String,
     org           LowCardinality(String),
     tenant        LowCardinality(String),
-    service       LowCardinality(String),
+    blueprint     LowCardinality(String),
     resource_id   String,
     metric        LowCardinality(String),
     quantity      Float64,
@@ -21,6 +26,7 @@ CREATE TABLE IF NOT EXISTS {{database}}.showback_records
     currency      LowCardinality(String),
     price_list_id String,
     rated         UInt8,
+    rating_status LowCardinality(String) DEFAULT if(rated = 1, 'rated', 'unpriced'),
     window_start  DateTime64(3, 'UTC'),
     window_end    DateTime64(3, 'UTC'),
     tags          Map(LowCardinality(String), String),
@@ -28,4 +34,4 @@ CREATE TABLE IF NOT EXISTS {{database}}.showback_records
 )
 ENGINE = ReplacingMergeTree(rated_at)
 PARTITION BY toYYYYMM(window_start)
-ORDER BY (org, tenant, service, metric, resource_id, window_start, record_id)
+ORDER BY (org, tenant, blueprint, metric, resource_id, window_start, record_id)

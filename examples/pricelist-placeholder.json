@@ -1,7 +1,7 @@
 [
   {
     "priceListId": "placeholder-v1",
-    "service": "compute",
+    "blueprint": "compute",
     "metric": "cpu_core_hours",
     "unit": "core-hour",
     "unitPrice": 0.05,
@@ -10,7 +10,7 @@
   },
   {
     "priceListId": "placeholder-v1",
-    "service": "compute",
+    "blueprint": "compute",
     "metric": "ram_gb_hours",
     "unit": "GiB-hour",
     "unitPrice": 0.01,
@@ -19,7 +19,7 @@
   },
   {
     "priceListId": "placeholder-v1",
-    "service": "storage",
+    "blueprint": "storage",
     "metric": "block_gb_hours",
     "unit": "GiB-hour",
     "unitPrice": 0.0002,

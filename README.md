@@ -1,9 +1,9 @@
 # showback
 
 Agnostic showback/rating engine over ClickHouse: contract-emitted usage
-records x versioned price lists, applied identically to every service.
+records x versioned price lists, applied identically to every blueprint.
 
-The engine is a **generic mechanism**. Actual tariffs, service names and
+The engine is a **generic mechanism**. Actual tariffs, blueprint names and
 metrics are external configuration owned by whoever assembles a platform on
 top of it — this repo only ships placeholder examples.
 
@@ -27,7 +27,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
                                          (tags map exploded; untagged = '' null bucket)
 ```
 
-- **Versioned price list** (`ddl/002`): one row per `(service, metric,
+- **Versioned price list** (`ddl/002`): one row per `(blueprint, metric,
   valid_from)` validity period with **half-open** `[valid_from, valid_to)`
   semantics — a period ends exactly where the next one starts. A price change
   never mutates history: the open period is closed and a new period row is
@@ -71,7 +71,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 | `POST` | `/v1/usage` | Ingest UsageRecords (object or array). Idempotent: `recordId` defaults to a deterministic hash of the usage window. |
 | `POST` | `/v1/pricelists` | Upsert price periods; closes overlapping open periods, reloads the dictionary. |
 | `GET` | `/v1/pricelists` | List price periods. |
-| `GET` | `/v1/showback` | Query rollups. Params: `org`, `tenant`, `service`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). |
+| `GET` | `/v1/showback` | Query rollups. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). |
 | `POST` | `/v1/admin/rerate` | Recompute a window (`from`, `to` required). |
 | `GET` | `/healthz`, `/readyz` | Probes. |
 
@@ -91,7 +91,7 @@ rejected (`400`), so a misspelt field cannot load as a zero price.
 | Field | Required | Meaning |
 |---|---|---|
 | `priceListId` | yes | Which price list version this period belongs to. |
-| `service`, `metric` | yes | The usage this price rates: matched exactly against `UsageRecord.service` and `.metric`. |
+| `blueprint`, `metric` | yes | The usage this price rates: matched exactly against `UsageRecord.blueprint` and `.metric`. |
 | `unit` | yes | Free text, stored and listed, never used in rating. Write it as what one `unitPrice` buys. |
 | `unitPrice` | yes | `>= 0`. Each usage record costs `quantity × unitPrice`: the price is per record, so for a metric sampled every 5 minutes it is the price of one unit held for 5 minutes. |
 | `currency` | no | Default `EUR`. Rollups are per currency. |
@@ -99,9 +99,44 @@ rejected (`400`), so a misspelt field cannot load as a zero price.
 | `validTo` | no | RFC3339, after `validFrom`. Omitted means open-ended. |
 
 Posting a period whose `validFrom` falls inside an open period of the same
-`(service, metric)` closes that one at the new `validFrom`. Posting an existing
-`(service, metric, validFrom)` again replaces it, including its `validTo`: to make
+`(blueprint, metric)` closes that one at the new `validFrom`. Posting an existing
+`(blueprint, metric, validFrom)` again replaces it, including its `validTo`: to make
 re-posting a whole price history idempotent, give every period but the last its `validTo`.
+
+### In-child telemetry is showback only (`source = 'otel'`)
+
+Only usage measured outside the child is billed. A usage record whose `source` is `otel`
+(telemetry measured inside the child) is **showback only and never priced**, whatever the price
+list holds for its `(blueprint, metric)`. The rating view (`ddl/006`) writes it to
+`showback_records` with `rated = 0`, no `price_list_id`, `unit_price` 0, `cost` 0 and
+`rating_status = 'showback_only'` (cost is 0, never NULL, so it cannot be mistaken for a tariff
+gap). It is not in `showback_unrated` (that view lists `rating_status = 'unpriced'`, the real
+tariff gaps), and it stays visible: the daily, monthly and per-tag rollups keep its quantity,
+with cost 0 and an empty currency. Every other source (`adapter`, the default, and any other
+name) is priced as before. Re-rating a window (`POST /v1/admin/rerate`) and retroactive price
+changes keep this, because the decision is made from the usage row's `source` each time.
+`showback_records.rating_status` (`rated`, `unpriced`, `showback_only`) is new; rows rated before
+it existed get `rated` or `unpriced` from their `rated` flag.
+
+### Breaking change: `service` is now `blueprint`
+
+The usage field `service` was always the blueprint's name, and is now called `blueprint` everywhere:
+the `POST /v1/usage` and `POST /v1/pricelists` payloads, the `blueprint` query parameter and
+response field of `GET /v1/showback`, and the ClickHouse columns. There is no alias: a payload
+that still carries `service` is refused with `400` (`field "service" was renamed to "blueprint"`),
+and so is a `?service=` query parameter. Producers must be updated before showback is.
+
+Upgrading an existing database is automatic and idempotent (`MIGRATE=true`, the default):
+migration 014 rebuilds `usage_records`, `price_list`, `showback_records`, `showback_daily` and
+`showback_daily_by_tag` (the column is in their sorting key, so it cannot be renamed in place).
+For each table it creates the new table from the same DDL file a new estate uses, copies every
+row, compares row counts, swaps the two with `EXCHANGE TABLES`, and drops the old table only
+once the new one holds at least its rows. The views, the rating materialized view and the price
+dictionary are dropped first and recreated by the regular DDL pass. `record_id` is copied, never
+recomputed: its hash input and byte layout are unchanged, so records stay deduplicated across the
+upgrade. A database without the old column (new, empty or already migrated) is not touched.
+Usage POSTed between the views being dropped and recreated is stored but not rated; run
+`POST /v1/admin/rerate` for that window if writers were not stopped.
 
 ## Run
 

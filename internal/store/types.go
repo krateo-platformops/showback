@@ -13,7 +13,7 @@ type UsageRecord struct {
 	RecordID    string            `json:"recordId,omitempty"`
 	Org         string            `json:"org"`
 	Tenant      string            `json:"tenant"`
-	Service     string            `json:"service"`
+	Blueprint   string            `json:"blueprint"`
 	ResourceID  string            `json:"resourceId"`
 	Metric      string            `json:"metric"`
 	Quantity    float64           `json:"quantity"`
@@ -32,8 +32,8 @@ func (u *UsageRecord) Validate() error {
 		return fmt.Errorf("org is required")
 	case u.Tenant == "":
 		return fmt.Errorf("tenant is required")
-	case u.Service == "":
-		return fmt.Errorf("service is required")
+	case u.Blueprint == "":
+		return fmt.Errorf("blueprint is required")
 	case u.Metric == "":
 		return fmt.Errorf("metric is required")
 	case u.WindowStart.IsZero() || u.WindowEnd.IsZero():
@@ -47,7 +47,7 @@ func (u *UsageRecord) Validate() error {
 		u.Source = "adapter"
 	}
 	if u.RecordID == "" {
-		u.RecordID = deterministicID(u.Org, u.Tenant, u.Service, u.ResourceID, u.Metric, u.WindowStart.UTC().Format(time.RFC3339Nano))
+		u.RecordID = deterministicID(u.Org, u.Tenant, u.Blueprint, u.ResourceID, u.Metric, u.WindowStart.UTC().Format(time.RFC3339Nano))
 	}
 	return nil
 }
@@ -65,7 +65,7 @@ func deterministicID(parts ...string) string {
 // is external input: the engine only stores and applies it.
 type PriceEntry struct {
 	PriceListID string     `json:"priceListId"`
-	Service     string     `json:"service"`
+	Blueprint   string     `json:"blueprint"`
 	Metric      string     `json:"metric"`
 	Unit        string     `json:"unit"`
 	UnitPrice   float64    `json:"unitPrice"`
@@ -79,8 +79,8 @@ func (p *PriceEntry) Validate() error {
 	switch {
 	case p.PriceListID == "":
 		return fmt.Errorf("priceListId is required")
-	case p.Service == "":
-		return fmt.Errorf("service is required")
+	case p.Blueprint == "":
+		return fmt.Errorf("blueprint is required")
 	case p.Metric == "":
 		return fmt.Errorf("metric is required")
 	case p.UnitPrice < 0:
@@ -98,14 +98,14 @@ func (p *PriceEntry) Validate() error {
 
 // ShowbackRow is one aggregated showback line returned by queries.
 type ShowbackRow struct {
-	Period   time.Time `json:"period"`
-	Org      string    `json:"org"`
-	Tenant   string    `json:"tenant"`
-	Service  string    `json:"service"`
-	Metric   string    `json:"metric"`
-	Currency string    `json:"currency"`
-	TagKey   *string   `json:"tagKey,omitempty"`
-	TagValue *string   `json:"tagValue,omitempty"`
-	Quantity float64   `json:"quantity"`
-	Cost     float64   `json:"cost"`
+	Period    time.Time `json:"period"`
+	Org       string    `json:"org"`
+	Tenant    string    `json:"tenant"`
+	Blueprint string    `json:"blueprint"`
+	Metric    string    `json:"metric"`
+	Currency  string    `json:"currency"`
+	TagKey    *string   `json:"tagKey,omitempty"`
+	TagValue  *string   `json:"tagValue,omitempty"`
+	Quantity  float64   `json:"quantity"`
+	Cost      float64   `json:"cost"`
 }

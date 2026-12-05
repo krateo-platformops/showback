@@ -13,7 +13,7 @@
 -- rated = 0 / NULL cost instead of a silent zero-rate.
 CREATE DICTIONARY IF NOT EXISTS {{database}}.price_dict
 (
-    service       String,
+    blueprint     String,
     metric        String,
     price_list_id String DEFAULT '',
     unit_price    Float64 DEFAULT 0,
@@ -21,7 +21,7 @@ CREATE DICTIONARY IF NOT EXISTS {{database}}.price_dict
     valid_from    DateTime,
     valid_to_incl DateTime
 )
-PRIMARY KEY service, metric
+PRIMARY KEY blueprint, metric
 SOURCE(CLICKHOUSE(DB '{{database}}' TABLE 'price_periods'))
 LIFETIME(MIN 30 MAX 90)
 LAYOUT(COMPLEX_KEY_RANGE_HASHED(RANGE_LOOKUP_STRATEGY 'max'))

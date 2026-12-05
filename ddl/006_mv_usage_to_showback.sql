@@ -6,6 +6,11 @@
 -- dictGet returning '' means no price period covers window_start. Such rows
 -- are written with rated = 0 and cost = NULL (dead-letter, see ddl/007)
 -- instead of being silently zero-rated by the dictionary attribute default.
+--
+-- Usage with source = 'otel' is showback only: it is never priced, whatever the price list
+-- holds for its (blueprint, metric). It is written with rated = 0, no price, cost 0 and
+-- rating_status 'showback_only' (never NULL, so it is not mistaken for a tariff gap), and
+-- the rollups keep its quantity. Every other source is priced as before.
 CREATE MATERIALIZED VIEW IF NOT EXISTS {{database}}.mv_usage_to_showback
 TO {{database}}.showback_records
 AS
@@ -13,16 +18,17 @@ SELECT
     record_id,
     org,
     tenant,
-    service,
+    blueprint,
     resource_id,
     metric,
     quantity,
     unit,
-    dictGet('{{database}}.price_dict', 'price_list_id', (service, metric), toDateTime(window_start)) AS price_list_id,
+    if(source = 'otel', '', dictGet('{{database}}.price_dict', 'price_list_id', (blueprint, metric), toDateTime(window_start))) AS price_list_id,
     price_list_id != ''                                                                             AS rated,
-    if(rated = 1, dictGet('{{database}}.price_dict', 'unit_price', (service, metric), toDateTime(window_start)), 0) AS unit_price,
-    if(rated = 1, quantity * unit_price, NULL)                                                      AS cost,
-    if(rated = 1, dictGet('{{database}}.price_dict', 'currency', (service, metric), toDateTime(window_start)), '')  AS currency,
+    if(rated = 1, dictGet('{{database}}.price_dict', 'unit_price', (blueprint, metric), toDateTime(window_start)), 0) AS unit_price,
+    if(rated = 1, quantity * unit_price, if(source = 'otel', 0, NULL))                                AS cost,
+    if(rated = 1, dictGet('{{database}}.price_dict', 'currency', (blueprint, metric), toDateTime(window_start)), '')  AS currency,
+    multiIf(source = 'otel', 'showback_only', rated = 1, 'rated', 'unpriced')                         AS rating_status,
     window_start,
     window_end,
     tags,

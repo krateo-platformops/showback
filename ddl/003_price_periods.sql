@@ -12,7 +12,7 @@
 CREATE VIEW IF NOT EXISTS {{database}}.price_periods
 AS
 SELECT
-    service,
+    blueprint,
     metric,
     price_list_id,
     unit_price,
