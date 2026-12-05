@@ -33,6 +33,7 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 	mux.HandleFunc("GET /v1/pricelists", h.listPrices)
 	mux.HandleFunc("GET /v1/showback", h.queryShowback)
 	mux.HandleFunc("POST /v1/admin/rerate", h.rerate)
+	mux.HandleFunc("GET /v1/usage/sum", h.usageSum)
 }
 
 // Backend is the part of the store the handlers use.
@@ -43,6 +44,7 @@ type Backend interface {
 	ListPrices(ctx context.Context) ([]store.PriceEntry, error)
 	QueryShowback(ctx context.Context, q store.QueryParams) ([]store.ShowbackRow, error)
 	Rerate(ctx context.Context, from, to time.Time) error
+	UsageSum(ctx context.Context, p store.SumParams) (store.SumResult, error)
 }
 
 type handler struct {
@@ -330,4 +332,108 @@ func bearerToken(r *http.Request) (string, bool) {
 	}
 	t := strings.TrimSpace(v[len(prefix):])
 	return t, t != ""
+}
+
+// maxSumRange bounds one usage sum.
+const maxSumRange = 400 * 24 * time.Hour
+
+// maxSumField bounds the length of the tenant, metric and source parameters.
+const maxSumField = 256
+
+// parseSum reads and strictly validates the query of GET /v1/usage/sum: tenant, metric, from and
+// to are required, source is optional, nothing else is accepted, from and to are RFC3339 with
+// from < to, and the range is at most 400 days.
+func parseSum(r *http.Request) (store.SumParams, error) {
+	q := r.URL.Query()
+	for k := range q {
+		switch k {
+		case "tenant", "metric", "source", "from", "to":
+		default:
+			return store.SumParams{}, fmt.Errorf("unknown parameter %q", k)
+		}
+	}
+	one := func(k string, required bool) (string, error) {
+		vs := q[k]
+		if len(vs) > 1 {
+			return "", fmt.Errorf("%s: given more than once", k)
+		}
+		v := ""
+		if len(vs) == 1 {
+			v = vs[0]
+		}
+		if required && v == "" {
+			return "", fmt.Errorf("%s is required", k)
+		}
+		if len(v) > maxSumField {
+			return "", fmt.Errorf("%s: longer than %d characters", k, maxSumField)
+		}
+		return v, nil
+	}
+	var p store.SumParams
+	var err error
+	if p.Tenant, err = one("tenant", true); err != nil {
+		return p, err
+	}
+	if p.Metric, err = one("metric", true); err != nil {
+		return p, err
+	}
+	if p.Source, err = one("source", false); err != nil {
+		return p, err
+	}
+	for _, f := range []struct {
+		name string
+		dst  *time.Time
+	}{{"from", &p.From}, {"to", &p.To}} {
+		v, err := one(f.name, true)
+		if err != nil {
+			return p, err
+		}
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			return p, fmt.Errorf("%s must be RFC3339 (e.g. 2026-01-01T00:00:00Z)", f.name)
+		}
+		*f.dst = t.UTC()
+	}
+	if !p.From.Before(p.To) {
+		return p, errors.New("from must be before to")
+	}
+	if p.To.Sub(p.From) > maxSumRange {
+		return p, errors.New("the range must not exceed 400 days")
+	}
+	return p, nil
+}
+
+// usageSum answers GET /v1/usage/sum: the exact total of raw usage, independent of pricing.
+// It is authenticated like the writes; a caller must be a listed reader of the metric.
+func (h *handler) usageSum(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if h.auth.Enforcing() && !h.auth.IsReader(user) {
+		h.log.Warn("usage read denied", slog.String("user", user))
+		writeErr(w, http.StatusForbidden, fmt.Errorf("%s is not a reader", user))
+		return
+	}
+	p, err := parseSum(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if h.auth.Enforcing() && !h.auth.MetricReadable(user, p.Metric) {
+		h.log.Warn("usage read denied", slog.String("user", user), slog.String("metric", p.Metric))
+		writeErr(w, http.StatusForbidden, fmt.Errorf("%s may not read metric %q", user, p.Metric))
+		return
+	}
+	res, err := h.st.UsageSum(r.Context(), p)
+	switch {
+	case errors.Is(err, store.ErrMixedUnits):
+		writeErr(w, http.StatusConflict, err)
+		return
+	case err != nil:
+		h.log.Error("usage sum failed", slog.Any("err", err))
+		writeErr(w, http.StatusInternalServerError, errors.New("usage sum failed"))
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

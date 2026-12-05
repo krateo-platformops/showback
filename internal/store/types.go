@@ -58,7 +58,7 @@ func (u *UsageRecord) Validate() error {
 		u.Source = DefaultSource
 	}
 	if u.RecordID == "" {
-		u.RecordID = deterministicID(u.Org, u.Tenant, u.Blueprint, u.ResourceID, u.Metric, u.WindowStart.UTC().Format(time.RFC3339Nano))
+		u.RecordID = deterministicID(u.Source, u.Org, u.Tenant, u.Blueprint, u.ResourceID, u.Metric, u.WindowStart.UTC().Format(time.RFC3339Nano))
 	}
 	return nil
 }

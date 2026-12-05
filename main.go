@@ -101,13 +101,20 @@ func envBool(key string, def bool) bool {
 }
 
 // buildAuth reads AUTH_MODE (enforce|off, default enforce), AUTH_AUDIENCE, AUTH_CACHE_TTL and
-// AUTH_WRITERS (a JSON array of {user, sources, admin}).
+// AUTH_WRITERS (a JSON array of {user, sources, admin}) and AUTH_READERS (a JSON array of
+// {user, metrics}: who may call GET /v1/usage/sum).
 func buildAuth(log *slog.Logger) (*auth.Authenticator, error) {
 	mode := auth.Mode(envStr("AUTH_MODE", string(auth.ModeEnforce)))
 	var writers []auth.Writer
 	if raw := os.Getenv("AUTH_WRITERS"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &writers); err != nil {
 			return nil, fmt.Errorf("AUTH_WRITERS: %w", err)
+		}
+	}
+	var readers []auth.Reader
+	if raw := os.Getenv("AUTH_READERS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &readers); err != nil {
+			return nil, fmt.Errorf("AUTH_READERS: %w", err)
 		}
 	}
 	ttl := 60 * time.Second
@@ -132,5 +139,12 @@ func buildAuth(log *slog.Logger) (*auth.Authenticator, error) {
 			log.Warn("auth enforce with no writers: every write will be refused (403)")
 		}
 	}
-	return auth.New(mode, envStr("AUTH_AUDIENCE", "showback"), rev, writers, ttl)
+	az, err := auth.New(mode, envStr("AUTH_AUDIENCE", "showback"), rev, writers, ttl)
+	if err != nil {
+		return nil, err
+	}
+	if err := az.SetReaders(readers); err != nil {
+		return nil, err
+	}
+	return az, nil
 }

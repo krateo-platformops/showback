@@ -38,9 +38,10 @@ jobs:
       - name: Test
         run: |
           set -euo pipefail
-          go test -count=1 -v ./... | tee "$RUNNER_TEMP/test.log" | grep -E '^(--- |FAIL|ok)'
+          go test -count=1 -v ./... | tee "$RUNNER_TEMP/test.log" | grep -E '^(--- |FAIL|ok|    )'
           # The migration tests need ClickHouse: a skipped one means the service container is missing.
-          if grep -q '^--- SKIP' "$RUNNER_TEMP/test.log"; then echo "::error::a test was skipped"; exit 1; fi
+          # (TestGrants_Lifecycle needs the users.d ClickHouse of the `grants` job and skips here.)
+          if grep '^--- SKIP' "$RUNNER_TEMP/test.log" | grep -v 'TestGrants_Lifecycle' | grep -q .; then echo "::error::a test was skipped"; exit 1; fi
 
   helm:
     runs-on: ubuntu-latest
@@ -127,3 +128,30 @@ jobs:
           install_only: true
       - name: Write authorization e2e
         run: bash hack/kind/authz-e2e.sh
+
+  # The ClickHouse privileges showback needs, proven against a server with NO `default` user: the
+  # lifecycle test passes with hack/clickhouse/grants.sql and fails with any one privilege removed.
+  grants:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - name: ClickHouse without a default user, then prove the grants
+        run: |
+          set -euo pipefail
+          ADMIN_PASSWORD=$(openssl rand -hex 16); APP_PASSWORD=$(openssl rand -hex 16)
+          echo "::add-mask::$ADMIN_PASSWORD"; echo "::add-mask::$APP_PASSWORD"
+          mkdir -p "$RUNNER_TEMP/users.d"
+          bash hack/clickhouse/users-d.sh "$ADMIN_PASSWORD" "$APP_PASSWORD" noapp > "$RUNNER_TEMP/users.d/users.xml"
+          docker run -d --name ch -p 9000:9000 -v "$RUNNER_TEMP/users.d:/etc/clickhouse-server/users.d:ro" clickhouse/clickhouse-server:26.8-alpine >/dev/null
+          chlog() { docker cp ch:/var/log/clickhouse-server/clickhouse-server.err.log - 2>/dev/null | grep -a -E "Code:|Exception|CANNOT|rror" | sed -E -f hack/clickhouse/mask.sed | cut -c1-600 | head -20; }
+          trap chlog ERR
+          for _ in $(seq 1 60); do
+            docker exec -e P="$ADMIN_PASSWORD" ch sh -c 'clickhouse-client --user admin --password "$P" -q "SELECT 1"' >/dev/null 2>&1 && break
+            sleep 2
+          done
+          docker exec -e P="$ADMIN_PASSWORD" ch sh -c 'clickhouse-client --user admin --password "$P" -q "SELECT 1"' >/dev/null
+          if docker exec ch clickhouse-client -q 'SELECT 1' >/dev/null 2>&1; then echo "::error::the default user is still open"; exit 1; fi
+          CH_CONTAINER=ch ADMIN_PASSWORD="$ADMIN_PASSWORD" APP_PASSWORD="$APP_PASSWORD" bash hack/clickhouse/prove-grants.sh

@@ -53,6 +53,11 @@ auth:
   #                                      # a record without `source` counts as "adapter"
   #     admin: false                     # true: may POST /v1/pricelists and /v1/admin/rerate
   writers: []
+  # Who may read raw usage (GET /v1/usage/sum): user -> the metrics it may sum ("*" = any).
+  # Anyone not listed gets 403 (401 without a valid token). The other reads are not covered.
+  #   - user: system:serviceaccount:<namespace>:<serviceaccount>
+  #     metrics: [llm_cost_usd]
+  readers: []
 
 # Apply the embedded ClickHouse DDL at startup (idempotent).
 migrate: true

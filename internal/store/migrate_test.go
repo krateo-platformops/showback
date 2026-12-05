@@ -36,7 +36,13 @@ func testStore(t *testing.T, name string) *Store {
 }
 
 // applyLegacy creates the schema as it was before the rename (the DDL of ddl/001-013 at that time).
-func applyLegacy(t *testing.T, st *Store) {
+func applyLegacy(t *testing.T, st *Store) { applyLegacyAs(t, st, "", "") }
+
+// applyLegacyAs is applyLegacy with the old price dictionary reading its source as user/pass:
+// on a ClickHouse without a `default` user the credential-less dictionary of a real old estate
+// cannot read price_periods until the new start-up recreates it, but a test has to insert rows
+// (rated through that dictionary) before it does.
+func applyLegacyAs(t *testing.T, st *Store, user, pass string) {
 	t.Helper()
 	ctx := context.Background()
 	if err := st.conn.Exec(ctx, "CREATE DATABASE "+st.db); err != nil {
@@ -49,7 +55,11 @@ func applyLegacy(t *testing.T, st *Store) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := st.conn.Exec(ctx, strings.ReplaceAll(string(raw), "{{database}}", st.db)); err != nil {
+		sql := strings.ReplaceAll(string(raw), "{{database}}", st.db)
+		if user != "" {
+			sql = strings.ReplaceAll(sql, "TABLE 'price_periods'", "TABLE 'price_periods' USER '"+chQuote(user)+"' PASSWORD '"+chQuote(pass)+"'")
+		}
+		if err := st.conn.Exec(ctx, sql); err != nil {
 			t.Fatalf("legacy %s: %v", f, err)
 		}
 	}
@@ -136,8 +146,10 @@ func ids(t *testing.T, st *Store, table string) string {
 	return scalar(t, st, fmt.Sprintf("SELECT arrayStringConcat(arraySort(groupArray(record_id)), ',') FROM %s.%s%s", st.db, table, fin(table)))
 }
 
+// uuids lists the tables that hold data; the price dictionary is excluded because it is
+// CREATE OR REPLACEd at every start by design (it holds no data, only the source credentials).
 func uuids(t *testing.T, st *Store) string {
-	return scalar(t, st, fmt.Sprintf("SELECT arrayStringConcat(arraySort(groupArray(concat(name, ':', toString(uuid)))), ',') FROM system.tables WHERE database='%s'", st.db))
+	return scalar(t, st, fmt.Sprintf("SELECT arrayStringConcat(arraySort(groupArray(concat(name, ':', toString(uuid)))), ',') FROM system.tables WHERE database='%s' AND engine != 'Dictionary'", st.db))
 }
 
 func TestMigrate_EstateWithRows(t *testing.T) {

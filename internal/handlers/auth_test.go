@@ -15,7 +15,11 @@ import (
 	"github.com/krateo-platformops/showback/internal/store"
 )
 
-type fakeBackend struct{ inserted, upserted, rerated int }
+type fakeBackend struct {
+	inserted, upserted, rerated int
+	sums                        []store.SumParams
+	sumErr                      error
+}
 
 func (f *fakeBackend) Ping(context.Context) error { return nil }
 func (f *fakeBackend) InsertUsage(_ context.Context, r []store.UsageRecord) error {
@@ -31,6 +35,10 @@ func (f *fakeBackend) QueryShowback(context.Context, store.QueryParams) ([]store
 	return nil, nil
 }
 func (f *fakeBackend) Rerate(context.Context, time.Time, time.Time) error { f.rerated++; return nil }
+func (f *fakeBackend) UsageSum(_ context.Context, p store.SumParams) (store.SumResult, error) {
+	f.sums = append(f.sums, p)
+	return store.SumResult{Tenant: p.Tenant, Metric: p.Metric, Source: p.Source, From: p.From, To: p.To, Quantity: 1.5, Unit: "usd", Records: 3}, f.sumErr
+}
 
 type reviewer map[string]string
 
@@ -74,6 +82,12 @@ func server(t *testing.T, mode auth.Mode, rv auth.Reviewer) (*http.ServeMux, *fa
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := a.SetReaders([]auth.Reader{
+		{User: "reaper", Metrics: []string{"llm_cost_usd"}},
+		{User: "analyst", Metrics: []string{"*"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	fb := &fakeBackend{}
 	mux := http.NewServeMux()
 	Routes(mux, fb, slog.New(slog.NewTextHandler(io.Discard, nil)), a)
@@ -90,7 +104,7 @@ func do(mux *http.ServeMux, method, path, token, body string) *httptest.Response
 	return w
 }
 
-var tokens = reviewer{"tc": "collector", "tm": "meter", "tl": "legacy", "tr": "root", "tu": "stranger"}
+var tokens = reviewer{"treaper": "reaper", "tanalyst": "analyst", "tc": "collector", "tm": "meter", "tl": "legacy", "tr": "root", "tu": "stranger"}
 
 func TestNoTokenOrBadTokenIs401OnEveryWriteEndpoint(t *testing.T) {
 	mux, fb := server(t, auth.ModeEnforce, tokens)

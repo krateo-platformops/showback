@@ -68,6 +68,8 @@ spec:
               value: {{ .Values.auth.audience | quote }}
             - name: AUTH_CACHE_TTL
               value: {{ .Values.auth.cacheTTL | quote }}
+            - name: AUTH_READERS
+              value: {{ .Values.auth.readers | default list | toJson | quote }}
             - name: AUTH_WRITERS
               value: {{ .Values.auth.writers | default list | toJson | quote }}
           livenessProbe:

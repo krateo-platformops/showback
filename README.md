@@ -68,7 +68,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 
 | Method | Path | Description |
 |---|---|---|
-| `POST` | `/v1/usage` | Ingest UsageRecords (object or array). Idempotent: `recordId` defaults to a deterministic hash of the usage window. |
+| `POST` | `/v1/usage` | Ingest UsageRecords (object or array). Idempotent: `recordId` defaults to a deterministic hash of the usage window **and its source** (`source`, org, tenant, blueprint, resource, metric, window start), so two sources never collide on one window. |
 | `POST` | `/v1/pricelists` | Upsert price periods; closes overlapping open periods, reloads the dictionary. |
 | `GET` | `/v1/pricelists` | List price periods. |
 | `GET` | `/v1/showback` | Query rollups. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). |
@@ -85,6 +85,42 @@ engine filters only by the parameters a query names. Whoever
 can reach the API, or call a RESTAction pointing at it, sees what that query returns: pin
 `tenant` (and `org`) in the RESTAction for each audience, and restrict who can reach the
 Service.
+
+### Reserved blueprint names
+
+Blueprint names starting with `_` are reserved for platform use: `_platform` and `_unattributed`
+(host metering that belongs to no blueprint) and `_gateway` (LLM gateway spend). A Helm chart name
+cannot start with `_`, so these never collide with a real blueprint. showback does not enforce this:
+validation is unchanged (an empty blueprint is rejected, any other value is accepted), so the
+convention is the producers' to keep.
+
+### Raw usage sum
+
+`GET /v1/usage/sum?tenant=<t>&metric=<m>&from=<RFC3339>&to=<RFC3339>[&source=<s>]` returns the
+exact total of raw usage, independent of pricing (a usage cap reads it, where the priced rollups
+would round to whole days, lag by up to five minutes, and read an unpriced metric as zero):
+
+```json
+{"tenant":"acme","metric":"llm_cost_usd","source":"gateway","from":"2026-01-01T00:00:00Z","to":"2026-01-02T00:00:00Z","quantity":2.25,"unit":"usd","records":3}
+```
+
+- Summed over `usage_records` read with `FINAL`: a record delivered again (same `recordId`) counts
+  once, as its newest version. Records are selected by their window start in `[from, to)`
+  (millisecond precision); usage without a price counts like any other.
+- `tenant`, `metric`, `from`, `to` are required; `source` is optional (empty = every source).
+  `from`/`to` are RFC3339, `from` < `to`, at most 400 days apart. Unknown or repeated parameters are
+  `400`. If the records of the range have different units there is no single total: `409`.
+- **Authenticated from the start**, like the writes: `401` without a valid token, `403` for a user not
+  listed in `auth.readers` or asking for a metric it is not listed for:
+
+```yaml
+auth:
+  readers:
+    - user: system:serviceaccount:<ns>:<sa>
+      metrics: [llm_cost_usd]      # or ["*"]
+```
+
+The other read endpoints (`GET /v1/showback`, `GET /v1/pricelists`) are unchanged.
 
 ### Write authorization
 
@@ -194,6 +230,32 @@ curl 'localhost:8080/v1/showback?granularity=daily&tagKey=project'
 
 Requires **ClickHouse ≥ 24.12** (refreshable materialized views).
 
+## ClickHouse user
+
+showback connects with the username and password in its configuration (`clickhouse.username`,
+`clickhouse.password` or `clickhouse.existingSecret`); the price dictionary uses the same
+credentials for its own connection, so a ClickHouse that closes the `default` user works. The user
+needs exactly these privileges, in one statement (a users.d user reads only its first grants item),
+scoped to showback's database (`clickhouse.database`, `showback` by default; with another name,
+change the first `ON` clause). `SYSTEM RELOAD DICTIONARY` is the one exception: ClickHouse only
+grants it globally, not on a database:
+
+```sql
+GRANT CREATE DATABASE, CREATE TABLE, CREATE DICTIONARY, DROP TABLE, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*
+```
+
+What each is for: `CREATE DATABASE/TABLE/DICTIONARY` (the start-up migration, including the
+views, which ClickHouse creates under `CREATE TABLE`, and the price dictionary, which is replaced at
+every start), `DROP TABLE/DICTIONARY` (the one-time rename migration rebuilds tables and recreates
+the views and the dictionary; `DROP TABLE` also covers views), `INSERT` (usage, price
+periods, the rename copy), `SELECT` (reads, the rating chain, the dictionary's source), `dictGet`
+(rating), `OPTIMIZE` (`POST /v1/admin/rerate`), `SYSTEM RELOAD DICTIONARY` (after a price upsert),
+`SYSTEM VIEWS` (the rollup refresh in re-rating). `hack/clickhouse/grants.sql` is the same
+statement, and `hack/clickhouse/prove-grants.sh` (CI job `grants`) proves it: against a ClickHouse
+with no `default` user the whole lifecycle passes with these privileges, and fails with any one
+of them removed (`CREATE VIEW` and `DROP VIEW` were in the first list and the proof showed them
+unneeded, so they are not granted).
+
 ## Deploy
 
 Helm chart in `chart/showback` (values validated by
@@ -218,6 +280,7 @@ helm install showback chart/showback \
 | `AUTH_AUDIENCE` | `showback` | Audience a caller's token must be issued for |
 | `AUTH_CACHE_TTL` | `60s` | Positive TokenReview cache (capped at 60s) |
 | `AUTH_WRITERS` | `[]` | JSON: `[{"user","sources","admin"}]` |
+| `AUTH_READERS` | `[]` | JSON: `[{"user","metrics"}]`, who may call `GET /v1/usage/sum` |
 
 Notes: quantities/costs are `Float64` (showback, not billing-grade
 accounting). The price dictionary source assumes the engine's ClickHouse

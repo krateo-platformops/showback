@@ -94,6 +94,12 @@ type Writer struct {
 	Admin   bool     `json:"admin"`
 }
 
+// Reader is one entry of the read authorization map: the metrics a user may sum. "*" is every metric.
+type Reader struct {
+	User    string   `json:"user"`
+	Metrics []string `json:"metrics"`
+}
+
 type grant struct {
 	sources map[string]struct{}
 	admin   bool
@@ -108,6 +114,7 @@ type Authenticator struct {
 	ttl      time.Duration
 	now      func() time.Time
 	writers  map[string]grant
+	readers  map[string]map[string]struct{}
 
 	mu    sync.Mutex
 	cache map[string]cacheEntry
@@ -211,3 +218,45 @@ func (a *Authenticator) SourceAllowed(user, source string) bool {
 
 // IsAdmin reports whether user may call admin and price list mutations.
 func (a *Authenticator) IsAdmin(user string) bool { return a.writers[user].admin }
+
+// SetReaders installs the read authorization map (users allowed GET /v1/usage/sum).
+func (a *Authenticator) SetReaders(readers []Reader) error {
+	m := make(map[string]map[string]struct{}, len(readers))
+	for i, r := range readers {
+		if r.User == "" {
+			return fmt.Errorf("readers[%d]: user is empty", i)
+		}
+		if _, dup := m[r.User]; dup {
+			return fmt.Errorf("readers[%d]: user %q listed twice", i, r.User)
+		}
+		if len(r.Metrics) == 0 {
+			return fmt.Errorf("readers[%d] (%s): no metrics (use \"*\" for every metric)", i, r.User)
+		}
+		set := map[string]struct{}{}
+		for _, mt := range r.Metrics {
+			if mt == "" {
+				return fmt.Errorf("readers[%d] (%s): empty metric", i, r.User)
+			}
+			set[mt] = struct{}{}
+		}
+		m[r.User] = set
+	}
+	a.readers = m
+	return nil
+}
+
+// IsReader reports whether user is listed as a reader at all.
+func (a *Authenticator) IsReader(user string) bool { _, ok := a.readers[user]; return ok }
+
+// MetricReadable reports whether user may sum this metric.
+func (a *Authenticator) MetricReadable(user, metric string) bool {
+	set, ok := a.readers[user]
+	if !ok {
+		return false
+	}
+	if _, all := set["*"]; all {
+		return true
+	}
+	_, ok = set[metric]
+	return ok
+}
