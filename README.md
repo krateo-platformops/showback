@@ -227,11 +227,13 @@ Requires **ClickHouse ≥ 24.12** (refreshable materialized views).
 showback connects with the username and password in its configuration (`clickhouse.username`,
 `clickhouse.password` or `clickhouse.existingSecret`); the price dictionary uses the same
 credentials for its own connection, so a ClickHouse that closes the `default` user works. The user
-needs exactly these privileges, one statement scoped to showback's database (`clickhouse.database`,
-`showback` by default; with another name, change the `ON` clause):
+needs exactly these privileges, in one statement (a users.d user reads only its first grants item),
+scoped to showback's database (`clickhouse.database`, `showback` by default; with another name,
+change the first `ON` clause). `SYSTEM RELOAD DICTIONARY` is the one exception: ClickHouse only
+grants it globally, not on a database:
 
 ```sql
-GRANT CREATE DATABASE, CREATE TABLE, CREATE VIEW, CREATE DICTIONARY, DROP TABLE, DROP VIEW, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, dictGet, SYSTEM RELOAD DICTIONARY, SYSTEM VIEWS ON showback.*
+GRANT CREATE DATABASE, CREATE TABLE, CREATE VIEW, CREATE DICTIONARY, DROP TABLE, DROP VIEW, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*
 ```
 
 What each is for: `CREATE DATABASE/TABLE/VIEW/DICTIONARY` (the start-up migration, including the
