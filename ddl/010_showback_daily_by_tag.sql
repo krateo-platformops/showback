@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS {{database}}.showback_daily_by_tag
     day       Date,
     org       LowCardinality(String),
     tenant    LowCardinality(String),
-    service   LowCardinality(String),
+    blueprint LowCardinality(String),
     metric    LowCardinality(String),
     currency  LowCardinality(String),
     tag_key   LowCardinality(String),
@@ -23,4 +23,4 @@ CREATE TABLE IF NOT EXISTS {{database}}.showback_daily_by_tag
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMM(day)
-ORDER BY (org, tenant, service, metric, currency, tag_key, tag_value, day)
+ORDER BY (org, tenant, blueprint, metric, currency, tag_key, tag_value, day)

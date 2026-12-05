@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS {{database}}.showback_records
     record_id     String,
     org           LowCardinality(String),
     tenant        LowCardinality(String),
-    service       LowCardinality(String),
+    blueprint     LowCardinality(String),
     resource_id   String,
     metric        LowCardinality(String),
     quantity      Float64,
@@ -28,4 +28,4 @@ CREATE TABLE IF NOT EXISTS {{database}}.showback_records
 )
 ENGINE = ReplacingMergeTree(rated_at)
 PARTITION BY toYYYYMM(window_start)
-ORDER BY (org, tenant, service, metric, resource_id, window_start, record_id)
+ORDER BY (org, tenant, blueprint, metric, resource_id, window_start, record_id)

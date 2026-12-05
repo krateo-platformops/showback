@@ -91,6 +91,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.conn.Exec(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS %s", s.db)); err != nil {
 		return fmt.Errorf("creating database %s: %w", s.db, err)
 	}
+	// Rebuild a pre-rename estate first (a no-op on a new, empty or already migrated one), so
+	// the idempotent DDL below creates the views on top of the new tables.
+	if err := s.migrateServiceToBlueprint(ctx); err != nil {
+		return err
+	}
 	stmts, err := Statements(s.db)
 	if err != nil {
 		return err
@@ -108,7 +113,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 // the materialized-view chain.
 func (s *Store) InsertUsage(ctx context.Context, records []UsageRecord) error {
 	batch, err := s.conn.PrepareBatch(ctx, fmt.Sprintf(
-		"INSERT INTO %s.usage_records (record_id, org, tenant, service, resource_id, metric, quantity, unit, window_start, window_end, tags, source)", s.db))
+		"INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source)", s.db))
 	if err != nil {
 		return err
 	}
@@ -118,7 +123,7 @@ func (s *Store) InsertUsage(ctx context.Context, records []UsageRecord) error {
 			tags = map[string]string{}
 		}
 		if err := batch.Append(
-			r.RecordID, r.Org, r.Tenant, r.Service, r.ResourceID, r.Metric,
+			r.RecordID, r.Org, r.Tenant, r.Blueprint, r.ResourceID, r.Metric,
 			r.Quantity, r.Unit, r.WindowStart.UTC(), r.WindowEnd.UTC(), tags, r.Source,
 		); err != nil {
 			return err
@@ -131,7 +136,7 @@ func (s *Store) InsertUsage(ctx context.Context, records []UsageRecord) error {
 var maxValidTo = time.Date(2106, 2, 7, 6, 28, 15, 0, time.UTC)
 
 // UpsertPrices inserts price periods. For each entry, any period of the same
-// (service, metric) still open at the new validFrom is closed at validFrom
+// (blueprint, metric) still open at the new validFrom is closed at validFrom
 // (history is never mutated, only superseded), then the new period is
 // inserted and the range dictionary reloaded.
 func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
@@ -139,8 +144,8 @@ func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
 		rows, err := s.conn.Query(ctx, fmt.Sprintf(
 			`SELECT price_list_id, unit, toFloat64(unit_price), currency, valid_from
 			   FROM %s.price_list FINAL
-			  WHERE service = ? AND metric = ? AND valid_from < ? AND valid_to > ?`, s.db),
-			p.Service, p.Metric, p.ValidFrom.UTC(), p.ValidFrom.UTC())
+			  WHERE blueprint = ? AND metric = ? AND valid_from < ? AND valid_to > ?`, s.db),
+			p.Blueprint, p.Metric, p.ValidFrom.UTC(), p.ValidFrom.UTC())
 		if err != nil {
 			return err
 		}
@@ -161,14 +166,14 @@ func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
 		rows.Close()
 
 		batch, err := s.conn.PrepareBatch(ctx, fmt.Sprintf(
-			"INSERT INTO %s.price_list (price_list_id, service, metric, unit, unit_price, currency, valid_from, valid_to)", s.db))
+			"INSERT INTO %s.price_list (price_list_id, blueprint, metric, unit, unit_price, currency, valid_from, valid_to)", s.db))
 		if err != nil {
 			return err
 		}
 		for _, o := range toClose {
-			// Re-insert the same (service, metric, valid_from) key with a
+			// Re-insert the same (blueprint, metric, valid_from) key with a
 			// closed valid_to; ReplacingMergeTree keeps the newest row.
-			if err := batch.Append(o.id, p.Service, p.Metric, o.unit, o.price, o.currency, o.from, p.ValidFrom.UTC()); err != nil {
+			if err := batch.Append(o.id, p.Blueprint, p.Metric, o.unit, o.price, o.currency, o.from, p.ValidFrom.UTC()); err != nil {
 				return err
 			}
 		}
@@ -176,7 +181,7 @@ func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
 		if p.ValidTo != nil {
 			vt = p.ValidTo.UTC()
 		}
-		if err := batch.Append(p.PriceListID, p.Service, p.Metric, p.Unit, p.UnitPrice, p.Currency, p.ValidFrom.UTC(), vt); err != nil {
+		if err := batch.Append(p.PriceListID, p.Blueprint, p.Metric, p.Unit, p.UnitPrice, p.Currency, p.ValidFrom.UTC(), vt); err != nil {
 			return err
 		}
 		if err := batch.Send(); err != nil {
@@ -189,9 +194,9 @@ func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
 // ListPrices returns the (deduplicated) price periods.
 func (s *Store) ListPrices(ctx context.Context) ([]PriceEntry, error) {
 	rows, err := s.conn.Query(ctx, fmt.Sprintf(
-		`SELECT price_list_id, service, metric, unit, toFloat64(unit_price), currency, valid_from, valid_to
+		`SELECT price_list_id, blueprint, metric, unit, toFloat64(unit_price), currency, valid_from, valid_to
 		   FROM %s.price_list FINAL
-		  ORDER BY service, metric, valid_from`, s.db))
+		  ORDER BY blueprint, metric, valid_from`, s.db))
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +206,7 @@ func (s *Store) ListPrices(ctx context.Context) ([]PriceEntry, error) {
 	for rows.Next() {
 		var p PriceEntry
 		var vt time.Time
-		if err := rows.Scan(&p.PriceListID, &p.Service, &p.Metric, &p.Unit, &p.UnitPrice, &p.Currency, &p.ValidFrom, &vt); err != nil {
+		if err := rows.Scan(&p.PriceListID, &p.Blueprint, &p.Metric, &p.Unit, &p.UnitPrice, &p.Currency, &p.ValidFrom, &vt); err != nil {
 			return nil, err
 		}
 		if !vt.Equal(maxValidTo) {
@@ -216,7 +221,7 @@ func (s *Store) ListPrices(ctx context.Context) ([]PriceEntry, error) {
 type QueryParams struct {
 	Org         string
 	Tenant      string
-	Service     string
+	Blueprint   string
 	Metric      string
 	From        time.Time
 	To          time.Time
@@ -242,8 +247,8 @@ func (s *Store) QueryShowback(ctx context.Context, q QueryParams) ([]ShowbackRow
 		table += "_by_tag"
 	}
 
-	sel := fmt.Sprintf("SELECT %s AS period, org, tenant, service, metric, currency", period)
-	group := "period, org, tenant, service, metric, currency"
+	sel := fmt.Sprintf("SELECT %s AS period, org, tenant, blueprint, metric, currency", period)
+	group := "period, org, tenant, blueprint, metric, currency"
 	if byTag {
 		sel += ", tag_key, tag_value"
 		group += ", tag_key, tag_value"
@@ -261,8 +266,8 @@ func (s *Store) QueryShowback(ctx context.Context, q QueryParams) ([]ShowbackRow
 	if q.Tenant != "" {
 		where("tenant = ?", q.Tenant)
 	}
-	if q.Service != "" {
-		where("service = ?", q.Service)
+	if q.Blueprint != "" {
+		where("blueprint = ?", q.Blueprint)
 	}
 	if q.Metric != "" {
 		where("metric = ?", q.Metric)
@@ -283,7 +288,7 @@ func (s *Store) QueryShowback(ctx context.Context, q QueryParams) ([]ShowbackRow
 	if byTag && q.TagValue != "" {
 		where("tag_value = ?", q.TagValue)
 	}
-	sel += " GROUP BY " + group + " ORDER BY period, org, tenant, service, metric"
+	sel += " GROUP BY " + group + " ORDER BY period, org, tenant, blueprint, metric"
 
 	rows, err := s.conn.Query(ctx, sel, args...)
 	if err != nil {
@@ -295,7 +300,7 @@ func (s *Store) QueryShowback(ctx context.Context, q QueryParams) ([]ShowbackRow
 	for rows.Next() {
 		var r ShowbackRow
 		var d time.Time
-		dest := []any{&d, &r.Org, &r.Tenant, &r.Service, &r.Metric, &r.Currency}
+		dest := []any{&d, &r.Org, &r.Tenant, &r.Blueprint, &r.Metric, &r.Currency}
 		if byTag {
 			r.TagKey, r.TagValue = new(string), new(string)
 			dest = append(dest, r.TagKey, r.TagValue)
@@ -324,7 +329,7 @@ func (s *Store) QueryShowback(ctx context.Context, q QueryParams) ([]ShowbackRow
 func (s *Store) Rerate(ctx context.Context, from, to time.Time) error {
 	stmt := fmt.Sprintf(`
 		INSERT INTO %[1]s.usage_records
-		SELECT record_id, org, tenant, service, resource_id, metric, quantity, unit,
+		SELECT record_id, org, tenant, blueprint, resource_id, metric, quantity, unit,
 		       window_start, window_end, tags, source, now64(3) AS ingested_at
 		  FROM %[1]s.usage_records FINAL
 		 WHERE window_start >= ? AND window_start < ?`, s.db)

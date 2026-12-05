@@ -23,11 +23,11 @@ SELECT
     toDate(window_start) AS day,
     org,
     tenant,
-    service,
+    blueprint,
     metric,
     currency,
     sum(quantity)             AS quantity,
     sum(assumeNotNull(cost))  AS cost
 FROM {{database}}.showback_records FINAL
 WHERE rated = 1
-GROUP BY day, org, tenant, service, metric, currency
+GROUP BY day, org, tenant, blueprint, metric, currency

@@ -6,7 +6,7 @@ SELECT
     toStartOfMonth(day) AS month,
     org,
     tenant,
-    service,
+    blueprint,
     metric,
     currency,
     tag_key,
@@ -14,4 +14,4 @@ SELECT
     sum(quantity) AS quantity,
     sum(cost)     AS cost
 FROM {{database}}.showback_daily_by_tag
-GROUP BY month, org, tenant, service, metric, currency, tag_key, tag_value
+GROUP BY month, org, tenant, blueprint, metric, currency, tag_key, tag_value

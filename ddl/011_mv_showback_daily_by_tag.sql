@@ -10,7 +10,7 @@ SELECT
     toDate(window_start) AS day,
     org,
     tenant,
-    service,
+    blueprint,
     metric,
     currency,
     tag.1 AS tag_key,
@@ -20,4 +20,4 @@ SELECT
 FROM {{database}}.showback_records FINAL
 ARRAY JOIN if(empty(tags), [('', '')], arrayZip(mapKeys(tags), mapValues(tags))) AS tag
 WHERE rated = 1
-GROUP BY day, org, tenant, service, metric, currency, tag_key, tag_value
+GROUP BY day, org, tenant, blueprint, metric, currency, tag_key, tag_value

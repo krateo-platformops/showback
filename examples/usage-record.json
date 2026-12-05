@@ -2,7 +2,7 @@
   {
     "org": "org-a",
     "tenant": "tenant-1",
-    "service": "compute",
+    "blueprint": "compute",
     "resourceId": "vm-42",
     "metric": "cpu_core_hours",
     "quantity": 4,
@@ -17,7 +17,7 @@
   {
     "org": "org-a",
     "tenant": "tenant-1",
-    "service": "storage",
+    "blueprint": "storage",
     "resourceId": "vol-7",
     "metric": "block_gb_hours",
     "quantity": 100,

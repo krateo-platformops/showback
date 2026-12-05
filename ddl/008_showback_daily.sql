@@ -6,15 +6,15 @@
 -- at merge time, after the insert-time MV already summed the duplicate).
 CREATE TABLE IF NOT EXISTS {{database}}.showback_daily
 (
-    day      Date,
-    org      LowCardinality(String),
-    tenant   LowCardinality(String),
-    service  LowCardinality(String),
-    metric   LowCardinality(String),
-    currency LowCardinality(String),
-    quantity Float64,
-    cost     Float64
+    day       Date,
+    org       LowCardinality(String),
+    tenant    LowCardinality(String),
+    blueprint LowCardinality(String),
+    metric    LowCardinality(String),
+    currency  LowCardinality(String),
+    quantity  Float64,
+    cost      Float64
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMM(day)
-ORDER BY (org, tenant, service, metric, currency, day)
+ORDER BY (org, tenant, blueprint, metric, currency, day)

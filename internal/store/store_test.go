@@ -81,7 +81,7 @@ func TestUsageRecordValidate(t *testing.T) {
 		return UsageRecord{
 			Org:         "org-a",
 			Tenant:      "tenant-1",
-			Service:     "compute",
+			Blueprint:   "compute",
 			ResourceID:  "vm-1",
 			Metric:      "cpu_core_hours",
 			Quantity:    4,
@@ -125,7 +125,7 @@ func TestUsageRecordValidate(t *testing.T) {
 func TestPriceEntryValidate(t *testing.T) {
 	p := PriceEntry{
 		PriceListID: "placeholder-v1",
-		Service:     "compute",
+		Blueprint:   "compute",
 		Metric:      "cpu_core_hours",
 		Unit:        "core-hour",
 		UnitPrice:   0.05,
@@ -149,5 +149,46 @@ func TestPriceEntryValidate(t *testing.T) {
 	bad.ValidTo = &vt
 	if err := bad.Validate(); err == nil {
 		t.Error("expected error for validTo <= validFrom")
+	}
+}
+
+// record_id is a sha256 over the NUL-terminated parts; its input value and byte layout must
+// never change, or every stored record would be re-ingested as a new one. These values were
+// produced by the code before `service` was renamed `blueprint`.
+func TestRecordIDIsStable(t *testing.T) {
+	cases := []struct {
+		r    UsageRecord
+		want string
+	}{
+		{UsageRecord{Org: "default", Tenant: "alice", Blueprint: "openstack", ResourceID: "server-1", Metric: "vcpu_hours",
+			WindowStart: time.Date(2026, 11, 1, 11, 5, 0, 0, time.UTC), WindowEnd: time.Date(2026, 11, 1, 11, 10, 0, 0, time.UTC)},
+			"1c7c1de1d519577c4d7d5bc3073d5801"},
+		{UsageRecord{Org: "acme", Tenant: "t-9", Blueprint: "compute", ResourceID: "vm/\u00fc", Metric: "cpu",
+			WindowStart: time.Date(2026, 1, 2, 3, 4, 5, 123000000, time.UTC), WindowEnd: time.Date(2026, 1, 2, 4, 4, 5, 0, time.UTC)},
+			"66e12baf44bc7bbc3b3367141bc5b5f1"},
+	}
+	for _, c := range cases {
+		r := c.r
+		if err := r.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if r.RecordID != c.want {
+			t.Errorf("record_id changed: got %s, want %s", r.RecordID, c.want)
+		}
+	}
+}
+
+// The schema no longer mentions the old field name outside comments.
+func TestDDLHasNoServiceColumn(t *testing.T) {
+	stmts, _ := Statements("showback")
+	for i, s := range stmts {
+		for _, line := range strings.Split(s, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "--") {
+				continue
+			}
+			if strings.Contains(line, "service") {
+				t.Errorf("statement %d still mentions service: %q", i, line)
+			}
+		}
 	}
 }

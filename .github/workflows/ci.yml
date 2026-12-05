@@ -12,6 +12,20 @@ permissions:
 jobs:
   go:
     runs-on: ubuntu-latest
+    services:
+      clickhouse:
+        # The migration tests run against a real ClickHouse (refreshable materialized views, GA
+        # since 24.10), the version the platform ships.
+        image: clickhouse/clickhouse-server:26.8-alpine
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: "1"
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "clickhouse-client --query 'SELECT 1'"
+          --health-interval 5s --health-timeout 3s --health-retries 30
+    env:
+      SHOWBACK_TEST_CLICKHOUSE: 127.0.0.1:9000
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -22,7 +36,11 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Test
-        run: go test ./...
+        run: |
+          set -euo pipefail
+          go test -count=1 -v ./... | tee "$RUNNER_TEMP/test.log" | grep -E '^(--- |FAIL|ok)'
+          # The migration tests need ClickHouse: a skipped one means the service container is missing.
+          if grep -q '^--- SKIP' "$RUNNER_TEMP/test.log"; then echo "::error::a test was skipped"; exit 1; fi
 
   helm:
     runs-on: ubuntu-latest

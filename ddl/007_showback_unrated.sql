@@ -7,7 +7,7 @@ SELECT
     record_id,
     org,
     tenant,
-    service,
+    blueprint,
     resource_id,
     metric,
     quantity,
