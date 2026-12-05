@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added (0.5.0)
+
+- Raw retention: `usage_records` and `showback_records` expire `retention.rawMonths` months (default
+  13, chart value and `RAW_RETENTION_MONTHS`; integer, `0` = no TTL, keep forever) after the row's
+  window start. The daily rollups (`showback_daily`, `showback_daily_by_tag`) are kept forever. The
+  start-up migration (015) sets the TTL with `ALTER TABLE ... MODIFY TTL` on new and existing
+  estates, idempotently, and recreates the two refreshable rollup views so a refresh keeps the days
+  whose raw rows have expired instead of erasing them (the rollup tables are not touched).
+- `POST /v1/admin/rerate` answers `400` for a range starting before the raw retention instead of
+  silently re-rating nothing.
+- The ClickHouse user needs one more privilege, `ALTER MODIFY TTL ON showback.*` (see the README
+  section "ClickHouse user"); without it start-up fails on the TTL step. Grant it before upgrading.
+
 ### Breaking
 
 - The default `recordId` now includes the record's source: it is a hash of `(source, org, tenant,

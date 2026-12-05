@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +26,9 @@ type Config struct {
 	Database string
 	Username string
 	Password string
+	// RawMonths is how many months the raw tables (usage_records, showback_records) keep a row,
+	// counted from its window start. 0 keeps them forever. The daily rollups are never expired.
+	RawMonths int
 }
 
 // Store wraps the ClickHouse connection used by the engine.
@@ -35,12 +39,17 @@ type Store struct {
 	// user/pass are the configured ClickHouse credentials, also written into the price
 	// dictionary's source. pass is never logged: see redact.
 	user, pass string
+	// rawMonths is Config.RawMonths.
+	rawMonths int
 }
 
 // Open connects to ClickHouse. The database is created by Migrate.
 func Open(cfg Config, log *slog.Logger) (*Store, error) {
 	if !validIdent.MatchString(cfg.Database) {
 		return nil, fmt.Errorf("invalid database name %q", cfg.Database)
+	}
+	if cfg.RawMonths < 0 {
+		return nil, fmt.Errorf("invalid raw retention %d months: must be 0 (forever) or more", cfg.RawMonths)
 	}
 	conn, err := clickhouse.Open(&clickhouse.Options{
 		Addr: []string{cfg.Addr},
@@ -54,7 +63,7 @@ func Open(cfg Config, log *slog.Logger) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connecting to clickhouse: %w", err)
 	}
-	return &Store{conn: conn, db: cfg.Database, log: log, user: cfg.Username, pass: cfg.Password}, nil
+	return &Store{conn: conn, db: cfg.Database, log: log, user: cfg.Username, pass: cfg.Password, rawMonths: cfg.RawMonths}, nil
 }
 
 // Ping checks connectivity.
@@ -67,6 +76,9 @@ func (s *Store) Close() error { return s.conn.Close() }
 // in apply order.
 func Statements(database string) ([]string, error) { return StatementsWith(database, "", "") }
 
+// RawMonths is the configured raw retention in months (0 = forever).
+func (s *Store) RawMonths() int { return s.rawMonths }
+
 // chQuote escapes s for a ClickHouse single-quoted string literal.
 func chQuote(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s)
@@ -75,6 +87,11 @@ func chQuote(s string) string {
 // StatementsWith is Statements with the credentials the price dictionary's source connects
 // with. An empty user leaves the source without credentials (ClickHouse then uses `default`).
 func StatementsWith(database, user, password string) ([]string, error) {
+	return statementsFor(database, user, password, 0)
+}
+
+// statementsFor is StatementsWith for a raw retention of rawMonths (the rollup views embed it).
+func statementsFor(database, user, password string, rawMonths int) ([]string, error) {
 	auth := ""
 	if user != "" {
 		auth = " USER '" + chQuote(user) + "' PASSWORD '" + chQuote(password) + "'"
@@ -99,6 +116,7 @@ func StatementsWith(database, user, password string) ([]string, error) {
 		}
 		// The database first, the credentials last: a password is never itself expanded.
 		sql := strings.ReplaceAll(string(raw), "{{database}}", database)
+		sql = strings.ReplaceAll(sql, "{{raw_months}}", strconv.Itoa(rawMonths))
 		out = append(out, strings.ReplaceAll(sql, "{{source_auth}}", auth))
 	}
 	return out, nil
@@ -124,7 +142,12 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.migrateServiceToBlueprint(ctx); err != nil {
 		return err
 	}
-	stmts, err := StatementsWith(s.db, s.user, s.pass)
+	// A rollup view still on an older definition (or another retention) is dropped here; the DDL
+	// pass recreates it. Its target table, and so every rolled-up day, is kept.
+	if err := s.dropStaleRollupViews(ctx); err != nil {
+		return err
+	}
+	stmts, err := statementsFor(s.db, s.user, s.pass, s.rawMonths)
 	if err != nil {
 		return err
 	}
@@ -135,7 +158,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return fmt.Errorf("applying ddl: %s\n%s", s.redact(err.Error()), s.redact(stmt))
 		}
 	}
-	s.log.Info("schema migrated", slog.String("database", s.db), slog.Int("statements", len(stmts)))
+	if err := s.applyRawTTL(ctx); err != nil {
+		return err
+	}
+	s.log.Info("schema migrated", slog.String("database", s.db), slog.Int("statements", len(stmts)), slog.Int("rawMonths", s.rawMonths))
 	return nil
 }
 

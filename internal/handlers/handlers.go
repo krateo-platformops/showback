@@ -44,6 +44,8 @@ type Backend interface {
 	ListPrices(ctx context.Context) ([]store.PriceEntry, error)
 	QueryShowback(ctx context.Context, q store.QueryParams) ([]store.ShowbackRow, error)
 	Rerate(ctx context.Context, from, to time.Time) error
+	// RawMonths is the raw retention in months (0 = raw rows are kept forever).
+	RawMonths() int
 	UsageSum(ctx context.Context, p store.SumParams) (store.SumResult, error)
 }
 
@@ -193,6 +195,15 @@ func (h *handler) rerate(w http.ResponseWriter, r *http.Request) {
 	if err != nil || to.IsZero() {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("to is required (RFC3339 or YYYY-MM-DD)"))
 		return
+	}
+	// Raw rows older than the retention are gone, so re-rating them would silently do nothing (and the
+	// rollups of those days are history that is kept as it is). Refuse instead of answering 202.
+	if m := h.st.RawMonths(); m > 0 {
+		if oldest := time.Now().UTC().AddDate(0, -m, 0); from.Before(oldest) {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("from %s is older than the raw retention of %d months: raw usage before %s has been deleted and cannot be re-rated",
+				from.UTC().Format(time.RFC3339), m, oldest.Format(time.RFC3339)))
+			return
+		}
 	}
 	if err := h.st.Rerate(r.Context(), from, to); err != nil {
 		h.log.Error("rerate failed", slog.Any("err", err))

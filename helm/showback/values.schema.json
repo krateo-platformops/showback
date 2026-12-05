@@ -117,6 +117,17 @@
         }
       }
     },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rawMonths": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Months the raw tables are kept, from the row's window start. 0 = no TTL (keep forever). The daily rollups are never expired."
+        }
+      }
+    },
     "migrate": {
       "type": "boolean"
     },

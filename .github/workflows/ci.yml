@@ -77,6 +77,16 @@ jobs:
             if helm template t $c --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
           done
           if helm template t $c --set-json 'auth.writers=[{"user":"x","admn":true}]' >/dev/null 2>&1; then echo "::error::accepted a misspelt writer field"; exit 1; fi
+      - name: Raw retention rendering and refusals
+        run: |
+          set -euo pipefail
+          c=helm/showback
+          helm template t $c | grep -A1 'name: RAW_RETENTION_MONTHS' | grep -q 'value: "13"'
+          helm template t $c --set retention.rawMonths=6 | grep -A1 'name: RAW_RETENTION_MONTHS' | grep -q 'value: "6"'
+          helm template t $c --set retention.rawMonths=0 | grep -A1 'name: RAW_RETENTION_MONTHS' | grep -q 'value: "0"'
+          for bad in 'retention.rawMonths=-1' 'retention.rawMonths=1.5' 'retention.rawMonths=abc' 'retention.bogus=1'; do
+            if helm template t $c --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
+          done
 
   # The release pipeline's smoke test, run on every PR without pushing, so it is proven
   # before any tag rather than for the first time on a release.
