@@ -77,6 +77,25 @@ jobs:
             if helm template t $c --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
           done
           if helm template t $c --set-json 'auth.writers=[{"user":"x","admn":true}]' >/dev/null 2>&1; then echo "::error::accepted a misspelt writer field"; exit 1; fi
+      - name: Chart unit tests (helm-unittest)
+        run: |
+          set -euo pipefail
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.2.1 --verify=false
+          helm unittest helm/showback
+      - name: Optional pieces refuse and rename as designed
+        run: |
+          set -euo pipefail
+          c=helm/showback
+          kv=(--api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy)
+          # fail closed without Kyverno, never a silent skip
+          if helm template t $c --set tenantView.enabled=true >/dev/null 2>&1; then echo "::error::tenantView rendered without Kyverno"; exit 1; fi
+          helm template t $c "${kv[@]}" --set tenantView.enabled=true | grep -q 'kind: GeneratingPolicy'
+          # a loader Job is named after a hash of what it runs: same spec same name, any change a new name
+          job() { helm template t $c --set priceList.load.enabled=true --set priceList.load.configMapName=pl "$@" | grep -E '^  name: t-showback-pricelist-loader-'; }
+          [ "$(job)" = "$(job)" ] || { echo "::error::unstable Job name"; exit 1; }
+          [ "$(job)" != "$(job --set-string priceList.load.revision=2)" ] || { echo "::error::revision did not rename the Job"; exit 1; }
+          [ "$(job)" != "$(job --set priceList.load.image=x:1)" ] || { echo "::error::image did not rename the Job"; exit 1; }
+          [ "$(job)" != "$(job --set priceList.load.configMapName=other)" ] || { echo "::error::ConfigMap did not rename the Job"; exit 1; }
       - name: Raw retention rendering and refusals
         run: |
           set -euo pipefail
@@ -165,3 +184,117 @@ jobs:
           docker exec -e P="$ADMIN_PASSWORD" ch sh -c 'clickhouse-client --user admin --password "$P" -q "SELECT 1"' >/dev/null
           if docker exec ch clickhouse-client -q 'SELECT 1' >/dev/null 2>&1; then echo "::error::the default user is still open"; exit 1; fi
           CH_CONTAINER=ch ADMIN_PASSWORD="$ADMIN_PASSWORD" APP_PASSWORD="$APP_PASSWORD" bash hack/clickhouse/prove-grants.sh
+
+  # The optional platform pieces (tenantView, networkPolicy.ingress, priceList.load), all three on, on a
+  # real cluster with Kyverno: hack/kind/platform-e2e.sh creates nothing outside the kind cluster of this job.
+  platform-kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      IMAGE: showback:ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Public. Only the RESTAction CRD is used.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: krateo-platformops/snowplow
+          ref: 295c474093ef2fed5d247d981d89f21e15c00290
+          path: snowplow
+          persist-credentials: false
+      # Public. Only the Kyverno values (the RESTAction grants of Kyverno's controllers) are used.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: krateo-platformops/saas
+          ref: ae6510d3c3287bae15fa6c9c7a19eb9bd6e43c7f
+          path: saas
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v3.19.0
+      - name: Install kind and kubectl
+        uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1
+        with:
+          install_only: true
+      - uses: docker/setup-buildx-action@v4
+      - name: Build the image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: showback:ci
+          provenance: false
+      - name: Create the kind cluster and load the image
+        run: |
+          set -euo pipefail
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+          export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
+          kind create cluster --name platform-e2e --kubeconfig "$KUBECONFIG" --wait 180s
+          kind load docker-image showback:ci --name platform-e2e
+      - name: Kyverno 3.9.2, and wait until it serves
+        run: |
+          set -euo pipefail
+          helm upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace \
+            -f saas/policies/kyverno/kyverno-values.yaml --wait --timeout 8m
+          # Ready is when Kyverno SERVES: every controller rolled out, the admission service has a ready
+          # endpoint, the policy webhook accepts a server-side dry run of a valid policy and refuses a
+          # planted invalid-CEL one.
+          for d in kyverno-admission-controller kyverno-background-controller kyverno-cleanup-controller kyverno-reports-controller; do
+            kubectl -n kyverno rollout status "deployment/$d" --timeout=180s
+          done
+          probe() {  # probe VALID|INVALID
+            local expr=true; [ "$1" = INVALID ] && expr='object.foo(('
+            kubectl apply --dry-run=server -f - 2>&1 <<YAML
+          apiVersion: policies.kyverno.io/v1
+          kind: ValidatingPolicy
+          metadata: {name: readiness-probe}
+          spec:
+            validationActions: [Audit]
+            matchConstraints: {resourceRules: [{apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [configmaps]}]}
+            validations: [{expression: "$expr", message: "probe"}]
+          YAML
+          }
+          t0=$SECONDS
+          until kubectl -n kyverno get endpointslices -l kubernetes.io/service-name=kyverno-svc -o jsonpath='{.items[*].endpoints[*].conditions.ready}' | grep -q true; do
+            [ $((SECONDS-t0)) -lt 180 ] || { echo "kyverno-svc has no ready endpoint within 180s"; exit 1; }; sleep 2
+          done
+          n=0
+          until out=$(probe VALID); do
+            n=$((n+1)); [ $((SECONDS-t0)) -lt 300 ] || { echo "policy webhook did not answer within 300s: $out"; exit 1; }; sleep 2
+          done
+          echo "valid policy accepted by the server-side dry run (after $n refused probes): $out"
+          out=$(probe INVALID) && { echo "the invalid-CEL probe was ACCEPTED: $out"; exit 1; }
+          grep -q "denied the request" <<<"$out" || { echo "the invalid-CEL probe failed for another reason: $out"; exit 1; }
+          echo "planted invalid CEL refused by Kyverno's webhook: $(head -c 200 <<<"$out")"
+      - name: Platform pieces e2e
+        shell: bash
+        env:
+          SNOWPLOW: ${{ github.workspace }}/snowplow
+        run: |
+          set -o pipefail
+          # Anything password- or token-shaped is masked before it reaches the log.
+          mask() { sed -E -u -e 's/((password|passwd|token|secret|credential)[A-Za-z_]*["]?[:=] *)[^ ,"}]+/\1***/Ig' -e 's/eyJ[A-Za-z0-9_.-]{20,}/***jwt***/g'; }
+          bash hack/kind/platform-e2e.sh 2>&1 | mask | tee "$RUNNER_TEMP/e2e.log"
+      - name: Summary
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/e2e.log" ] && { echo '```'; grep -E '^(PASS|FAIL|ABORT|==)' "$RUNNER_TEMP/e2e.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Collect diagnostics
+        if: failure() || cancelled()
+        run: |
+          mask() { sed -E -e 's/((password|passwd|token|secret|credential)[A-Za-z_]*["]?[:=] *)[^ ,"}]+/\1***/Ig' -e 's/eyJ[A-Za-z0-9_.-]{20,}/***jwt***/g'; }
+          d="$RUNNER_TEMP/diag"; mkdir -p "$d"
+          kubectl get pods -A -o wide 2>&1 | mask > "$d/pods.txt" || true
+          kubectl get events -A --sort-by=.lastTimestamp 2>&1 | mask > "$d/events.txt" || true
+          kubectl get generatingpolicies,validatingpolicies,restactions,networkpolicies,jobs -A -o wide 2>&1 | mask > "$d/objects.txt" || true
+          kubectl -n krateo-system describe pods 2>&1 | mask > "$d/describe-krateo-system.txt" || true
+          kubectl -n krateo-system logs -l app.kubernetes.io/name=showback --all-containers --tail=-1 2>&1 | mask > "$d/showback.log" || true
+          kubectl -n krateo-system logs -l app.kubernetes.io/name=showback-pricelist-loader --all-containers --tail=-1 2>&1 | mask > "$d/loader.log" || true
+          for n in admission background cleanup reports; do kubectl -n kyverno logs "deploy/kyverno-$n-controller" --tail=500 2>&1 | mask > "$d/kyverno-$n.log" || true; done
+          [ -f "$RUNNER_TEMP/e2e.log" ] && mask < "$RUNNER_TEMP/e2e.log" > "$d/e2e.log" || true
+      - name: Upload diagnostics
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platform-e2e-diagnostics
+          path: ${{ runner.temp }}/diag
+          if-no-files-found: warn

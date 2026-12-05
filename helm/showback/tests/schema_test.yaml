@@ -1,0 +1,28 @@
+suite: schema is closed
+release: {name: t, namespace: krateo-system}
+templates: [templates/service.yaml]
+tests:
+  - it: refuses an unknown key under each new block
+    set: {networkPolicy.ingress.bogus: 1}
+    asserts: [{failedTemplate: {}}]
+  - it: refuses an unknown peer field
+    set: {networkPolicy.ingress.extraPeers: [{namespace: a, podLabels: {a: b}, extra: 1}]}
+    asserts: [{failedTemplate: {}}]
+  - it: refuses a peer without labels (it would admit the whole namespace)
+    set: {networkPolicy.ingress.extraPeers: [{namespace: a, podLabels: {}}]}
+    asserts: [{failedTemplate: {}}]
+  - it: refuses an unknown tenantView key
+    set: {tenantView.bogus: 1}
+    asserts: [{failedTemplate: {}}]
+  - it: refuses an invalid tenantView namespace
+    set: {tenantView.namespace: Not_A_Namespace}
+    asserts: [{failedTemplate: {}}]
+  - it: refuses an unknown priceList.load key
+    set: {priceList.load.bogus: 1}
+    asserts: [{failedTemplate: {}}]
+  - it: refuses a misspelt price field
+    set: {priceList.load.inline: [{priceListId: a, blueprint: b, metric: m, unit: u, price: 1, validFrom: x}]}
+    asserts: [{failedTemplate: {}}]
+  - it: accepts a one-key override of a new block
+    set: {networkPolicy.ingress.enabled: true}
+    asserts: [{isKind: {of: Service}}]

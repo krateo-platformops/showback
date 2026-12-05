@@ -321,3 +321,16 @@ accounting). The price dictionary source assumes the engine's ClickHouse
 user can read `price_periods`/`price_list` locally. Watch the
 `showback_unrated` view for usage no price period covers (tariff gaps):
 add the missing period, then `POST /v1/admin/rerate` for the window.
+
+## Optional platform pieces (Helm chart)
+
+Three blocks of `helm/showback/values.yaml`, all off by default (the default render is unchanged):
+
+- `networkPolicy.ingress`: only the listed peers may open a connection to the API. `peers` is the Krateo platform
+  set; add with `extraPeers`. Needs a CNI that enforces NetworkPolicy.
+- `tenantView`: needs Kyverno serving `policies.kyverno.io/v1`, and in Kyverno's own install the grants for its
+  background controller (create/update/patch/delete RESTActions) and reports controller (read them). One release per
+  cluster (the policies have fixed names).
+- `priceList.load`: one POST of a price list. Give `configMapName` (key `pricelist.json`, in the release
+  namespace) or `inline`. A changed list or `revision` is a new Job; the old one is pruned.
+

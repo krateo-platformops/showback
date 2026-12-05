@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added (optional platform pieces, all off by default)
+
+- `networkPolicy.ingress`: a NetworkPolicy admitting only listed peers (namespace AND pod label) to the API.
+  `peers` carries the Krateo platform set; `extraPeers` adds to it (arrays replace in Helm, so setting
+  `peers` replaces the set).
+- `tenantView`: the snowplow Endpoint Secret, a Kyverno GeneratingPolicy that creates the RESTAction
+  `showback-tenant` in every tenant namespace (pinned to the tenant label) and a ValidatingPolicy that refuses any
+  other RESTAction reaching showback. Fails the render when `policies.kyverno.io/v1` is not served.
+- `priceList.load`: a Job that POSTs a price list (an existing ConfigMap, or inline) with an admin writer
+  ServiceAccount the chart authorizes. The Job is named after a hash of what it runs, so a changed list is a new Job.
+- With the defaults the chart renders byte-identically to 0.5.0 (pinned by a helm-unittest snapshot).
+
 ### Added (0.5.0)
 
 - Raw retention: `usage_records` and `showback_records` expire `retention.rawMonths` months (default

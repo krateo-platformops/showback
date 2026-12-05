@@ -1,0 +1,33 @@
+{{- if .Values.tenantView.enabled }}
+{{- include "showback.kyvernoGate" . }}
+{{- if .Values.tenantView.createNamespace }}
+# Holds the showback endpoint and platform-wide cost views, nothing a tenant can read. Kept when the
+# release is removed (platform authors may have put views in it).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Values.tenantView.namespace }}
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    krateo.io/showback: "true"
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+{{- end }}
+# The snowplow Endpoint for showback. It carries no credential: access is controlled by who may write
+# a RESTAction that names this Secret (the guard policy) and who may open a connection (networkPolicy).
+# Snowplow reads it with its own ServiceAccount when it resolves a STORED RESTAction; a draft sent
+# inline is read with the caller's credentials, so a tenant draft naming it fails.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: showback-endpoint
+  namespace: {{ .Values.tenantView.namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  server-url: {{ include "showback.url" . | quote }}
+{{- end }}

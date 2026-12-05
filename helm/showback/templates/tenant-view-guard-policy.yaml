@@ -1,0 +1,73 @@
+{{- if .Values.tenantView.enabled }}
+{{- include "showback.kyvernoGate" . }}
+# Who may write a RESTAction that reaches showback. showback filters by whatever tenant a query names,
+# and snowplow resolves a stored RESTAction's endpointRef with its own ServiceAccount, so anyone able
+# to write a RESTAction could otherwise read another tenant's costs. For every stage whose endpointRef
+# names the showback namespace: in that namespace read-only (GET); in a tenant namespace only the
+# RESTAction showback-tenant with exactly the path the generating policy writes; anywhere else refused.
+# Background evaluation needs Kyverno's reports controller to read RESTActions.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: showback-endpoint-guard
+  annotations:
+    policies.kyverno.io/title: Showback endpoint guard
+    policies.kyverno.io/description: >-
+      A RESTAction may use the showback endpoint only from the showback namespace (read-only) or
+      as the generated showback-tenant RESTAction of a tenant namespace, pinned to that
+      tenant.
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [templates.krateo.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE]
+        resources: [restactions]
+  variables:
+    - name: stages
+      expression: >-
+        object.spec.?api.orValue([]).filter(s,
+          s.?endpointRef.namespace.orValue("") == "{{ .Values.tenantView.namespace }}")
+    - name: tenant
+      expression: >-
+        namespaceObject.metadata.?labels["krateo.io/tenant"].orValue("") == "true"
+          ? namespaceObject.metadata.?labels["krateo.io/tenant-user"].orValue("")
+          : ""
+    # KEEP IDENTICAL to the `path` variable of 03-showback-tenant-restaction.yaml.
+    - name: path
+      expression: >-
+        '${ "/v1/showback?tenant=' + variables.tenant + '"
+        + "&granularity=" + ((.granularity // "monthly") | tostring | @uri)
+        + "&from=" + ((.from // "") | tostring | @uri)
+        + "&to=" + ((.to // "") | tostring | @uri)
+        + "&blueprint=" + ((.blueprint // "") | tostring | @uri)
+        + "&metric=" + ((.metric // "") | tostring | @uri)
+        + "&tagKey=" + ((.tagKey // "") | tostring | @uri)
+        + "&tagValue=" + ((.tagValue // "") | tostring | @uri) }'
+  validations:
+    - expression: >-
+        size(variables.stages) == 0
+        || object.metadata.namespace == "{{ .Values.tenantView.namespace }}"
+        || variables.tenant != ""
+      message: >-
+        Only RESTActions in {{ .Values.tenantView.namespace }}, or the generated showback-tenant RESTAction of a
+        tenant namespace, may use the showback endpoint.
+    - expression: >-
+        variables.stages.all(s, !s.endpointRef.name.contains("${"))
+      message: An endpointRef to the showback endpoint must name it literally.
+    - expression: >-
+        variables.stages.all(s, s.?verb.orValue("") in ["", "GET", "get"])
+      message: The showback endpoint is read-only through RESTActions (GET only).
+    - expression: >-
+        size(variables.stages) == 0
+        || variables.tenant == ""
+        || (object.metadata.name == "showback-tenant"
+            && variables.stages.all(s, s.?path.orValue("") == variables.path))
+      messageExpression: >-
+        "In a tenant namespace only the RESTAction showback-tenant may use the showback "
+        + "endpoint, with the query pinned to tenant " + variables.tenant + "."
+{{- end }}

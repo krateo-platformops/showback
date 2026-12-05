@@ -1,0 +1,39 @@
+{{- if .Values.networkPolicy.ingress.enabled }}
+{{- $peers := concat (.Values.networkPolicy.ingress.peers | default list) (.Values.networkPolicy.ingress.extraPeers | default list) }}
+{{- if not (or $peers .Values.priceList.load.enabled) }}
+{{- fail "networkPolicy.ingress.enabled needs at least one peer (peers/extraPeers) or priceList.load.enabled: with none the policy would admit nobody" }}
+{{- end }}
+# Who may open a connection to the showback API. Each peer is admitted by namespace AND pod label.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "showback.fullname" . }}-api-ingress
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "showback.selectorLabels" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        {{- range $peers }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+        {{- end }}
+        {{- if .Values.priceList.load.enabled }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace | quote }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: showback-pricelist-loader
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: 8080
+{{- end }}

@@ -1,0 +1,9 @@
+# The default render is pinned byte for byte (snapshot taken from the 0.5.0 chart): the optional
+# platform pieces add nothing unless switched on.
+suite: defaults render exactly as before the optional pieces existed
+templates: [templates/*.yaml]
+release: {name: t, namespace: krateo-system}
+tests:
+  - it: renders the same manifests as 0.5.0
+    asserts:
+      - matchSnapshot: {}

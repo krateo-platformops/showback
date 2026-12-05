@@ -1,0 +1,84 @@
+{{- if .Values.tenantView.enabled }}
+{{- include "showback.kyvernoGate" . }}
+# In every tenant namespace (krateo.io/tenant=true and a non-empty krateo.io/tenant-user label), the
+# RESTAction showback-tenant that reads showback for THAT tenant only. The tenant is read from the
+# label, never from the namespace name. Request extras choose granularity, period, blueprint, metric
+# and tag, each @uri-encoded, so none can add a tenant parameter; showback reads the first one, which
+# is always the pinned one. KEEP the `path` variable identical to the guard's.
+# skipBackgroundRequests: false because namespaces created by Kyverno's background controller
+# (tenant onboarding) are otherwise ignored by a GeneratingPolicy.
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: showback-tenant-restaction
+  annotations:
+    policies.kyverno.io/title: Tenant showback RESTAction
+    policies.kyverno.io/description: >-
+      Creates in every tenant namespace the RESTAction showback-tenant, which reads the
+      showback engine for that namespace's tenant only.
+spec:
+  evaluation:
+    skipBackgroundRequests: false
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+    objectSelector:
+      matchLabels:
+        krateo.io/tenant: "true"
+  matchConditions:
+    - name: has-tenant
+      expression: 'object.metadata.?labels["krateo.io/tenant-user"].orValue("") != ""'
+  variables:
+    - name: tenant
+      expression: 'string(object.metadata.labels["krateo.io/tenant-user"])'
+    # The jq template snowplow evaluates at /call. KEEP IDENTICAL to the guard's `path`.
+    - name: path
+      expression: >-
+        '${ "/v1/showback?tenant=' + variables.tenant + '"
+        + "&granularity=" + ((.granularity // "monthly") | tostring | @uri)
+        + "&from=" + ((.from // "") | tostring | @uri)
+        + "&to=" + ((.to // "") | tostring | @uri)
+        + "&blueprint=" + ((.blueprint // "") | tostring | @uri)
+        + "&metric=" + ((.metric // "") | tostring | @uri)
+        + "&tagKey=" + ((.tagKey // "") | tostring | @uri)
+        + "&tagValue=" + ((.tagValue // "") | tostring | @uri) }'
+    - name: restaction
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("templates.krateo.io/v1"),
+            "kind": dyn("RESTAction"),
+            "metadata": dyn({
+              "name": dyn("showback-tenant"),
+              "namespace": dyn(string(object.metadata.name)),
+              "labels": dyn({
+                "krateo.io/showback-tenant": dyn(variables.tenant)
+              })
+            }),
+            "spec": dyn({
+              "api": dyn([
+                {
+                  "name": dyn("showback"),
+                  "continueOnError": dyn(true),
+                  "errorKey": dyn("showbackError"),
+                  "endpointRef": dyn({
+                    "name": dyn("showback-endpoint"),
+                    "namespace": dyn("{{ .Values.tenantView.namespace }}")
+                  }),
+                  "path": dyn(variables.path)
+                }
+              ]),
+              "filter": dyn('{ "items": (.showback.items // []), "error": .showbackError }')
+            })
+          }
+        ]
+  generate:
+    - expression: generator.Apply(object.metadata.name, variables.restaction)
+{{- end }}

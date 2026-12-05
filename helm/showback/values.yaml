@@ -76,3 +76,81 @@ podLabels: {}
 nodeSelector: {}
 tolerations: []
 affinity: {}
+
+# ---------------------------------------------------------------------------------------------
+# Platform pieces showback needs on a Krateo cluster. All OFF by default: with these defaults the
+# chart renders exactly the objects it rendered before they existed.
+# ---------------------------------------------------------------------------------------------
+
+# Who may open a connection to the showback API. showback has no authentication on its reads, and
+# a tenant namespace allows all egress, so without this any tenant pod could read every tenant's
+# costs. Needs a CNI that enforces NetworkPolicy (inert otherwise).
+# Each peer is admitted by namespace AND pod label, both narrow: a tenant pod carrying a listed
+# label is still refused, because it does not run in the listed namespace.
+# Arrays replace wholesale in Helm: setting `peers` REPLACES the platform set below; to ADD a
+# peer without restating the set, use `extraPeers`. The two are rendered as a union.
+# When priceList.load.enabled the chart also admits its own loader pod (it knows its namespace
+# and labels), so the loader is not listed here.
+networkPolicy:
+  ingress:
+    enabled: false
+    # The peers of a Krateo platform (all in krateo-system), each with the labels its own chart sets:
+    #  - snowplow: resolves the RESTActions that read showback
+    #  - cmp-usage-collector (collector): posts every tenant's usage to /v1/usage
+    #  - cmp-usage-collector (host-meter): posts host-measured usage
+    #  - trial-reaper: reads GET /v1/usage/sum
+    #  - krateo-llm-usage-writer: posts gateway LLM cost
+    peers:
+      - namespace: krateo-system
+        podLabels:
+          app.kubernetes.io/name: snowplow
+      - namespace: krateo-system
+        podLabels:
+          app.kubernetes.io/name: cmp-usage-collector
+          app.kubernetes.io/component: collector
+      - namespace: krateo-system
+        podLabels:
+          app.kubernetes.io/name: cmp-usage-collector
+          app.kubernetes.io/component: host-meter
+      - namespace: krateo-system
+        podLabels:
+          app: trial-reaper
+      - namespace: krateo-system
+        podLabels:
+          app.kubernetes.io/name: krateo-llm-usage-writer
+          app.kubernetes.io/component: llm-usage-writer
+    # Additional peers, same shape as `peers`, unioned with it.
+    extraPeers: []
+
+# The tenant cost view, with Kyverno (policies.kyverno.io/v1 must be served, or the render fails):
+#  - a snowplow Endpoint Secret for showback (URL only, no credential), in its own namespace;
+#  - a GeneratingPolicy that creates, in every tenant namespace (label krateo.io/tenant=true with a
+#    non-empty krateo.io/tenant-user), the RESTAction `showback-tenant`, pinned to that tenant;
+#  - a ValidatingPolicy that refuses any other RESTAction reaching showback.
+# The namespace is its own because snowplow never templates an endpointRef namespace, so "which
+# RESTActions can reach showback" is exactly "which name this namespace", which the guard checks.
+# Prerequisite, in the Kyverno install (Kyverno checks it when a policy is created): the
+# background controller may create/update/patch/delete RESTActions, the reports controller may
+# read them. The chart ships no grants for Kyverno's controllers.
+# Cluster-scoped policy names are fixed: one release per cluster.
+tenantView:
+  enabled: false
+  # Namespace of the endpoint Secret (and of platform-wide cost views). Kept on uninstall.
+  namespace: krateo-showback
+  # false: the namespace already exists (it is not adopted by Helm).
+  createNamespace: true
+
+priceList:
+  # A Job that POSTs a price list to showback's own API (admin writer). Give exactly ONE source,
+  # in the release namespace: an existing ConfigMap (key pricelist.json) or the list inline.
+  # The chart authorizes the loader's ServiceAccount as an admin writer and admits its pod in
+  # networkPolicy.ingress. The Job is named after a hash of everything it runs, so a changed list
+  # (or image, URL, revision) is a NEW Job and the old one is pruned: a Job spec is never patched.
+  load:
+    enabled: false
+    configMapName: ""
+    # Same shape as the file POST /v1/pricelists takes (see README, "Price list format").
+    inline: []
+    # Bump to reload when an EXISTING ConfigMap changed in place (the chart cannot see its content).
+    revision: ""
+    image: curlimages/curl:8.11.1

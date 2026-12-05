@@ -1,0 +1,9 @@
+.git
+.gitignore
+*.swp
+*.bak
+*.tmp
+.DS_Store
+.idea/
+# chart unit tests are not part of the package
+tests/
