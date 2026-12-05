@@ -136,8 +136,10 @@ func ids(t *testing.T, st *Store, table string) string {
 	return scalar(t, st, fmt.Sprintf("SELECT arrayStringConcat(arraySort(groupArray(record_id)), ',') FROM %s.%s%s", st.db, table, fin(table)))
 }
 
+// uuids lists the tables that hold data; the price dictionary is excluded because it is
+// CREATE OR REPLACEd at every start by design (it holds no data, only the source credentials).
 func uuids(t *testing.T, st *Store) string {
-	return scalar(t, st, fmt.Sprintf("SELECT arrayStringConcat(arraySort(groupArray(concat(name, ':', toString(uuid)))), ',') FROM system.tables WHERE database='%s'", st.db))
+	return scalar(t, st, fmt.Sprintf("SELECT arrayStringConcat(arraySort(groupArray(concat(name, ':', toString(uuid)))), ',') FROM system.tables WHERE database='%s' AND engine != 'Dictionary'", st.db))
 }
 
 func TestMigrate_EstateWithRows(t *testing.T) {
