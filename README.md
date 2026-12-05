@@ -78,10 +78,49 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 Snowplow widgets consume `GET /v1/showback` through a `RESTAction`
 (see `examples/restaction-showback-monthly.yaml`).
 
-The engine has no authentication and filters only by the parameters a query names. Whoever
+Write endpoints (`POST /v1/usage`, `POST /v1/pricelists`, `POST /v1/admin/rerate`) require a
+ServiceAccount token and a matching writer entry: see [Write authorization](#write-authorization).
+Read endpoints (`GET /v1/showback`, `GET /v1/pricelists`) have no authentication yet, and the
+engine filters only by the parameters a query names. Whoever
 can reach the API, or call a RESTAction pointing at it, sees what that query returns: pin
 `tenant` (and `org`) in the RESTAction for each audience, and restrict who can reach the
 Service.
+
+### Write authorization
+
+Every write needs `Authorization: Bearer <token>`, a ServiceAccount token issued for the
+audience `showback` (a projected token, `audience: showback`). showback validates it with a
+Kubernetes `TokenReview` (the chart binds the built-in `system:auth-delegator` ClusterRole to
+its ServiceAccount) and caches a positive answer for at most 60 s, keyed by the token's hash.
+Tokens are never logged.
+
+- no token, an invalid one, or one for another audience: `401`
+- the API server cannot be asked: `503` (retryable, not a verdict)
+- authenticated but not allowed: `403`
+
+What a caller may write comes from a static map in the chart values:
+
+```yaml
+auth:
+  writers:
+    - user: system:serviceaccount:krateo-system:cmp-usage-collector
+      sources: [cmp-usage-collector]
+      admin: false
+    - user: system:serviceaccount:krateo-system:ops
+      admin: true
+```
+
+- `POST /v1/usage`: the `source` of every record must be in the caller's `sources`, or the whole
+  batch is refused with `403` naming the first offending source and nothing is stored. A record
+  without a `source` is stored as `adapter`, so it needs `adapter` in the list like any other.
+- `POST /v1/pricelists` and `POST /v1/admin/rerate` need `admin: true`.
+- A caller not listed is `403` everywhere. An empty `writers` list refuses every write.
+
+`auth.mode` is `enforce` (default) or `off`. `off` switches authentication and authorization off
+for the write endpoints; it exists for the tests' legacy path only and is **not for production**:
+any pod that can reach the Service could then write any source, blueprint or tenant.
+Env: `AUTH_MODE`, `AUTH_AUDIENCE` (`showback`), `AUTH_CACHE_TTL` (`60s`, max `60s`),
+`AUTH_WRITERS` (JSON array of `{user, sources, admin}`; the chart renders it).
 
 ### Price list format
 
@@ -175,6 +214,10 @@ helm install showback chart/showback \
 | `CLICKHOUSE_PASSWORD` | — | Password (Secret-mounted in the chart) |
 | `MIGRATE` | `true` | Apply embedded DDL at startup |
 | `PORT` | `8080` | HTTP port |
+| `AUTH_MODE` | `enforce` | `enforce` or `off` (tests only): see Write authorization |
+| `AUTH_AUDIENCE` | `showback` | Audience a caller's token must be issued for |
+| `AUTH_CACHE_TTL` | `60s` | Positive TokenReview cache (capped at 60s) |
+| `AUTH_WRITERS` | `[]` | JSON: `[{"user","sources","admin"}]` |
 
 Notes: quantities/costs are `Float64` (showback, not billing-grade
 accounting). The price dictionary source assumes the engine's ClickHouse

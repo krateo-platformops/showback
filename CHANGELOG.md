@@ -4,6 +4,14 @@
 
 ### Breaking
 
+- Write endpoints now require authentication. `POST /v1/usage`, `POST /v1/pricelists` and
+  `POST /v1/admin/rerate` need `Authorization: Bearer <ServiceAccount token>` (audience
+  `showback`, checked with a Kubernetes TokenReview), and the caller must be listed in the chart's
+  `auth.writers` with the `sources` it may write (the whole batch is refused with `403` if any
+  record's source is not listed; a record without a source counts as `adapter`) or with
+  `admin: true` for price lists and re-rating. Read endpoints are unchanged. Every producer must
+  be added to `auth.writers` before upgrading, or its writes get `401`/`403`. `auth.mode: off`
+  restores the old behaviour for tests; it is not for production.
 - The `service` field is renamed `blueprint`: in the `POST /v1/usage` and `POST /v1/pricelists`
   payloads, in the `GET /v1/showback` query parameter and response rows, and in the ClickHouse
   columns of `usage_records`, `price_list`, `price_periods`, `price_dict`, `showback_records`,

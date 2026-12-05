@@ -63,6 +63,19 @@ jobs:
         run: helm lint helm/showback
       - name: Template chart
         run: helm template test helm/showback > /dev/null
+      - name: Auth rendering and refusals
+        run: |
+          set -euo pipefail
+          c=helm/showback
+          out=$(helm template t $c -n krateo-system --set-json 'auth.writers=[{"user":"system:serviceaccount:krateo-system:c","sources":["s"]}]')
+          echo "$out" | grep -q 'name: system:auth-delegator'
+          echo "$out" | grep -A1 'name: AUTH_MODE' | grep -q 'value: "enforce"'
+          echo "$out" | grep -A1 'name: AUTH_WRITERS' | grep -q 'system:serviceaccount:krateo-system:c'
+          if helm template t $c --set auth.mode=off | grep -q 'auth-delegator'; then echo "::error::auth-delegator bound with auth off"; exit 1; fi
+          for bad in 'auth.mode=warn' 'auth.audience=' 'auth.bogus=1'; do
+            if helm template t $c --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
+          done
+          if helm template t $c --set-json 'auth.writers=[{"user":"x","admn":true}]' >/dev/null 2>&1; then echo "::error::accepted a misspelt writer field"; exit 1; fi
 
   # The release pipeline's smoke test, run on every PR without pushing, so it is proven
   # before any tag rather than for the first time on a release.

@@ -6,7 +6,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -15,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/krateo-platformops/showback/internal/auth"
 	"github.com/krateo-platformops/showback/internal/handlers"
 	"github.com/krateo-platformops/showback/internal/store"
 )
@@ -46,8 +49,14 @@ func main() {
 		cancel()
 	}
 
+	az, err := buildAuth(log)
+	if err != nil {
+		log.Error("auth setup failed", slog.Any("err", err))
+		os.Exit(1)
+	}
+
 	mux := http.NewServeMux()
-	handlers.Routes(mux, st, log)
+	handlers.Routes(mux, st, log, az)
 
 	srv := &http.Server{
 		Addr:              ":" + envStr("PORT", "8080"),
@@ -89,4 +98,39 @@ func envBool(key string, def bool) bool {
 		return def
 	}
 	return b
+}
+
+// buildAuth reads AUTH_MODE (enforce|off, default enforce), AUTH_AUDIENCE, AUTH_CACHE_TTL and
+// AUTH_WRITERS (a JSON array of {user, sources, admin}).
+func buildAuth(log *slog.Logger) (*auth.Authenticator, error) {
+	mode := auth.Mode(envStr("AUTH_MODE", string(auth.ModeEnforce)))
+	var writers []auth.Writer
+	if raw := os.Getenv("AUTH_WRITERS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &writers); err != nil {
+			return nil, fmt.Errorf("AUTH_WRITERS: %w", err)
+		}
+	}
+	ttl := 60 * time.Second
+	if v := os.Getenv("AUTH_CACHE_TTL"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return nil, fmt.Errorf("AUTH_CACHE_TTL: %w", err)
+		}
+		ttl = d
+	}
+	var rev auth.Reviewer
+	switch mode {
+	case auth.ModeOff:
+		log.Warn("AUTH_MODE=off: write endpoints are UNAUTHENTICATED; this is for tests, never for production")
+	case auth.ModeEnforce:
+		kr, err := auth.NewKubeReviewerInCluster()
+		if err != nil {
+			return nil, err
+		}
+		rev = kr
+		if len(writers) == 0 {
+			log.Warn("auth enforce with no writers: every write will be refused (403)")
+		}
+	}
+	return auth.New(mode, envStr("AUTH_AUDIENCE", "showback"), rev, writers, ttl)
 }

@@ -1,0 +1,213 @@
+// Package auth authenticates write requests with Kubernetes TokenReview and authorizes them
+// against a static map from the authenticated username to the usage sources it may write.
+package auth
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	authnv1 "k8s.io/api/authentication/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+)
+
+// Mode selects whether write endpoints are protected.
+type Mode string
+
+const (
+	// ModeEnforce requires a valid token and a matching writer entry on every write.
+	ModeEnforce Mode = "enforce"
+	// ModeOff disables authentication and authorization. It exists for the tests' legacy
+	// path only and must never be used in production.
+	ModeOff Mode = "off"
+)
+
+// MaxCacheTTL is the longest a positive TokenReview result is remembered.
+const MaxCacheTTL = 60 * time.Second
+
+// ErrUnauthenticated means the token is missing, invalid, or not issued for the audience.
+var ErrUnauthenticated = errors.New("unauthenticated")
+
+// ErrUnavailable means the token could not be checked (the API server did not answer).
+// It is not an authentication verdict, so callers must not cache it or report it as one.
+var ErrUnavailable = errors.New("token review unavailable")
+
+// Reviewer validates a bearer token for an audience and returns the username it belongs to.
+type Reviewer interface {
+	Review(ctx context.Context, token, audience string) (username string, err error)
+}
+
+// KubeReviewer reviews tokens with the Kubernetes TokenReview API.
+type KubeReviewer struct{ client kubernetes.Interface }
+
+// NewKubeReviewerInCluster builds a KubeReviewer from the pod's in-cluster configuration.
+func NewKubeReviewerInCluster() (*KubeReviewer, error) {
+	cfg, err := rest.InClusterConfig()
+	if err != nil {
+		return nil, fmt.Errorf("in-cluster config (auth.mode=enforce needs a Kubernetes API server): %w", err)
+	}
+	cs, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &KubeReviewer{client: cs}, nil
+}
+
+// NewKubeReviewer wraps an existing client (tests use a fake clientset).
+func NewKubeReviewer(c kubernetes.Interface) *KubeReviewer { return &KubeReviewer{client: c} }
+
+// Review implements Reviewer. The token is only ever sent to the API server.
+func (k *KubeReviewer) Review(ctx context.Context, token, audience string) (string, error) {
+	tr := &authnv1.TokenReview{Spec: authnv1.TokenReviewSpec{Token: token, Audiences: []string{audience}}}
+	res, err := k.client.AuthenticationV1().TokenReviews().Create(ctx, tr, metav1.CreateOptions{})
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	if !res.Status.Authenticated {
+		return "", ErrUnauthenticated
+	}
+	// The API server answers with the audiences of the token it accepted. Requiring ours here
+	// keeps a token minted for another audience from passing on an old API server that ignores
+	// spec.audiences.
+	ok := false
+	for _, a := range res.Status.Audiences {
+		if a == audience {
+			ok = true
+		}
+	}
+	if !ok || res.Status.User.Username == "" {
+		return "", ErrUnauthenticated
+	}
+	return res.Status.User.Username, nil
+}
+
+// Writer is one entry of the static authorization map.
+type Writer struct {
+	User    string   `json:"user"`
+	Sources []string `json:"sources"`
+	Admin   bool     `json:"admin"`
+}
+
+type grant struct {
+	sources map[string]struct{}
+	admin   bool
+}
+
+// Authenticator authenticates tokens (with a short positive cache) and authorizes users.
+type Authenticator struct {
+	Mode     Mode
+	Audience string
+
+	reviewer Reviewer
+	ttl      time.Duration
+	now      func() time.Time
+	writers  map[string]grant
+
+	mu    sync.Mutex
+	cache map[string]cacheEntry
+}
+
+type cacheEntry struct {
+	user    string
+	expires time.Time
+}
+
+const maxCacheEntries = 4096
+
+// New builds an Authenticator. ttl is clamped to MaxCacheTTL; 0 disables the cache.
+func New(mode Mode, audience string, r Reviewer, writers []Writer, ttl time.Duration) (*Authenticator, error) {
+	switch mode {
+	case ModeEnforce, ModeOff:
+	default:
+		return nil, fmt.Errorf("auth mode %q: must be %q or %q", mode, ModeEnforce, ModeOff)
+	}
+	if mode == ModeEnforce {
+		if r == nil {
+			return nil, errors.New("auth enforce needs a token reviewer")
+		}
+		if audience == "" {
+			return nil, errors.New("auth audience is empty")
+		}
+	}
+	if ttl < 0 || ttl > MaxCacheTTL {
+		ttl = MaxCacheTTL
+	}
+	m := make(map[string]grant, len(writers))
+	for i, w := range writers {
+		if w.User == "" {
+			return nil, fmt.Errorf("writers[%d]: user is empty", i)
+		}
+		if _, dup := m[w.User]; dup {
+			return nil, fmt.Errorf("writers[%d]: user %q listed twice", i, w.User)
+		}
+		g := grant{sources: map[string]struct{}{}, admin: w.Admin}
+		for _, s := range w.Sources {
+			if s == "" {
+				return nil, fmt.Errorf("writers[%d] (%s): empty source", i, w.User)
+			}
+			g.sources[s] = struct{}{}
+		}
+		m[w.User] = g
+	}
+	return &Authenticator{Mode: mode, Audience: audience, reviewer: r, ttl: ttl, now: time.Now, writers: m, cache: map[string]cacheEntry{}}, nil
+}
+
+// Enforcing reports whether write requests are checked.
+func (a *Authenticator) Enforcing() bool { return a != nil && a.Mode == ModeEnforce }
+
+// Authenticate returns the username a bearer token belongs to.
+func (a *Authenticator) Authenticate(ctx context.Context, token string) (string, error) {
+	if token == "" {
+		return "", ErrUnauthenticated
+	}
+	sum := sha256.Sum256([]byte(token))
+	key := hex.EncodeToString(sum[:])
+	now := a.now()
+	if a.ttl > 0 {
+		a.mu.Lock()
+		e, ok := a.cache[key]
+		a.mu.Unlock()
+		if ok && now.Before(e.expires) {
+			return e.user, nil
+		}
+	}
+	user, err := a.reviewer.Review(ctx, token, a.Audience)
+	if err != nil {
+		return "", err
+	}
+	if a.ttl > 0 {
+		a.mu.Lock()
+		if len(a.cache) >= maxCacheEntries {
+			for k, v := range a.cache {
+				if !now.Before(v.expires) {
+					delete(a.cache, k)
+				}
+			}
+			if len(a.cache) >= maxCacheEntries {
+				a.cache = map[string]cacheEntry{}
+			}
+		}
+		a.cache[key] = cacheEntry{user: user, expires: now.Add(a.ttl)}
+		a.mu.Unlock()
+	}
+	return user, nil
+}
+
+// SourceAllowed reports whether user may write usage records with this source.
+func (a *Authenticator) SourceAllowed(user, source string) bool {
+	g, ok := a.writers[user]
+	if !ok {
+		return false
+	}
+	_, ok = g.sources[source]
+	return ok
+}
+
+// IsAdmin reports whether user may call admin and price list mutations.
+func (a *Authenticator) IsAdmin(user string) bool { return a.writers[user].admin }

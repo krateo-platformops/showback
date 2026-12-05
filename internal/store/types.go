@@ -24,6 +24,17 @@ type UsageRecord struct {
 	Source      string            `json:"source,omitempty"`
 }
 
+// DefaultSource is the source stamped on a record that names none.
+const DefaultSource = "adapter"
+
+// EffectiveSource is the source a record is stored with: its own, or DefaultSource.
+func (u *UsageRecord) EffectiveSource() string {
+	if u.Source == "" {
+		return DefaultSource
+	}
+	return u.Source
+}
+
 // Validate checks required fields and defaults RecordID to a deterministic
 // hash so re-delivery of the same usage window is idempotent.
 func (u *UsageRecord) Validate() error {
@@ -44,7 +55,7 @@ func (u *UsageRecord) Validate() error {
 		return fmt.Errorf("quantity must be >= 0")
 	}
 	if u.Source == "" {
-		u.Source = "adapter"
+		u.Source = DefaultSource
 	}
 	if u.RecordID == "" {
 		u.RecordID = deterministicID(u.Org, u.Tenant, u.Blueprint, u.ResourceID, u.Metric, u.WindowStart.UTC().Format(time.RFC3339Nano))
