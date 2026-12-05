@@ -80,7 +80,7 @@ jobs:
       - name: Chart unit tests (helm-unittest)
         run: |
           set -euo pipefail
-          helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.2.1 --verify=false
+          helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.2.1
           helm unittest helm/showback
       - name: Optional pieces refuse and rename as designed
         run: |
