@@ -111,6 +111,7 @@ render() { helm template sb "$CHART/showback" -n $NS --set clickhouse.address=cl
   --set clickhouse.username=showback_app --set clickhouse.password="$APP_PW" "$@"; }
 render --show-only templates/serviceaccount.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/auth-delegator.yaml | k apply -f - >/dev/null && pass "chart's ServiceAccount + auth-delegator binding applied"
+render --show-only templates/secret.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/deployment.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/service.yaml | k -n $NS apply -f - >/dev/null
 k -n $NS patch deploy sb-showback --type=json -p '[

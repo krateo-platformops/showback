@@ -146,6 +146,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/users.d"
           bash hack/clickhouse/users-d.sh "$ADMIN_PASSWORD" "$APP_PASSWORD" > "$RUNNER_TEMP/users.d/users.xml"
           docker run -d --name ch -p 9000:9000 -v "$RUNNER_TEMP/users.d:/etc/clickhouse-server/users.d:ro" clickhouse/clickhouse-server:26.8-alpine >/dev/null
+          trap 'docker logs ch 2>&1 | grep -v -i password | tail -40' ERR
           for _ in $(seq 1 60); do
             docker exec -e P="$ADMIN_PASSWORD" ch sh -c 'clickhouse-client --user admin --password "$P" -q "SELECT 1"' >/dev/null 2>&1 && break
             sleep 2
