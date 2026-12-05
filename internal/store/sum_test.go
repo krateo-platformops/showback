@@ -193,7 +193,7 @@ func TestGrants_Lifecycle(t *testing.T) {
 
 	t.Run("pre-rename estate", func(t *testing.T) {
 		dropDB()
-		applyLegacy(t, admin)
+		applyLegacyAs(t, admin, adminU, adminP)
 		exec(t, admin, fmt.Sprintf(`INSERT INTO %s.usage_records (record_id, org, tenant, service, resource_id, metric, quantity, unit, window_start, window_end, tags, source) VALUES
 			('old1','o','acme','compute','r1','cpu',1,'u','2026-01-10 10:00:00','2026-01-10 11:00:00',{},'adapter')`, db))
 		exec(t, admin, fmt.Sprintf(`INSERT INTO %s.price_list (price_list_id, service, metric, unit, unit_price, currency, valid_from, valid_to) VALUES

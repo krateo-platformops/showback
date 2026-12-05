@@ -41,7 +41,8 @@ TMPOUT=$(mktemp); trap 'rm -f "$TMPOUT"' EXIT
 FAILS=0
 # The statement users.d gets must itself be accepted: ClickHouse refuses to start otherwise.
 if run full "${privs[@]}"; then echo "PASS  full grants: the lifecycle passes with no default user"
-else echo "FAIL  full grants: the lifecycle fails"; sed 's/^/      /' "$TMPOUT" | tail -40; FAILS=$((FAILS+1)); fi
+else echo "FAIL  full grants: the lifecycle fails"; sed 's/^/      /' "$TMPOUT" | tail -40
+  echo "the full list must pass before removing privileges proves anything: stopping"; exit 1; fi
 for p in "${privs[@]}"; do
   rest=(); for q in "${privs[@]}"; do [ "$q" != "$p" ] && rest+=("$q"); done
   if run "without $p" "${rest[@]}"; then echo "FAIL  '$p' is not needed: the lifecycle passes without it"; FAILS=$((FAILS+1))
