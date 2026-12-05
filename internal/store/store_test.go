@@ -264,3 +264,35 @@ func TestRecordIDIncludesSource(t *testing.T) {
 		t.Error("the default source must hash as its name")
 	}
 }
+
+// Golden vectors shared with cmp-usage-collector's internal/showback/showback_test.go
+// (TestRecordIDMatchesShowback), copied verbatim: the collector computes the id client side, so
+// both implementations must produce these exact values. An empty source is the default source.
+func TestRecordIDMatchesCollector(t *testing.T) {
+	cases := []struct {
+		source, org, tenant, blueprint, resource, metric, window, want string
+	}{
+		{"cmp-usage-collector", "org-a", "tenant-1", "compute", "vm-42", "cpu_core_hours", "2026-01-10T10:00:00Z", "c446378250b4c64b169a6ce21a7be719"},
+		{"host-meter", "org-a", "tenant-1", "compute", "vm-42", "cpu_core_hours", "2026-01-10T10:00:00Z", "11fbf2cc76396f6f14bb9b0b027e5016"},
+		{"cmp-usage-collector", "default", "alice", "openstack", "p-1", "vcpu.used", "2026-11-01T10:05:00.123456789Z", "26d7c9e9834fb71f73e25d09da1d8a9e"},
+		{"adapter", "default", "alice", "openstack", "p-1", "vcpu.used", "2026-11-01T10:05:00.123456789Z", "43e8ac13927a768904a6670c2e649809"},
+		// An empty source hashes as showback's default source.
+		{"", "default", "alice", "openstack", "p-1", "vcpu.used", "2026-11-01T10:05:00.123456789Z", "43e8ac13927a768904a6670c2e649809"},
+	}
+	for _, c := range cases {
+		ws, err := time.Parse(time.RFC3339Nano, c.window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range []time.Time{ws, ws.In(time.FixedZone("x", 3600))} { // the same instant in another zone
+			r := UsageRecord{Source: c.source, Org: c.org, Tenant: c.tenant, Blueprint: c.blueprint, ResourceID: c.resource,
+				Metric: c.metric, WindowStart: w, WindowEnd: w.Add(time.Hour)}
+			if err := r.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if r.RecordID != c.want {
+				t.Errorf("record id (%q, %s, ...) = %s, want %s", c.source, c.org, r.RecordID, c.want)
+			}
+		}
+	}
+}
