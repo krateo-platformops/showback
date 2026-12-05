@@ -38,9 +38,10 @@ jobs:
       - name: Test
         run: |
           set -euo pipefail
-          go test -count=1 -v ./... | tee "$RUNNER_TEMP/test.log" | grep -E '^(--- |FAIL|ok)'
+          go test -count=1 -v ./... | tee "$RUNNER_TEMP/test.log" | grep -E '^(--- |FAIL|ok|    )'
           # The migration tests need ClickHouse: a skipped one means the service container is missing.
-          if grep -q '^--- SKIP' "$RUNNER_TEMP/test.log"; then echo "::error::a test was skipped"; exit 1; fi
+          # (TestGrants_Lifecycle needs the users.d ClickHouse of the `grants` job and skips here.)
+          if grep '^--- SKIP' "$RUNNER_TEMP/test.log" | grep -v 'TestGrants_Lifecycle' | grep -q .; then echo "::error::a test was skipped"; exit 1; fi
 
   helm:
     runs-on: ubuntu-latest

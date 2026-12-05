@@ -86,6 +86,34 @@ can reach the API, or call a RESTAction pointing at it, sees what that query ret
 `tenant` (and `org`) in the RESTAction for each audience, and restrict who can reach the
 Service.
 
+### Raw usage sum
+
+`GET /v1/usage/sum?tenant=<t>&metric=<m>&from=<RFC3339>&to=<RFC3339>[&source=<s>]` returns the
+exact total of raw usage, independent of pricing (a usage cap reads it, where the priced rollups
+would round to whole days, lag by up to five minutes, and read an unpriced metric as zero):
+
+```json
+{"tenant":"acme","metric":"llm_cost_usd","source":"gateway","from":"2026-01-01T00:00:00Z","to":"2026-01-02T00:00:00Z","quantity":2.25,"unit":"usd","records":3}
+```
+
+- Summed over `usage_records` read with `FINAL`: a record delivered again (same `recordId`) counts
+  once, as its newest version. Records are selected by their window start in `[from, to)`
+  (millisecond precision); usage without a price counts like any other.
+- `tenant`, `metric`, `from`, `to` are required; `source` is optional (empty = every source).
+  `from`/`to` are RFC3339, `from` < `to`, at most 400 days apart. Unknown or repeated parameters are
+  `400`. If the records of the range have different units there is no single total: `409`.
+- **Authenticated from the start**, like the writes: `401` without a valid token, `403` for a user not
+  listed in `auth.readers` or asking for a metric it is not listed for:
+
+```yaml
+auth:
+  readers:
+    - user: system:serviceaccount:<ns>:<sa>
+      metrics: [llm_cost_usd]      # or ["*"]
+```
+
+The other read endpoints (`GET /v1/showback`, `GET /v1/pricelists`) are unchanged.
+
 ### Write authorization
 
 Every write needs `Authorization: Bearer <token>`, a ServiceAccount token issued for the
@@ -194,6 +222,28 @@ curl 'localhost:8080/v1/showback?granularity=daily&tagKey=project'
 
 Requires **ClickHouse ≥ 24.12** (refreshable materialized views).
 
+## ClickHouse user
+
+showback connects with the username and password in its configuration (`clickhouse.username`,
+`clickhouse.password` or `clickhouse.existingSecret`); the price dictionary uses the same
+credentials for its own connection, so a ClickHouse that closes the `default` user works. The user
+needs exactly these privileges, one statement scoped to showback's database (`clickhouse.database`,
+`showback` by default; with another name, change the `ON` clause):
+
+```sql
+GRANT CREATE DATABASE, CREATE TABLE, CREATE VIEW, CREATE DICTIONARY, DROP TABLE, DROP VIEW, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, dictGet, SYSTEM RELOAD DICTIONARY, SYSTEM VIEWS ON showback.*
+```
+
+What each is for: `CREATE DATABASE/TABLE/VIEW/DICTIONARY` (the start-up migration, including the
+materialized views and the price dictionary, which is replaced at every start), `DROP TABLE/VIEW/DICTIONARY`
+(the one-time rename migration rebuilds tables and recreates the views), `INSERT` (usage, price
+periods, the rename copy), `SELECT` (reads, the rating chain, the dictionary's source), `dictGet`
+(rating), `OPTIMIZE` (`POST /v1/admin/rerate`), `SYSTEM RELOAD DICTIONARY` (after a price upsert),
+`SYSTEM VIEWS` (the rollup refresh in re-rating). `hack/clickhouse/grants.sql` is the same
+statement, and `hack/clickhouse/prove-grants.sh` (CI job `grants`) proves it: against a ClickHouse
+with no `default` user the whole lifecycle passes with these privileges, and fails with any one
+of them removed.
+
 ## Deploy
 
 Helm chart in `chart/showback` (values validated by
@@ -218,6 +268,7 @@ helm install showback chart/showback \
 | `AUTH_AUDIENCE` | `showback` | Audience a caller's token must be issued for |
 | `AUTH_CACHE_TTL` | `60s` | Positive TokenReview cache (capped at 60s) |
 | `AUTH_WRITERS` | `[]` | JSON: `[{"user","sources","admin"}]` |
+| `AUTH_READERS` | `[]` | JSON: `[{"user","metrics"}]`, who may call `GET /v1/usage/sum` |
 
 Notes: quantities/costs are `Float64` (showback, not billing-grade
 accounting). The price dictionary source assumes the engine's ClickHouse

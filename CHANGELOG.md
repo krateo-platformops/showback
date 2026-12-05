@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Added
+
+- `GET /v1/usage/sum?tenant=&metric=&from=&to=[&source=]`: the exact total of raw usage over a
+  range, independent of pricing, as `{tenant, metric, source, from, to, quantity, unit, records}`.
+  It reads `usage_records` with `FINAL` (a window delivered again counts once, its newest version),
+  filters on the record's window start in `[from, to)` with millisecond precision, and counts unpriced
+  usage like any other. `tenant`, `metric`, `from` and `to` (RFC3339) are required, `from` must be
+  before `to`, the range is at most 400 days, unknown or repeated parameters are `400`; records in
+  different units answer `409`. Every value is a bound query argument.
+- The endpoint is authenticated from the start: a valid ServiceAccount token (`401` otherwise) of a
+  user listed in the chart's new `auth.readers` (`403` otherwise), with the metrics it may sum
+  (`metrics: [llm_cost_usd]`, or `"*"`). The other read endpoints are unchanged.
+- The ClickHouse privileges showback needs are documented as one `GRANT` statement
+  (`hack/clickhouse/grants.sql`, README "ClickHouse user"), proven minimal-sufficient in CI against a
+  ClickHouse with no `default` user.
+
+### Fixed
+
+- The price dictionary read its source table as ClickHouse `default`, with no credentials, so a
+  ClickHouse that closes that user broke pricing. It now connects with showback's configured
+  username and password. The dictionary is `CREATE OR REPLACE`d at start, so an existing one picks
+  the credentials up (and a rotated password) on the next start. The password is never logged.
+
+> Release as 0.4.0 (a minor release: new endpoint, new values, a changed dictionary definition).
+
 ### Breaking
 
 - Write endpoints now require authentication. `POST /v1/usage`, `POST /v1/pricelists` and
