@@ -27,6 +27,7 @@ KCFG="$WORK/kind.kubeconfig"
 PASS=0 FAIL=0
 pass() { PASS=$((PASS + 1)); echo "PASS  $*"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL  $*"; }
+diag() { k -n $NS get pods -o wide; k -n $NS describe pods -l app.kubernetes.io/name=showback | tail -40; k -n $NS logs deploy/sb-showback --tail=30; }
 step() { echo; echo "== $*"; }
 k() { kubectl --kubeconfig "$KCFG" --context "kind-$CLUSTER" "$@"; }
 
@@ -95,7 +96,7 @@ k -n $NS patch deploy sb-showback --type=json -p '[
  {"op":"add","path":"/spec/template/spec/volumes","value":[{"name":"bin","hostPath":{"path":"/opt/showback","type":"Directory"}}]},
  {"op":"add","path":"/spec/template/spec/securityContext/runAsUser","value":65532}]' >/dev/null
 k -n $NS rollout status deploy/clickhouse --timeout=300s >/dev/null && pass "clickhouse up" || { fail "clickhouse"; exit 1; }
-k -n $NS rollout status deploy/sb-showback --timeout=300s >/dev/null && pass "showback up (migrated, in enforce mode)" || { fail "showback"; k -n $NS logs deploy/sb-showback --tail=20; exit 1; }
+k -n $NS rollout status deploy/sb-showback --timeout=300s >/dev/null && pass "showback up (migrated, in enforce mode)" || { fail "showback"; diag; exit 1; }
 k -n $NS get deploy sb-showback -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="AUTH_MODE")].value}' | grep -qx enforce && pass "AUTH_MODE=enforce (chart default)" || fail "AUTH_MODE"
 
 step "2. callers with projected tokens (audience showback)"
