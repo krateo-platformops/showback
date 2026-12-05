@@ -1,0 +1,231 @@
+suite: optional platform pieces
+release: {name: t, namespace: krateo-system}
+templates: [templates/*.yaml]
+tests:
+  - it: renders none of the optional objects by default
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/networkpolicy.yaml
+      - hasDocuments: {count: 0}
+        template: templates/pricelist-loader.yaml
+      - hasDocuments: {count: 0}
+        template: templates/tenant-view-guard-policy.yaml
+      - hasDocuments: {count: 0}
+        template: templates/tenant-view-generating-policy.yaml
+      - hasDocuments: {count: 0}
+        template: templates/tenant-view-namespace-endpoint.yaml
+
+  # ---- networkPolicy
+  - it: admits the platform peers by namespace AND pod label, on 8080
+    set: {networkPolicy.ingress.enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - isKind: {of: NetworkPolicy}
+      - equal: {path: metadata.name, value: t-showback-api-ingress}
+      - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: showback, app.kubernetes.io/instance: t}}
+      - equal: {path: "spec.ingress[0].ports", value: [{protocol: TCP, port: 8080}]}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 5}
+      - contains:
+          path: "spec.ingress[0].from"
+          content:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+            podSelector: {matchLabels: {app: trial-reaper}}
+      - contains:
+          path: "spec.ingress[0].from"
+          content:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+            podSelector: {matchLabels: {app.kubernetes.io/name: krateo-llm-usage-writer, app.kubernetes.io/component: llm-usage-writer}}
+      - contains:
+          path: "spec.ingress[0].from"
+          content:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+            podSelector: {matchLabels: {app.kubernetes.io/name: cmp-usage-collector, app.kubernetes.io/component: host-meter}}
+      - contains:
+          path: "spec.ingress[0].from"
+          content:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+            podSelector: {matchLabels: {app.kubernetes.io/name: snowplow}}
+  - it: extraPeers alone keeps every default peer
+    set:
+      networkPolicy.ingress.enabled: true
+      networkPolicy.ingress.extraPeers: [{namespace: ops, podLabels: {app: x}}]
+    template: templates/networkpolicy.yaml
+    asserts:
+      - lengthEqual: {path: "spec.ingress[0].from", count: 6}
+      - contains:
+          path: "spec.ingress[0].from"
+          content:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+            podSelector: {matchLabels: {app: trial-reaper}}
+      - contains:
+          path: "spec.ingress[0].from"
+          content:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ops}}
+            podSelector: {matchLabels: {app: x}}
+  - it: peers replaces the platform set wholesale
+    set:
+      networkPolicy.ingress.enabled: true
+      networkPolicy.ingress.peers: [{namespace: ops, podLabels: {app: only}}]
+    template: templates/networkpolicy.yaml
+    asserts:
+      - lengthEqual: {path: "spec.ingress[0].from", count: 1}
+  - it: refuses to render a policy that would admit nobody
+    set:
+      networkPolicy.ingress.enabled: true
+      networkPolicy.ingress.peers: []
+    template: templates/networkpolicy.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "at least one peer"}
+  - it: admits its own loader pod, from the release namespace, when the loader is on
+    set:
+      networkPolicy.ingress.enabled: true
+      networkPolicy.ingress.peers: []
+      priceList.load.enabled: true
+      priceList.load.configMapName: pl
+    template: templates/networkpolicy.yaml
+    asserts:
+      - equal:
+          path: "spec.ingress[0].from"
+          value:
+            - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+              podSelector: {matchLabels: {app.kubernetes.io/name: showback-pricelist-loader}}
+
+  # ---- tenantView
+  - it: renders namespace, endpoint, generating policy and guard, fixed names
+    set: {tenantView.enabled: true}
+    capabilities: &kyverno
+      apiVersions: [policies.kyverno.io/v1, policies.kyverno.io/v1/GeneratingPolicy, policies.kyverno.io/v1/ValidatingPolicy]
+    asserts:
+      - isKind: {of: Namespace}
+        template: templates/tenant-view-namespace-endpoint.yaml
+        documentIndex: 0
+      - equal: {path: metadata.name, value: krateo-showback}
+        template: templates/tenant-view-namespace-endpoint.yaml
+        documentIndex: 0
+      - equal: {path: "metadata.annotations[\"helm.sh/resource-policy\"]", value: keep}
+        template: templates/tenant-view-namespace-endpoint.yaml
+        documentIndex: 0
+      - isKind: {of: Secret}
+        template: templates/tenant-view-namespace-endpoint.yaml
+        documentIndex: 1
+      - equal: {path: metadata.namespace, value: krateo-showback}
+        template: templates/tenant-view-namespace-endpoint.yaml
+        documentIndex: 1
+      - equal: {path: stringData.server-url, value: "http://t-showback.krateo-system.svc:8080"}
+        template: templates/tenant-view-namespace-endpoint.yaml
+        documentIndex: 1
+      - isKind: {of: GeneratingPolicy}
+        template: templates/tenant-view-generating-policy.yaml
+      - equal: {path: metadata.name, value: showback-tenant-restaction}
+        template: templates/tenant-view-generating-policy.yaml
+      - equal: {path: spec.evaluation.skipBackgroundRequests, value: false}
+        template: templates/tenant-view-generating-policy.yaml
+      - isKind: {of: ValidatingPolicy}
+        template: templates/tenant-view-guard-policy.yaml
+      - equal: {path: metadata.name, value: showback-endpoint-guard}
+        template: templates/tenant-view-guard-policy.yaml
+      - equal: {path: spec.validationActions, value: [Deny]}
+        template: templates/tenant-view-guard-policy.yaml
+  - it: the pinned path is identical in the policy and the guard
+    set: {tenantView.enabled: true}
+    capabilities: *kyverno
+    asserts:
+      - equal:
+          path: 'spec.variables[?(@.name=="path")].expression'
+          value: "'${ \"/v1/showback?tenant=' + variables.tenant + '\" + \"&granularity=\" + ((.granularity // \"monthly\") | tostring | @uri) + \"&from=\" + ((.from // \"\") | tostring | @uri) + \"&to=\" + ((.to // \"\") | tostring | @uri) + \"&blueprint=\" + ((.blueprint // \"\") | tostring | @uri) + \"&metric=\" + ((.metric // \"\") | tostring | @uri) + \"&tagKey=\" + ((.tagKey // \"\") | tostring | @uri) + \"&tagValue=\" + ((.tagValue // \"\") | tostring | @uri) }'"
+        template: templates/tenant-view-generating-policy.yaml
+      - equal:
+          path: 'spec.variables[?(@.name=="path")].expression'
+          value: "'${ \"/v1/showback?tenant=' + variables.tenant + '\" + \"&granularity=\" + ((.granularity // \"monthly\") | tostring | @uri) + \"&from=\" + ((.from // \"\") | tostring | @uri) + \"&to=\" + ((.to // \"\") | tostring | @uri) + \"&blueprint=\" + ((.blueprint // \"\") | tostring | @uri) + \"&metric=\" + ((.metric // \"\") | tostring | @uri) + \"&tagKey=\" + ((.tagKey // \"\") | tostring | @uri) + \"&tagValue=\" + ((.tagValue // \"\") | tostring | @uri) }'"
+        template: templates/tenant-view-guard-policy.yaml
+  - it: uses the configured namespace everywhere and can leave it uncreated
+    set: {tenantView.enabled: true, tenantView.namespace: costs, tenantView.createNamespace: false}
+    capabilities: *kyverno
+    asserts:
+      - isKind: {of: Secret}
+        template: templates/tenant-view-namespace-endpoint.yaml
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: costs}
+        template: templates/tenant-view-namespace-endpoint.yaml
+      - matchRegex: {path: 'spec.variables[?(@.name=="restaction")].expression', pattern: 'dyn\("costs"\)'}
+        template: templates/tenant-view-generating-policy.yaml
+      - matchRegex: {path: 'spec.variables[?(@.name=="stages")].expression', pattern: '== "costs"'}
+        template: templates/tenant-view-guard-policy.yaml
+  - it: fails closed without Kyverno (no silent skip)
+    set: {tenantView.enabled: true}
+    asserts:
+      - failedTemplate: {errorPattern: "needs Kyverno serving policies.kyverno.io/v1"}
+        template: templates/tenant-view-namespace-endpoint.yaml
+  - it: fails closed with only one of the two Kyverno kinds
+    set: {tenantView.enabled: true}
+    capabilities: {apiVersions: [policies.kyverno.io/v1/ValidatingPolicy]}
+    asserts:
+      - failedTemplate: {errorPattern: "needs Kyverno"}
+        template: templates/tenant-view-namespace-endpoint.yaml
+
+  # ---- priceList.load
+  - it: loads a price list from an existing ConfigMap as an admin writer
+    set: {priceList.load.enabled: true, priceList.load.configMapName: pl}
+    asserts:
+      - isKind: {of: ServiceAccount}
+        template: templates/pricelist-loader.yaml
+        documentIndex: 0
+      - matchRegex: {path: metadata.name, pattern: '^t-showback-pricelist-loader-[0-9a-f]{10}$'}
+        template: templates/pricelist-loader.yaml
+        documentIndex: 1
+      - equal: {path: "spec.template.spec.volumes[0].configMap.name", value: pl}
+        template: templates/pricelist-loader.yaml
+        documentIndex: 1
+      - equal: {path: "spec.template.spec.containers[0].env[0].value", value: "http://t-showback.krateo-system.svc:8080"}
+        template: templates/pricelist-loader.yaml
+        documentIndex: 1
+      - equal: {path: "spec.template.spec.volumes[1].projected.sources[0].serviceAccountToken.audience", value: showback}
+        template: templates/pricelist-loader.yaml
+        documentIndex: 1
+      - equal:
+          path: "spec.template.spec.containers[0].env[?(@.name==\"AUTH_WRITERS\")].value"
+          value: "[{\"admin\":true,\"sources\":[],\"user\":\"system:serviceaccount:krateo-system:t-showback-pricelist-loader\"}]"
+        template: templates/deployment.yaml
+  - it: does not list the loader twice when it is already a writer
+    set:
+      priceList.load.enabled: true
+      priceList.load.configMapName: pl
+      auth.writers: [{user: "system:serviceaccount:krateo-system:t-showback-pricelist-loader", admin: true}]
+    template: templates/deployment.yaml
+    asserts:
+      - equal:
+          path: "spec.template.spec.containers[0].env[?(@.name==\"AUTH_WRITERS\")].value"
+          value: "[{\"admin\":true,\"user\":\"system:serviceaccount:krateo-system:t-showback-pricelist-loader\"}]"
+  - it: renders an inline list into a ConfigMap of its own
+    set:
+      priceList.load.enabled: true
+      priceList.load.inline: [{priceListId: test-v1, blueprint: b, metric: m, unit: u, unitPrice: 1, validFrom: "2026-01-01T00:00:00Z"}]
+    template: templates/pricelist-loader.yaml
+    asserts:
+      - isKind: {of: ConfigMap}
+        documentIndex: 0
+      - matchRegex: {path: 'data["pricelist.json"]', pattern: 'test-v1'}
+        documentIndex: 0
+      - equal: {path: "spec.template.spec.volumes[0].configMap.name", value: t-showback-pricelist}
+        documentIndex: 2
+  - it: refuses no source, and both sources
+    template: templates/pricelist-loader.yaml
+    set: {priceList.load.enabled: true}
+    asserts:
+      - failedTemplate: {errorPattern: "needs a price list"}
+  - it: refuses both sources
+    template: templates/pricelist-loader.yaml
+    set:
+      priceList.load.enabled: true
+      priceList.load.configMapName: pl
+      priceList.load.inline: [{priceListId: a, blueprint: b, metric: m, unit: u, unitPrice: 1, validFrom: "2026-01-01T00:00:00Z"}]
+    asserts:
+      - failedTemplate: {errorPattern: "not both"}
+  - it: the pod template carries the list hash and revision, which name the Job
+    template: templates/pricelist-loader.yaml
+    set: {priceList.load.enabled: true, priceList.load.configMapName: pl, priceList.load.revision: "7"}
+    asserts:
+      - equal: {path: 'spec.template.metadata.annotations["showback.krateo.io/revision"]', value: "7"}
+        documentIndex: 1
+      - matchRegex: {path: metadata.name, pattern: '^t-showback-pricelist-loader-[0-9a-f]{10}$'}
+        documentIndex: 1

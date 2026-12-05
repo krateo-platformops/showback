@@ -73,7 +73,7 @@ spec:
             - name: AUTH_READERS
               value: {{ .Values.auth.readers | default list | toJson | quote }}
             - name: AUTH_WRITERS
-              value: {{ .Values.auth.writers | default list | toJson | quote }}
+              value: {{ include "showback.writers" . | quote }}
           livenessProbe:
             httpGet:
               path: /healthz

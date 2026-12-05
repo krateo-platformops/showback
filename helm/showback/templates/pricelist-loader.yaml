@@ -1,0 +1,44 @@
+{{- if .Values.priceList.load.enabled }}
+{{- $l := .Values.priceList.load }}
+{{- if and $l.configMapName $l.inline }}{{ fail "priceList.load: give configMapName OR inline, not both" }}{{ end }}
+{{- if not (or $l.configMapName $l.inline) }}{{ fail "priceList.load.enabled needs a price list: set configMapName (an existing ConfigMap with key pricelist.json) or inline" }}{{ end }}
+{{- $cm := $l.configMapName | default (printf "%s-pricelist" (include "showback.fullname" .)) }}
+{{- if $l.inline }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $cm }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+data:
+  pricelist.json: {{ $l.inline | toPrettyJson | quote }}
+---
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "showback.loaderName" . }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+{{- /*
+One POST /v1/pricelists of the list. POST upserts each (blueprint, metric, validFrom) period, so a
+re-run leaves the same price list. The Job is named after a hash of its whole pod template (image, URL,
+ConfigMap name, a hash of inline content, revision): a change is a NEW Job and Helm prunes the old
+one, because a Job's pod template is immutable and is never patched. Unchanged spec = same name =
+untouched. Not a hook, so it works with any renderer and is part of the release.
+*/ -}}
+{{- $pod := dict "Values" .Values "cm" $cm "root" . }}
+{{- $tpl := include "showback.loaderPod" $pod }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-%s" (include "showback.loaderName" .) (sha256sum $tpl | trunc 10) }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+spec:
+  backoffLimit: 3
+  template:
+    {{- $tpl | nindent 4 }}
+{{- end }}
