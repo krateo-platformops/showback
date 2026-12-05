@@ -28,9 +28,9 @@ run() { # run NAME PRIV...: the lifecycle test as showback_app holding exactly P
   local q=""
   [ -n "$d" ] && q="${d#, } ON showback.*"
   [ -n "$g" ] && q="${q:+$q, }${g#, } ON *.*"
-  CH "DROP USER IF EXISTS showback_app" >/dev/null
-  CH "CREATE USER showback_app IDENTIFIED WITH sha256_password BY '$APP_PASSWORD'" >/dev/null
-  [ -n "$q" ] && { CH "GRANT $q TO showback_app" >/dev/null || return 4; }
+  CH "DROP USER IF EXISTS showback_app" >/dev/null || { echo "harness failure: cannot drop showback_app"; exit 2; }
+  CH "CREATE USER showback_app IDENTIFIED WITH sha256_password BY '$APP_PASSWORD'" >/dev/null || { echo "harness failure: cannot create showback_app"; exit 2; }
+  [ -n "$q" ] && { CH "GRANT $q TO showback_app" >/dev/null || { echo "harness failure: the GRANT is refused: $q"; exit 2; }; }
   go test -count=1 -run 'TestGrants_Lifecycle$' -v ./internal/store >"$TMPOUT" 2>&1
   local rc=$?
   # A skipped test is not a pass.

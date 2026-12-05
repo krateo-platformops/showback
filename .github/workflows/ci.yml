@@ -144,7 +144,7 @@ jobs:
           ADMIN_PASSWORD=$(openssl rand -hex 16); APP_PASSWORD=$(openssl rand -hex 16)
           echo "::add-mask::$ADMIN_PASSWORD"; echo "::add-mask::$APP_PASSWORD"
           mkdir -p "$RUNNER_TEMP/users.d"
-          bash hack/clickhouse/users-d.sh "$ADMIN_PASSWORD" "$APP_PASSWORD" > "$RUNNER_TEMP/users.d/users.xml"
+          bash hack/clickhouse/users-d.sh "$ADMIN_PASSWORD" "$APP_PASSWORD" noapp > "$RUNNER_TEMP/users.d/users.xml"
           docker run -d --name ch -p 9000:9000 -v "$RUNNER_TEMP/users.d:/etc/clickhouse-server/users.d:ro" clickhouse/clickhouse-server:26.8-alpine >/dev/null
           chlog() { docker cp ch:/var/log/clickhouse-server/clickhouse-server.err.log - 2>/dev/null | grep -a -E "Code:|Exception|CANNOT|rror" | sed -E -f hack/clickhouse/mask.sed | cut -c1-600 | head -20; }
           trap chlog ERR
