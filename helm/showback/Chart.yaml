@@ -21,3 +21,6 @@ keywords:
 # (it reads `helm show chart`), and checks the publisher's retracted-versions.yaml accordingly.
 annotations:
   org.opencontainers.image.source: https://github.com/krateo-platformops/showback
+  # The first frontend-crds that declares every field the portal page set uses. hack/portal/test-portal.py validates every
+  # widget of the page set against the CRDs of exactly this version. The installer refuses a pin below it.
+  krateo.io/requires-frontend-crd: ">= 1.8.190"

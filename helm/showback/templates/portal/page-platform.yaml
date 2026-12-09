@@ -1,0 +1,4 @@
+{{- if .Values.portal.enabled }}
+{{- include "showback.portal.gate" . }}
+{{ include "showback.portal.set" (dict "ns" .Values.tenantView.namespace "mode" "platform" "root" .) }}
+{{- end }}

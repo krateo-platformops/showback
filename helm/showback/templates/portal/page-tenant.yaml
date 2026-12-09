@@ -1,0 +1,11 @@
+{{- if .Values.portal.enabled }}
+{{- /*
+The tenant variant of the page, bound to the generated RESTAction showback-tenant, in each tenant namespace named in
+portal.tenant.namespaces. The widgets are only the page: who may read them in a tenant namespace, and creating them in
+every tenant namespace as it appears, are not done here (see the chart README note / PR description).
+*/}}
+{{- range $ns := .Values.portal.tenant.namespaces }}
+---
+{{ include "showback.portal.set" (dict "ns" $ns "mode" "tenant" "root" $) }}
+{{- end }}
+{{- end }}

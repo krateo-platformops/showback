@@ -1,0 +1,378 @@
+{{/*
+The Cost showback page set, rendered twice from the same templates:
+  - mode "platform": the platform admin page, in the showback namespace, reading the RESTAction showback-platform;
+  - mode "tenant":   the tenant page, in a tenant namespace, reading the generated RESTAction showback-tenant.
+Every field below is one the widget CRDs declare at the floor in Chart.yaml (krateo.io/requires-frontend-crd);
+hack/test-portal.py checks that against the published frontend-crds.
+
+Call: include "showback.portal.set" (dict "ns" <namespace> "mode" "platform|tenant" "root" $)
+*/}}
+
+{{- define "showback.portal.keyExtras" -}}
+{{- if eq . "platform" }}[projects, month, tenant]{{ else }}[projects]{{ end -}}
+{{- end }}
+
+{{/* jq prelude shared by the widgetDataTemplate expressions. `.` is the RESTAction output. */}}
+{{- define "showback.portal.defs" -}}
+def mname: ["January","February","March","April","May","June","July","August","September","October","November","December"];
+def mlabel($m): mname[($m[5:7] | tonumber) - 1] + " " + $m[0:4];
+def rows: (.items // []);
+def isai: (.blueprint == "_gateway" and .metric == "llm_cost_usd");
+def unbilled: ((.cost // 0) == 0 and ((.currency // "") == ""));
+def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
+def money: ((. * 10000 | round) / 10000);
+{{- end }}
+
+{{/* The state of the page body, from the item count (and, for the platform page, the price list). */}}
+{{- define "showback.portal.state" -}}
+{{- if eq . "platform" -}}
+def st: if (rows | length) > 0 then "data" elif (.prices // 0) == 0 then "noprice" else "empty" end;
+{{- else -}}
+def st: if (rows | length) > 0 then "data" else "empty" end;
+{{- end -}}
+{{- end }}
+
+{{/* The widgets shown in each state, in order: [ {id, resource, name} ]. */}}
+{{- define "showback.portal.plan" -}}
+{{- if eq . "platform" -}}
+[ { id: "header", resource: "pageheaders", name: "showback-header" }, { id: "filters", resource: "flexes", name: "showback-filters" } ]
++ (if st == "data" then [ { id: "month-heading", resource: "paragraphs", name: "showback-heading-month" }, { id: "tiles", resource: "rows", name: "showback-tiles" }, { id: "usage-heading", resource: "paragraphs", name: "showback-heading-usage" }, { id: "usage", resource: "tables", name: "showback-usage" } ]
+   elif st == "noprice" then [ { id: "no-price", resource: "alerts", name: "showback-no-price" }, { id: "no-priced-rows", resource: "results", name: "showback-no-priced-rows" } ]
+   else [ { id: "empty", resource: "results", name: "showback-empty" } ] end)
+{{- else -}}
+[ { id: "header", resource: "pageheaders", name: "showback-header" } ]
++ (if st == "data" then [ { id: "month-heading", resource: "paragraphs", name: "showback-heading-month" }, { id: "tiles", resource: "rows", name: "showback-tiles" }, { id: "usage-heading", resource: "paragraphs", name: "showback-heading-usage" }, { id: "usage", resource: "tables", name: "showback-usage" } ]
+   else [ { id: "empty", resource: "results", name: "showback-empty" } ] end)
+{{- end -}}
+{{- end }}
+
+{{- define "showback.portal.set" -}}
+{{- $ns := .ns -}}
+{{- $mode := .mode -}}
+{{- $root := .root -}}
+{{- $ra := ternary "showback-platform" "showback-tenant" (eq $mode "platform") -}}
+{{- $ke := include "showback.portal.keyExtras" $mode -}}
+{{- $nav := $root.Values.portal.nav -}}
+{{- $defs := include "showback.portal.defs" . | replace "\n" " " -}}
+{{- $state := include "showback.portal.state" $mode | replace "\n" " " -}}
+{{- $plan := include "showback.portal.plan" $mode | replace "\n" " " -}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: page-showback
+  namespace: {{ $ns }}
+  annotations:
+    krateo.io/nav-path: {{ $nav.path | quote }}
+    krateo.io/nav-label: {{ $nav.label | quote }}
+    krateo.io/nav-group: {{ $nav.group | quote }}
+    krateo.io/nav-icon: {{ $nav.icon | quote }}
+    krateo.io/nav-order: {{ $nav.order | quote }}
+    krateo.io/filter-keys: {{ trimAll "[]" $ke | replace " " "" | quote }}
+    krateo.io/verbose: "true"
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: {{ $ra }}
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: [pageheaders, flexes, paragraphs, rows, tables, alerts, results]
+    vertical: true
+    gap: middle
+    items: []
+  widgetDataTemplate:
+    - forPath: items
+      expression: >-
+        ${ {{ $defs }} {{ $state }} {{ $plan }} | map({ resourceRefId: .id }) }
+  resourcesRefs:
+    items: []
+  resourcesRefsTemplate:
+    - iterator: >-
+        ${ {{ $defs }} {{ $state }} {{ $plan }} }
+      template:
+        id: ${ .id }
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        resource: ${ .resource }
+        name: ${ .name }
+        namespace: {{ $ns }}
+        verb: GET
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: PageHeader
+metadata:
+  name: showback-header
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    title: {{ $nav.label | quote }}
+    subtitle: What each tenant and blueprint used and what it cost, by month.
+  resourcesRefs:
+    items: []
+{{- if eq $mode "platform" }}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: showback-filters
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    allowedResources: [selects]
+    gap: middle
+    wrap: true
+    items:
+      - resourceRefId: month
+      - resourceRefId: tenant
+  resourcesRefs:
+    items:
+      - {id: month, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: showback-month, namespace: {{ $ns }}}
+      - {id: tenant, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: showback-tenant-filter, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Select
+metadata:
+  name: showback-month
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: {{ $ra }}
+    namespace: {{ $ns }}
+  widgetData:
+    name: month
+    prefix: Month
+    placeholder: This month
+    queryParam: month
+    size: middle
+    options: []
+  widgetDataTemplate:
+    - forPath: options
+      expression: >-
+        ${ {{ $defs }} [ (.months // [])[] | { label: mlabel(.), value: . } ] }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Select
+metadata:
+  name: showback-tenant-filter
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: {{ $ra }}
+    namespace: {{ $ns }}
+  widgetData:
+    name: tenant
+    prefix: Tenant
+    queryParam: tenant
+    placeholder: All tenants
+    allowClear: true
+    size: middle
+    options: []
+  widgetDataTemplate:
+    - forPath: options
+      expression: '${ [ (.tenants // [])[] | { label: ., value: . } ] }'
+  resourcesRefs:
+    items: []
+{{- end }}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: showback-heading-month
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    text: This month
+    level: 4
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: showback-heading-usage
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    text: Usage and cost
+    level: 4
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Row
+metadata:
+  name: showback-tiles
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    allowedResources: [statistics]
+    alignment: top
+    items:
+      - {resourceRefId: ai-cost, size: 12, xs: 24, md: 12}
+      - {resourceRefId: not-billed, size: 12, xs: 24, md: 12}
+  resourcesRefs:
+    items:
+      - {id: ai-cost, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: showback-ai-cost, namespace: {{ $ns }}}
+      - {id: not-billed, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: showback-not-billed, namespace: {{ $ns }}}
+---
+{{- /* The tenant page reads monthly rows, so "this month" is the rows whose period is the current month. */}}
+{{- $scope := ternary "rows" "(rows | map(select(.period[0:7] == (now | strftime(\"%Y-%m\")))))" (eq $mode "platform") }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Statistic
+metadata:
+  name: showback-ai-cost
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: {{ $ra }}
+    namespace: {{ $ns }}
+  widgetData:
+    title: AI cost, USD
+    precision: 2
+    value: 0
+  widgetDataTemplate:
+    - forPath: value
+      expression: >-
+        ${ {{ $defs }} [ {{ $scope }}[] | select(isai and .currency == "USD") | .cost ] | add // 0 }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Statistic
+metadata:
+  name: showback-not-billed
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: {{ $ra }}
+    namespace: {{ $ns }}
+  widgetData:
+    title: Measured, not billed
+    value: 0
+  widgetDataTemplate:
+    - forPath: value
+      expression: >-
+        ${ {{ $defs }} [ {{ $scope }}[] | select(unbilled) | .metric ] | unique | length }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: showback-usage
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: {{ $ra }}
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    pagination:
+      defaultPageSize: 10
+      hideOnSinglePage: true
+    columns:
+      {{- if eq $mode "platform" }}
+      - valueKey: tenant
+        title: Tenant
+      {{- end }}
+      - valueKey: blueprint
+        title: Blueprint
+      - valueKey: metric
+        title: Metric
+      - valueKey: period
+        title: Period
+      - valueKey: quantity
+        title: Quantity
+      - valueKey: cost
+        title: Cost
+      - valueKey: currency
+        title: Currency
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${ {{ $defs }} [ rows[] | [
+        {{- if eq $mode "platform" }}
+             cell("tenant"; .tenant),
+        {{- end }}
+             cell("blueprint"; .blueprint),
+             cell("metric"; .metric),
+             {{ if eq $mode "platform" }}(cell("period"; .period) + { format: "date" }){{ else }}cell("period"; .period[0:7]){{ end }},
+             cell("quantity"; .quantity),
+             (if unbilled then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", color: "info" } else cell("cost"; (.cost | money)) end),
+             cell("currency"; (.currency // ""))
+           ] ] }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Result
+metadata:
+  name: showback-empty
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: {{ $ra }}
+    namespace: {{ $ns }}
+  widgetData:
+    status: info
+    title: No usage recorded yet
+    subTitle: Usage appears here within about five minutes of the first metered activity.
+  {{- if eq $mode "platform" }}
+  widgetDataTemplate:
+    - forPath: subTitle
+      expression: >-
+        ${ {{ $defs }} "Usage appears here within about five minutes of the first metered activity. Nothing has been recorded for " + mlabel(.month) + "." }
+  {{- end }}
+  resourcesRefs:
+    items: []
+{{- if eq $mode "platform" }}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: showback-no-price
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    type: info
+    showIcon: true
+    title: No price list is loaded yet
+    description: Usage is being recorded, but cost is not calculated until a price list covers it. Cost columns stay empty until then. Ask a platform administrator to load a price list.
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Result
+metadata:
+  name: showback-no-priced-rows
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: {{ $ra }}
+    namespace: {{ $ns }}
+  widgetData:
+    status: info
+    title: No priced rows
+    subTitle: Rows appear here once a price list covers the usage.
+  widgetDataTemplate:
+    - forPath: title
+      expression: '${ {{ $defs }} "No priced rows for " + mlabel(.month) }'
+  resourcesRefs:
+    items: []
+{{- end }}
+{{- end }}

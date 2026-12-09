@@ -1,0 +1,76 @@
+suite: Cost showback portal page set
+release: {name: t, namespace: krateo-system}
+templates:
+  - templates/portal/page-platform.yaml
+  - templates/portal/page-tenant.yaml
+  - templates/portal/restaction-platform.yaml
+  - templates/portal/rbac.yaml
+capabilities:
+  apiVersions: [policies.kyverno.io/v1/GeneratingPolicy, policies.kyverno.io/v1/ValidatingPolicy]
+tests:
+  - it: renders none of it by default
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: refuses portal.enabled without tenantView
+    set: {portal.enabled: true}
+    template: templates/portal/restaction-platform.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "portal.enabled needs tenantView.enabled"}
+  - it: refuses a system group or a wildcard as page reader
+    set: {portal.enabled: true, tenantView.enabled: true, portal.admin.groups: ["system:authenticated"]}
+    template: templates/portal/restaction-platform.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "refused"}
+  - it: the closed schema refuses an unknown portal key
+    set: {portal.enabled: true, tenantView.enabled: true, portal.bogus: 1}
+    template: templates/portal/restaction-platform.yaml
+    asserts:
+      - failedTemplate: {}
+  - it: the page root Flex carries the nav annotations
+    set: {portal.enabled: true, tenantView.enabled: true}
+    template: templates/portal/page-platform.yaml
+    documentSelector: {path: metadata.name, value: page-showback}
+    asserts:
+      - isKind: {of: Flex}
+      - equal: {path: metadata.namespace, value: krateo-showback}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-path"]', value: /showback}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-label"]', value: Cost showback}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-group"]', value: Administration}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-order"]', value: "35"}
+  - it: the platform RESTAction is a read-only GET in the showback namespace
+    set: {portal.enabled: true, tenantView.enabled: true}
+    template: templates/portal/restaction-platform.yaml
+    asserts:
+      - isKind: {of: RESTAction}
+      - equal: {path: metadata.namespace, value: krateo-showback}
+      - equal: {path: "spec.api[0].verb", value: GET}
+      - equal: {path: "spec.api[1].verb", value: GET}
+      - equal: {path: "spec.api[2].verb", value: GET}
+      - equal: {path: "spec.api[1].path", value: "/v1/showback?granularity=monthly"}
+      - equal: {path: "spec.api[2].path", value: /v1/pricelists}
+      - matchRegex: {path: "spec.api[0].path", pattern: '/v1/showback\?granularity=daily&from='}
+      - matchRegex: {path: "spec.api[0].path", pattern: '&tenant=" \+ \(\(\.tenant'}
+      - equal: {path: "spec.api[0].endpointRef", value: {name: showback-endpoint, namespace: krateo-showback}}
+  - it: platform admins read the page through a namespaced Role, never a ClusterRole
+    set: {portal.enabled: true, tenantView.enabled: true}
+    template: templates/portal/rbac.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: Role}
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: krateo-showback}
+        documentIndex: 0
+      - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]}
+        documentIndex: 1
+  - it: the tenant variant is bound to showback-tenant in each listed namespace and has no tenant Select
+    set: {portal.enabled: true, tenantView.enabled: true, portal.tenant.namespaces: [acme]}
+    template: templates/portal/page-tenant.yaml
+    documentSelector: {path: metadata.name, value: showback-usage}
+    asserts:
+      - equal: {path: metadata.namespace, value: acme}
+      - equal: {path: spec.apiRef, value: {name: showback-tenant, namespace: acme}}
+  - it: no tenant widgets without a listed namespace
+    set: {portal.enabled: true, tenantView.enabled: true}
+    template: templates/portal/page-tenant.yaml
+    asserts:
+      - hasDocuments: {count: 0}

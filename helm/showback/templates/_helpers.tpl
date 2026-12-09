@@ -180,3 +180,18 @@ spec:
               expirationSeconds: 3600
               path: token
 {{- end }}
+
+{{/*
+The portal page set needs the showback namespace and endpoint Secret that tenantView renders, and the
+guard policy that fences them. Fail rather than render widgets over a RESTAction that cannot resolve.
+*/}}
+{{- define "showback.portal.gate" -}}
+{{- if not .Values.tenantView.enabled -}}
+{{- fail "portal.enabled needs tenantView.enabled: the page reads showback through the showback endpoint Secret and the guard policy that tenantView renders" -}}
+{{- end -}}
+{{- range .Values.portal.admin.groups -}}
+{{- if or (hasPrefix "system:" .) (contains "*" .) -}}
+{{- fail (printf "portal.admin.groups: %q is refused (system:* groups and * are never granted the page)" .) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}

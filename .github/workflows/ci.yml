@@ -82,6 +82,15 @@ jobs:
           set -euo pipefail
           helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.2.1
           helm unittest helm/showback
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Portal page set validates against the real widget CRDs
+        # Every widget of the Cost showback page, rendered and resolved over recorded-shape input, against the
+        # frontend-crds at the floor in Chart.yaml; a planted undeclared field must fail. Pulls the chart anonymously.
+        run: |
+          python -m pip install pyyaml jsonschema
+          python -I hack/portal/test-portal.py
       - name: Optional pieces refuse and rename as designed
         run: |
           set -euo pipefail
