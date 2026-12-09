@@ -54,7 +54,7 @@ for (const scheme of ['light', 'dark'] as const) {
         await open(page, scenarios[name])
         await expect(page.getByText(expected[name]).first()).toBeVisible()
         await expect(page.getByText('Cost showback').first()).toBeVisible()
-        await page.waitForTimeout(500)
+        await page.waitForTimeout(2000)
         if (process.env.SHOWBACK_SHOTS) { await page.screenshot({ fullPage: true, path: `${process.env.SHOWBACK_SHOTS}/${name}-${scheme}.png` }) }
       })
     })

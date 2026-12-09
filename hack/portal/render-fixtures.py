@@ -28,7 +28,7 @@ def build(group, stage_out):
 
 tmp = tempfile.mkdtemp()
 try:
-    docs = L.render(tmp, "--set", "tenantView.enabled=true", "--set", "portal.enabled=true", "--set", "portal.tenant.namespaces={acme}")
+    docs = L.render(tmp, "--set", "tenantView.enabled=true", "--set", "portal.enabled=true", "--set", "portal.tenant.namespaces={acme}", "--set", "portal.tenant.users.acme=acme")
 finally:
     shutil.rmtree(tmp)
 widgets = [d for d in docs if d["apiVersion"].startswith(L.GROUP)]
@@ -40,7 +40,7 @@ scen = {
     "platform-usage": build(plat, flt()),
     "platform-empty": build(plat, flt(items=[])),
     "platform-no-price": build(plat, flt(items=[], prices=[])),
-    "tenant-usage": build(ten, {"items": F.TENANT_MONTHLY, "error": None}),
+    "tenant-usage": build(ten, F.tenant_out()),
 }
 json.dump(scen, open(sys.argv[1], "w"), indent=1)
 print("wrote", sys.argv[1], {k: len(v) for k, v in scen.items()})

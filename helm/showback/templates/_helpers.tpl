@@ -195,3 +195,15 @@ guard policy that fences them. Fail rather than render widgets over a RESTAction
 {{- end -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+The jq template snowplow evaluates at /call for the generated RESTAction showback-tenant (a CEL string: the tenant is
+spliced in as a literal, from the namespace label). The generating policy and the guard policy BOTH include this, so the two
+can never differ. The query is: the tenant first and only once (every extra is @uri-encoded, so none can add a tenant
+parameter), then granularity, from, to, blueprint, metric, tagKey, tagValue. `month` (YYYY-MM) is turned into from and
+to, with granularity daily unless one is asked for; with no month, no from/to and no granularity the query is this month,
+daily. A malformed month is not used. There must be no single quote in the jq text (the CEL string is single-quoted).
+*/}}
+{{- define "showback.tenantPath" -}}
+'${ def nxt($m): ($m[0:4] | tonumber) as $y | ($m[5:7] | tonumber) as $n | (if $n == 12 then [$y + 1, 1] else [$y, $n + 1] end) | (.[0] | tostring) + "-" + (if .[1] < 10 then "0" else "" end) + (.[1] | tostring) + "-01"; . as $in | (($in.month // "") | tostring | if test("^[0-9]{4}-(0[1-9]|1[0-2])$") then . elif (($in.from // "") == "" and ($in.to // "") == "" and ($in.granularity // "") == "") then (now | strftime("%Y-%m")) else "" end) as $m | (if $m == "" then [(.from // ""), (.to // "")] else [($m + "-01"), nxt($m)] end) as $r | (if (.granularity // "") != "" then .granularity elif $m != "" then "daily" else "monthly" end) as $g | "/v1/showback?tenant=' + variables.tenant + '" + "&granularity=" + ($g | tostring | @uri) + "&from=" + ($r[0] | tostring | @uri) + "&to=" + ($r[1] | tostring | @uri) + "&blueprint=" + ((.blueprint // "") | tostring | @uri) + "&metric=" + ((.metric // "") | tostring | @uri) + "&tagKey=" + ((.tagKey // "") | tostring | @uri) + "&tagValue=" + ((.tagValue // "") | tostring | @uri) }'
+{{- end }}

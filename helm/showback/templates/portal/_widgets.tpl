@@ -32,18 +32,16 @@ def st: if (rows | length) > 0 then "data" else "empty" end;
 {{- end -}}
 {{- end }}
 
-{{/* The widgets shown in each state, in order: [ {id, resource, name} ]. */}}
+{{/* The widgets shown in each state, in order: [ {id, resource, name} ]. The chart is drawn only when there are priced USD rows. */}}
 {{- define "showback.portal.plan" -}}
-{{- if eq . "platform" -}}
 [ { id: "header", resource: "pageheaders", name: "showback-header" }, { id: "filters", resource: "flexes", name: "showback-filters" } ]
-+ (if st == "data" then [ { id: "month-heading", resource: "paragraphs", name: "showback-heading-month" }, { id: "tiles", resource: "rows", name: "showback-tiles" }, { id: "usage-heading", resource: "paragraphs", name: "showback-heading-usage" }, { id: "usage", resource: "tables", name: "showback-usage" } ]
++ (if st == "data" then [ { id: "month-heading", resource: "paragraphs", name: "showback-heading-month" }, { id: "tiles", resource: "rows", name: "showback-tiles" } ]
+     + (if ([ rows[] | select(.currency == "USD" and (unbilled | not)) ] | length) > 0 then [ { id: "chart-heading", resource: "paragraphs", name: "showback-heading-chart" }, { id: "chart", resource: "barcharts", name: "showback-cost-chart" } ] else [] end)
+     + [ { id: "usage-heading", resource: "paragraphs", name: "showback-heading-usage" }, { id: "usage", resource: "tables", name: "showback-usage" } ]
+   {{- if eq . "platform" }}
    elif st == "noprice" then [ { id: "no-price", resource: "alerts", name: "showback-no-price" }, { id: "no-priced-rows", resource: "results", name: "showback-no-priced-rows" } ]
+   {{- end }}
    else [ { id: "empty", resource: "results", name: "showback-empty" } ] end)
-{{- else -}}
-[ { id: "header", resource: "pageheaders", name: "showback-header" } ]
-+ (if st == "data" then [ { id: "month-heading", resource: "paragraphs", name: "showback-heading-month" }, { id: "tiles", resource: "rows", name: "showback-tiles" }, { id: "usage-heading", resource: "paragraphs", name: "showback-heading-usage" }, { id: "usage", resource: "tables", name: "showback-usage" } ]
-   else [ { id: "empty", resource: "results", name: "showback-empty" } ] end)
-{{- end -}}
 {{- end }}
 
 {{- define "showback.portal.set" -}}
@@ -75,7 +73,7 @@ spec:
     name: {{ $ra }}
     namespace: {{ $ns }}
   widgetData:
-    allowedResources: [pageheaders, flexes, paragraphs, rows, tables, alerts, results]
+    allowedResources: [pageheaders, flexes, paragraphs, rows, barcharts, tables, alerts, results]
     vertical: true
     gap: middle
     items: []
@@ -108,7 +106,6 @@ spec:
     subtitle: What each tenant and blueprint used and what it cost, by month.
   resourcesRefs:
     items: []
-{{- if eq $mode "platform" }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
@@ -123,11 +120,15 @@ spec:
     wrap: true
     items:
       - resourceRefId: month
+      {{- if eq $mode "platform" }}
       - resourceRefId: tenant
+      {{- end }}
   resourcesRefs:
     items:
       - {id: month, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: showback-month, namespace: {{ $ns }}}
+      {{- if eq $mode "platform" }}
       - {id: tenant, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: showback-tenant-filter, namespace: {{ $ns }}}
+      {{- end }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Select
@@ -149,9 +150,12 @@ spec:
   widgetDataTemplate:
     - forPath: options
       expression: >-
-        ${ {{ $defs }} [ (.months // [])[] | { label: mlabel(.), value: . } ] }
+        ${ {{ $defs }} {{ if eq $mode "platform" }}[ (.months // [])[] | { label: mlabel(.), value: . } ]{{ else }}(now | strftime("%Y-%m")) as $c | (($c[0:4] | tonumber) * 12 + ($c[5:7] | tonumber) - 1) as $t | [ range(0; 12) | ($t - .) as $k | (($k / 12 | floor | tostring) + "-" + (if ($k % 12) + 1 < 10 then "0" else "" end) + ((($k % 12) + 1) | tostring)) | { label: mlabel(.), value: . } ]{{ end }} }
+    - forPath: defaultValue
+      expression: '${ .month }'
   resourcesRefs:
     items: []
+{{- if eq $mode "platform" }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Select
@@ -194,6 +198,45 @@ spec:
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Paragraph
 metadata:
+  name: showback-heading-chart
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    text: Cost by blueprint per day, USD
+    level: 4
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: BarChart
+metadata:
+  name: showback-cost-chart
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: {{ $ra }}
+    namespace: {{ $ns }}
+  widgetData:
+    xField: period
+    yField: cost
+    colorField: blueprint
+    stack: true
+    legend: true
+    height: 240
+    xTimeUnit: day
+    data: []
+  widgetDataTemplate:
+    - forPath: data
+      expression: >-
+        ${ {{ $defs }} [ rows[] | select(.currency == "USD" and (unbilled | not)) | { period: .period, blueprint: .blueprint, cost: (.cost | money) } ] }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
   name: showback-heading-usage
   namespace: {{ $ns }}
 spec:
@@ -222,8 +265,7 @@ spec:
       - {id: ai-cost, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: showback-ai-cost, namespace: {{ $ns }}}
       - {id: not-billed, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: showback-not-billed, namespace: {{ $ns }}}
 ---
-{{- /* The tenant page reads monthly rows, so "this month" is the rows whose period is the current month. */}}
-{{- $scope := ternary "rows" "(rows | map(select(.period[0:7] == (now | strftime(\"%Y-%m\")))))" (eq $mode "platform") }}
+{{- $scope := "rows" }}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Statistic
 metadata:
@@ -308,7 +350,7 @@ spec:
         {{- end }}
              cell("blueprint"; .blueprint),
              cell("metric"; .metric),
-             {{ if eq $mode "platform" }}(cell("period"; .period) + { format: "date" }){{ else }}cell("period"; .period[0:7]){{ end }},
+             (cell("period"; .period) + { format: "date" }),
              cell("quantity"; .quantity),
              (if unbilled then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", color: "info" } else cell("cost"; (.cost | money)) end),
              cell("currency"; (.currency // ""))
@@ -330,12 +372,10 @@ spec:
     status: info
     title: No usage recorded yet
     subTitle: Usage appears here within about five minutes of the first metered activity.
-  {{- if eq $mode "platform" }}
   widgetDataTemplate:
     - forPath: subTitle
       expression: >-
         ${ {{ $defs }} "Usage appears here within about five minutes of the first metered activity. Nothing has been recorded for " + mlabel(.month) + "." }
-  {{- end }}
   resourcesRefs:
     items: []
 {{- if eq $mode "platform" }}

@@ -31,7 +31,7 @@ try:
     schemas = L.crd_schemas(tmp, ver)
     check(len(schemas) > 20, f"loaded {len(schemas)} widget CRD schemas from frontend-crds {ver} (the chart's floor)")
     off = L.render(tmp, "--set", "tenantView.enabled=true")
-    on = L.render(tmp, "--set", "tenantView.enabled=true", "--set", "portal.enabled=true", "--set", "portal.tenant.namespaces={acme}")
+    on = L.render(tmp, "--set", "tenantView.enabled=true", "--set", "portal.enabled=true", "--set", "portal.tenant.namespaces={acme}", "--set", "portal.tenant.users.acme=acme")
 finally:
     shutil.rmtree(tmp)
 
@@ -42,8 +42,8 @@ check(not [d for d in off if d["apiVersion"].startswith(("widgets.templates", "t
 widgets = [d for d in on if d["apiVersion"].startswith(L.GROUP)]
 plat = [d for d in widgets if d["metadata"]["namespace"] == NS]
 ten = [d for d in widgets if d["metadata"]["namespace"] == "acme"]
-check(len(plat) == 14, f"platform page: 14 widgets ({len(plat)})")
-check(len(ten) == 9, f"tenant page: 9 widgets, no filters, no price states ({len(ten)})")
+check(len(plat) == 16, f"platform page: 16 widgets ({len(plat)})")
+check(len(ten) == 13, f"tenant page: 13 widgets, a month filter but no tenant Select, no price states ({len(ten)})")
 
 # 2. CRD validation, strict, plus the planted control
 for d in widgets:
@@ -66,9 +66,13 @@ for group in (plat, ten):
     others = [d for d in group if d is not roots[0] and any(k.startswith("krateo.io/nav-") for k in d["metadata"].get("annotations", {}))]
     check(not others, "no other widget carries a nav annotation")
 check(not [d for d in on if d["kind"] in ("ClusterRole", "ClusterRoleBinding") and "page-reader" in d["metadata"]["name"]], "no ClusterRole for the page")
-rb = next(d for d in on if d["kind"] == "RoleBinding" and "page-reader" in d["metadata"]["name"])
+rb = next(d for d in on if d["kind"] == "RoleBinding" and d["metadata"].get("namespace") == NS and "page-reader" in d["metadata"]["name"])
 check(rb["metadata"]["namespace"] == NS and [s["name"] for s in rb["subjects"]] == ["admins"], "the Role is bound in the showback namespace to group admins only")
-check(not any(d["metadata"].get("namespace") == "acme" and d["kind"] in ("Role", "RoleBinding") for d in on), "nothing is granted in a tenant namespace")
+trb = [d for d in on if d["kind"] == "RoleBinding" and d["metadata"].get("namespace") == "acme"]
+trole = [d for d in on if d["kind"] == "Role" and d["metadata"].get("namespace") == "acme"]
+check(len(trb) == 1 and trb[0]["subjects"] == [{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": "acme"}], "the tenant namespace binds its own admin (the tenant user), and only that user")
+check(len(trole) == 1 and all(r.get("resourceNames") or r["verbs"] == ["list"] for r in trole[0]["rules"]), "the tenant Role grants named widgets and the one RESTAction (plus list on flexes for the sidebar)")
+check(not any(r["resources"] and ("*" in r["resources"] or "secrets" in r["resources"]) for r in trole[0]["rules"]) and trole[0]["rules"][-1]["resourceNames"] == ["showback-tenant"], "the tenant Role reads only showback-tenant among RESTActions, no wildcard")
 
 # 4. the RESTAction
 ra = next(d for d in on if d["kind"] == "RESTAction" and d["metadata"]["name"] == "showback-platform")
@@ -117,7 +121,7 @@ def page(group, stage_out, label, expect_ids):
     return res
 
 shell = ["header", "filters"]
-data = page(plat, json.loads(L.run("jq", "-c", ra["spec"]["filter"], inp=json.dumps(F.stages())).stdout), "usage", shell + ["month-heading", "tiles", "usage-heading", "usage"])
+data = page(plat, json.loads(L.run("jq", "-c", ra["spec"]["filter"], inp=json.dumps(F.stages())).stdout), "usage", shell + ["month-heading", "tiles", "chart-heading", "chart", "usage-heading", "usage"])
 check(data["showback-ai-cost"]["value"] == 2.0 and data["showback-not-billed"]["value"] == 1, f"tiles: AI cost 2.0 USD, 1 metric not billed ({data['showback-ai-cost']['value']}, {data['showback-not-billed']['value']})")
 rows = data["showback-usage"]["dataSource"]
 tags = [c for r in rows for c in r if c["kind"] == "tag"]
@@ -133,10 +137,73 @@ check(noprice["showback-no-price"]["title"] == "No price list is loaded yet" and
 tby = {d["metadata"]["name"]: d for d in ten}
 check(tby["showback-usage"]["spec"]["apiRef"] == {"name": "showback-tenant", "namespace": "acme"}, "tenant widgets are bound to showback-tenant in the tenant namespace")
 check(not any(c["valueKey"] == "tenant" for c in tby["showback-usage"]["spec"]["widgetData"]["columns"]), "tenant table has no Tenant column")
-check("showback-filters" not in tby and "showback-tenant-filter" not in tby, "tenant page has no tenant Select")
-tdata = page(ten, {"items": F.TENANT_MONTHLY, "error": None}, "tenant usage", ["header", "month-heading", "tiles", "usage-heading", "usage"])
-check(tdata["showback-ai-cost"]["value"] == 4.5, "tenant tile: this month's AI cost")
-page(ten, {"items": [], "error": None}, "tenant no usage", ["header", "empty"])
+check("showback-month" in tby and "showback-tenant-filter" not in tby, "tenant page has the Month Select and no tenant Select")
+tshell = ["header", "filters"]
+tdata = page(ten, F.tenant_out(), "tenant usage", tshell + ["month-heading", "tiles", "chart-heading", "chart", "usage-heading", "usage"])
+check(tdata["showback-ai-cost"]["value"] == 1.75, "tenant tile: AI cost of the month")
+opts = tdata["showback-month"]["options"]
+check(len(opts) == 12 and opts[0]["value"] == F.THIS and len({o["value"] for o in opts}) == 12 and tdata["showback-month"]["defaultValue"] == F.THIS, f"tenant month options: the last 12 months, this one first ({opts[0]['value']} .. {opts[-1]['value']})")
+tempty = page(ten, F.tenant_out(items=[]), "tenant no usage", tshell + ["empty"])
+check("Nothing has been recorded for " in tempty["showback-empty"]["subTitle"], "tenant empty state names the month")
+chart = data["showback-cost-chart"]
+check(chart["stack"] is True and chart["colorField"] == "blueprint" and all(r["cost"] > 0 and r["blueprint"] for r in chart["data"]) and len(chart["data"]) == 2, f"USD chart: stacked by blueprint, USD rows only, never not-billed rows ({len(chart['data'])} points)")
+
+# ---- the generated tenant RESTAction and the guard: the month, and nothing else changed
+import re
+gp = next(d for d in on if d["kind"] == "GeneratingPolicy")
+guard_vars = {v["name"]: v["expression"] for v in guard["spec"]["variables"]}
+gen_vars = {v["name"]: v["expression"] for v in gp["spec"]["variables"]}
+check(guard_vars["path"] == gen_vars["path"], "the guard's path and the generating policy's path are the same text")
+
+def cel_path(expr, tenant):
+    """Evaluate the CEL string concatenation of the path variable: single-quoted pieces and variables.tenant."""
+    parts = re.findall(r"'([^']*)'|(variables\.tenant)", expr)
+    return "".join(tenant if t else q for q, t in parts)
+
+def tenant_query(tenant, extras):
+    from urllib.parse import parse_qs, urlsplit
+    url = L.jq(cel_path(gen_vars["path"], tenant), extras)
+    return url, parse_qs(urlsplit(url).query, keep_blank_values=True)
+
+def guard_allows(tenant, name, stage_path):
+    """The guard's fourth rule for a tenant namespace: the RESTAction is showback-tenant AND its stage path is exactly the path variable."""
+    return name == "showback-tenant" and stage_path == cel_path(guard_vars["path"], tenant)
+
+url, q = tenant_query("acme", {"month": "2026-12"})
+check(q["tenant"] == ["acme"] and q["from"] == ["2026-12-01"] and q["to"] == ["2027-01-01"] and q["granularity"] == ["daily"], f"month 2026-12 becomes from/to, daily ({url})")
+url, q = tenant_query("acme", {"month": "2026-12", "granularity": "monthly"})
+check(q["granularity"] == ["monthly"], "an explicit granularity is kept")
+url, q = tenant_query("acme", {"from": "2026-01-01", "to": "2026-03-01"})
+check(q["from"] == ["2026-01-01"] and q["to"] == ["2026-03-01"] and q["granularity"] == ["monthly"], "from/to without a month behave as before (monthly)")
+url, q = tenant_query("acme", {})
+check(q["from"] == [F.THIS + "-01"] and q["granularity"] == ["daily"], "no query at all: this month, daily")
+for hostile in ({"month": "2026-12&tenant=globex"}, {"month": "x", "tenant": "globex"}, {"blueprint": "a&tenant=globex", "month": "2026-12"}, {"metric": "m#x&tenant=globex"}, {"tagKey": "k&tenant=globex"}, {"from": "a&tenant=globex"}, {"granularity": "daily&tenant=globex"}):
+    url, q = tenant_query("acme", hostile)
+    check(q["tenant"] == ["acme"] and url.count("tenant=") == 1 and url.startswith("/v1/showback?tenant=acme&"), f"extras {hostile} cannot add or change the tenant parameter")
+path_acme = cel_path(guard_vars["path"], "acme")
+check(guard_allows("acme", "showback-tenant", path_acme), "guard: acme's own showback-tenant with the generated path is allowed")
+check(not guard_allows("acme", "showback-tenant", cel_path(guard_vars["path"], "globex")), "guard: acme's showback-tenant re-pinned to another tenant is refused")
+check(not guard_allows("acme", "showback-tenant", "/v1/showback?granularity=monthly"), "guard: an unpinned path is refused")
+check(not guard_allows("acme", "showback-tenant", path_acme.replace("tenant=acme", "tenant=acme&tenant=globex")), "guard: a path adding a second tenant is refused")
+check(not guard_allows("acme", "other", path_acme), "guard: any other RESTAction name in a tenant namespace is refused")
+check(not guard_allows("acme", "showback-tenant", "/v1/pricelists"), "guard: another endpoint path is refused")
+# PLANTED CONTROL: a guard whose path rule is loosened (prefix match) WOULD admit the re-pinned path, proving the assertions above can fail
+loose = lambda tenant, name, p: name == "showback-tenant" and "/v1/showback?tenant=" in p
+check(loose("acme", "showback-tenant", cel_path(guard_vars["path"], "globex")), "PLANTED CONTROL: a guard matching any pinned tenant would admit another tenant's path (the refusals above are real)")
+# the rest of the guard is exactly as strict as before (the validations of the 0.6.0 guard, unchanged)
+EXPECT = [
+    "size(variables.stages) == 0 || object.metadata.namespace == \"krateo-showback\" || variables.tenant != \"\"",
+    "variables.stages.all(s, !s.endpointRef.name.contains(\"${\"))",
+    "variables.stages.all(s, s.?verb.orValue(\"\") in [\"\", \"GET\", \"get\"])",
+    "size(variables.stages) == 0 || variables.tenant == \"\" || (object.metadata.name == \"showback-tenant\" && variables.stages.all(s, s.?path.orValue(\"\") == variables.path))",
+]
+got = [" ".join(v["expression"].split()) for v in guard["spec"]["validations"]]
+check(got == EXPECT, "the guard's four validation rules are exactly the 0.6.0 ones")
+check(" ".join(guard_vars["stages"].split()) == 'object.spec.?api.orValue([]).filter(s, s.?endpointRef.namespace.orValue("") == "krateo-showback")', "the guard still selects stages by the showback endpoint namespace")
+bad = list(EXPECT); bad[3] = bad[3].replace("== variables.path", "!= \"\"")
+check(got != bad, "PLANTED CONTROL: a weakened fourth rule is not what the chart renders")
+gfilter = next(v for v in gp["spec"]["variables"] if v["name"] == "restaction")["expression"]
+check('"month": ((.month' in gfilter and '"items": (.showback.items // [])' in gfilter and gfilter.count('endpointRef') == 1, "the generated RESTAction echoes the month and keeps one stage through the same endpoint")
 
 print(f"\n{len(fails)} failure(s)")
 sys.exit(1 if fails else 0)

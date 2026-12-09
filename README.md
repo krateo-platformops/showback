@@ -334,3 +334,24 @@ Three blocks of `helm/showback/values.yaml`, all off by default (the default ren
 - `priceList.load`: one POST of a price list. Give `configMapName` (key `pricelist.json`, in the release
   namespace) or `inline`. A changed list or `revision` is a new Job; the old one is pruned.
 
+
+### The Cost showback portal page (`portal`)
+
+A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds 1.8.190 or later, the chart's
+`krateo.io/requires-frontend-crd`) and `tenantView.enabled`.
+
+- Platform page (sidebar: Administration, "Cost showback"): month and tenant filters, the AI cost (USD) and
+  measured-not-billed tiles, a USD cost-by-blueprint chart per day, and the usage table. It lives in
+  `tenantView.namespace` and reads the RESTAction `showback-platform` (read-only GET `/v1/showback` and
+  `/v1/pricelists`), which the guard policy allows because of that namespace. `portal.admin.groups` (default `admins`)
+  read it through a namespaced Role; `system:*` groups and `*` are refused.
+- Tenant page: the same page without the tenant filter, bound to the generated `showback-tenant` RESTAction, which now
+  also takes a `month` (`YYYY-MM`, turned into `from`/`to`, daily). With no month, no `from`/`to` and no `granularity` it
+  answers for the current month; a query that names `from`, `to` or `granularity` behaves as before. The guard policy checks
+  the same path text, so a tenant still reaches only its own rows.
+- `portal.tenant.namespaces`: the tenant namespaces that get the tenant page. In each, the chart also renders a namespaced
+  Role and RoleBinding (named `showback-page-reader`) that let that tenant's admin read exactly the page's widgets and the
+  one RESTAction, and nothing else (never a ClusterRole). The admin is the User named by the namespace's
+  `krateo.io/tenant-user` label, read when the chart is installed; the namespace has to exist, or give the user in
+  `portal.tenant.users.<namespace>` (always the case with `helm template`). The render fails when it cannot tell who the
+  admin is. Namespaces onboarded after the install are not picked up until the list is changed and the chart upgraded.

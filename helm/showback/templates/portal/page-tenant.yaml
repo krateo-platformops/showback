@@ -1,11 +1,89 @@
 {{- if .Values.portal.enabled }}
 {{- /*
 The tenant variant of the page, bound to the generated RESTAction showback-tenant, in each tenant namespace named in
-portal.tenant.namespaces. The widgets are only the page: who may read them in a tenant namespace, and creating them in
-every tenant namespace as it appears, are not done here (see the chart README note / PR description).
+portal.tenant.namespaces, with the namespaced Role and RoleBinding that let that tenant's admin read it (and nothing else:
+the widgets by name and the one RESTAction; never a ClusterRole). The tenant's admin is the User named by the namespace label
+krateo.io/tenant-user, read from the cluster at install (lookup), or given in portal.tenant.users when it cannot be read
+(helm template). Creating the namespace is tenant onboarding's job, not this chart's.
 */}}
 {{- range $ns := .Values.portal.tenant.namespaces }}
+{{- $user := get $.Values.portal.tenant.users $ns }}
+{{- if not $user }}
+{{- $found := lookup "v1" "Namespace" "" $ns }}
+{{- if $found }}{{ $user = (index ($found.metadata.labels | default dict) "krateo.io/tenant-user") | default "" }}{{ end }}
+{{- end }}
+{{- if not $user }}
+{{- fail (printf "portal.tenant.namespaces: cannot tell who administers %q: it has no krateo.io/tenant-user label (or does not exist yet); give the user in portal.tenant.users.%s" $ns $ns) }}
+{{- end }}
 ---
 {{ include "showback.portal.set" (dict "ns" $ns "mode" "tenant" "root" $) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: showback-page-reader
+  namespace: {{ $ns }}
+  labels:
+    {{- include "showback.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["flexes"]
+    verbs: ["list"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["flexes"]
+    resourceNames: ["page-showback", "showback-filters"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["pageheaders"]
+    resourceNames: ["showback-header"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["selects"]
+    resourceNames: ["showback-month"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["paragraphs"]
+    resourceNames: ["showback-heading-month", "showback-heading-chart", "showback-heading-usage"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["rows"]
+    resourceNames: ["showback-tiles"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["statistics"]
+    resourceNames: ["showback-ai-cost", "showback-not-billed"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["barcharts"]
+    resourceNames: ["showback-cost-chart"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["tables"]
+    resourceNames: ["showback-usage"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["results"]
+    resourceNames: ["showback-empty"]
+    verbs: ["get"]
+  - apiGroups: ["templates.krateo.io"]
+    resources: ["restactions"]
+    resourceNames: ["showback-tenant"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: showback-page-reader
+  namespace: {{ $ns }}
+  labels:
+    {{- include "showback.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: showback-page-reader
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: {{ $user | quote }}
 {{- end }}
 {{- end }}

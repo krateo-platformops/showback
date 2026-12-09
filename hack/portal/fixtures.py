@@ -29,5 +29,10 @@ def stages(items=None, prices=None, overview=None, month=THIS):
             "prices": {"items": PRICES if prices is None else prices}}
 
 
-TENANT_MONTHLY = [row(1, "acme", "_gateway", "llm_cost_usd", "USD", 4.5, 4.5), row(1, "acme", "web-shop", "cpu_hours", "EUR", 100, 15),
-                  row(1, "acme", "web-shop", "otel_cpu_seconds", "", 8400, 0), row(1, "acme", "web-shop", "cpu_hours", "EUR", 90, 13.5, month="2026-11")]
+TENANT_DAILY = [row(2, "acme", "_gateway", "llm_cost_usd", "USD", 1.25, 1.25), row(2, "acme", "web-shop", "cpu_hours", "EUR", 24, 3.6),
+                row(3, "acme", "_gateway", "llm_cost_usd", "USD", 0.5, 0.5), row(4, "acme", "web-shop", "otel_cpu_seconds", "", 8400, 0)]
+
+
+def tenant_out(items=None, month=THIS):
+    """What the generated showback-tenant RESTAction returns (items, error, the month it answered for)."""
+    return {"items": TENANT_DAILY if items is None else items, "error": None, "month": month}

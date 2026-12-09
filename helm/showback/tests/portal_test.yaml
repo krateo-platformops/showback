@@ -63,7 +63,7 @@ tests:
       - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]}
         documentIndex: 1
   - it: the tenant variant is bound to showback-tenant in each listed namespace and has no tenant Select
-    set: {portal.enabled: true, tenantView.enabled: true, portal.tenant.namespaces: [acme]}
+    set: {portal.enabled: true, tenantView.enabled: true, portal.tenant.namespaces: [acme], portal.tenant.users: {acme: acme}}
     template: templates/portal/page-tenant.yaml
     documentSelector: {path: metadata.name, value: showback-usage}
     asserts:
@@ -74,3 +74,15 @@ tests:
     template: templates/portal/page-tenant.yaml
     asserts:
       - hasDocuments: {count: 0}
+  - it: refuses a tenant namespace whose admin cannot be told
+    set: {portal.enabled: true, tenantView.enabled: true, portal.tenant.namespaces: [acme]}
+    template: templates/portal/page-tenant.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "cannot tell who administers"}
+  - it: a tenant gets a namespaced Role and a RoleBinding to its own user, never a ClusterRole
+    set: {portal.enabled: true, tenantView.enabled: true, portal.tenant.namespaces: [acme], portal.tenant.users: {acme: acme}}
+    template: templates/portal/page-tenant.yaml
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: metadata.namespace, value: acme}
+      - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: acme}]}
