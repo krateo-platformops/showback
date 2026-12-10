@@ -21,6 +21,9 @@ def isai: (.blueprint == "_gateway" and .metric == "llm_cost_usd");
 def unbilled: ((.cost // 0) == 0 and ((.currency // "") == ""));
 def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
 def money: ((. * 10000 | round) / 10000);
+def fix2: (. * 100 | round) as $c | (($c / 100 | floor) | tostring) + "." + (($c % 100) | tostring | if length < 2 then "0" + . else . end);
+def mshort: ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+def plabel: mshort[(.[5:7] | tonumber) - 1] + " " + .[0:4];
 {{- end }}
 
 {{/* The state of the page body, from the item count (and, for the platform page, the price list). */}}
@@ -219,18 +222,17 @@ spec:
     name: {{ $ra }}
     namespace: {{ $ns }}
   widgetData:
-    xField: period
+    xField: day
     yField: cost
     colorField: blueprint
     stack: true
     legend: true
     height: 240
-    xTimeUnit: day
     data: []
   widgetDataTemplate:
     - forPath: data
       expression: >-
-        ${ {{ $defs }} [ rows[] | select(.currency == "USD" and (unbilled | not)) | { period: .period, blueprint: .blueprint, cost: (.cost | money) } ] }
+        ${ {{ $defs }} [ rows[] | select(.currency == "USD" and (unbilled | not)) | { day: .day, blueprint: .blueprint, cost: (.cost | money) } ] }
   resourcesRefs:
     items: []
 ---
@@ -255,15 +257,47 @@ metadata:
 spec:
   keyExtras: {{ $ke }}
   widgetData:
-    allowedResources: [statistics]
-    alignment: top
+    allowedResources: [cards]
+    alignment: stretch
     items:
       - {resourceRefId: ai-cost, size: 12, xs: 24, md: 12}
       - {resourceRefId: not-billed, size: 12, xs: 24, md: 12}
   resourcesRefs:
     items:
-      - {id: ai-cost, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: showback-ai-cost, namespace: {{ $ns }}}
-      - {id: not-billed, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: showback-not-billed, namespace: {{ $ns }}}
+      - {id: ai-cost, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: showback-card-ai-cost, namespace: {{ $ns }}}
+      - {id: not-billed, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: showback-card-not-billed, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Card
+metadata:
+  name: showback-card-ai-cost
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    variant: outlined
+    allowedResources: [statistics]
+    items:
+      - resourceRefId: stat
+  resourcesRefs:
+    items:
+      - {id: stat, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: showback-ai-cost, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Card
+metadata:
+  name: showback-card-not-billed
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    variant: outlined
+    allowedResources: [statistics]
+    items:
+      - resourceRefId: stat
+  resourcesRefs:
+    items:
+      - {id: stat, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: showback-not-billed, namespace: {{ $ns }}}
 ---
 {{- $scope := "rows" }}
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -277,8 +311,9 @@ spec:
     name: {{ $ra }}
     namespace: {{ $ns }}
   widgetData:
-    title: AI cost, USD
+    title: AI cost
     precision: 2
+    suffix: USD
     value: 0
   widgetDataTemplate:
     - forPath: value
@@ -299,11 +334,15 @@ spec:
     namespace: {{ $ns }}
   widgetData:
     title: Measured, not billed
+    suffix: metrics
     value: 0
   widgetDataTemplate:
     - forPath: value
       expression: >-
         ${ {{ $defs }} [ {{ $scope }}[] | select(unbilled) | .metric ] | unique | length }
+    - forPath: suffix
+      expression: >-
+        ${ {{ $defs }} ([ {{ $scope }}[] | select(unbilled) | .metric ] | unique | length) as $n | if $n == 1 then "metric" else "metrics" end }
   resourcesRefs:
     items: []
 ---
@@ -344,15 +383,15 @@ spec:
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} [ rows[] | [
+        ${ {{ $defs }} [ (.rows // [])[] | [
         {{- if eq $mode "platform" }}
              cell("tenant"; .tenant),
         {{- end }}
              cell("blueprint"; .blueprint),
              cell("metric"; .metric),
-             (cell("period"; .period) + { format: "date" }),
+             cell("period"; (.period | plabel)),
              cell("quantity"; .quantity),
-             (if unbilled then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", color: "info" } else cell("cost"; (.cost | money)) end),
+             (if unbilled then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", color: "info" } else { valueKey: "cost", kind: "jsonSchemaType", type: "decimal", decimalValue: (.cost | fix2) } end),
              cell("currency"; (.currency // ""))
            ] ] }
   resourcesRefs:

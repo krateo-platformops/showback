@@ -207,3 +207,20 @@ daily. `month=*` (a cleared Select) means no month filter: no from/to, monthly. 
 {{- define "showback.tenantPath" -}}
 '${ def nxt($m): ($m[0:4] | tonumber) as $y | ($m[5:7] | tonumber) as $n | (if $n == 12 then [$y + 1, 1] else [$y, $n + 1] end) | (.[0] | tostring) + "-" + (if .[1] < 10 then "0" else "" end) + (.[1] | tostring) + "-01"; . as $in | (($in.month // "") | tostring | if test("^[0-9]{4}-(0[1-9]|1[0-2])$") then . elif . == "*" then "*" elif (($in.from // "") == "" and ($in.to // "") == "" and ($in.granularity // "") == "") then (now | strftime("%Y-%m")) else "" end) as $m | (if $m == "" then [(.from // ""), (.to // "")] elif $m == "*" then ["", ""] else [($m + "-01"), nxt($m)] end) as $r | (if (.granularity // "") != "" then .granularity elif ($m != "" and $m != "*") then "daily" else "monthly" end) as $g | "/v1/showback?tenant=' + variables.tenant + '" + "&granularity=" + ($g | tostring | @uri) + "&from=" + ($r[0] | tostring | @uri) + "&to=" + ($r[1] | tostring | @uri) + "&blueprint=" + ((.blueprint // "") | tostring | @uri) + "&metric=" + ((.metric // "") | tostring | @uri) + "&tagKey=" + ((.tagKey // "") | tostring | @uri) + "&tagValue=" + ((.tagValue // "") | tostring | @uri) }'
 {{- end }}
+
+{{/*
+jq definitions shared by the platform RESTAction and the generated tenant one, so both pages shape rows the same way:
+  dlabel($m): the chart's day label ("1 Dec"), or "Dec 2026" when the rows are monthly (month=*);
+  days:  the daily rows of the month, each with its `day` label, oldest first (the chart);
+  agg:   the month's table, one row per month x tenant x blueprint x metric x currency (quantity and cost summed),
+         the AI-cost row (_gateway / llm_cost_usd) first. Monthly is a view over daily, so it is summed here.
+No single quote may appear (the tenant filter is a single-quoted CEL string).
+*/}}
+{{- define "showback.shapeDefs" -}}
+def mshort: ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+def mlab($p): mshort[($p[5:7] | tonumber) - 1];
+def dlabel($m; $p): if $m == "*" then mlab($p) + " " + $p[0:4] else (($p[8:10] | tonumber) | tostring) + " " + mlab($p) end;
+def r6: ((. * 1000000 | round) / 1000000);
+def days($m): [ (.showback.items // [])[] | . + { day: dlabel($m; .period) } ] | sort_by(.period);
+def agg: [ (.showback.items // [])[] ] | group_by([.period[0:7], .tenant, .blueprint, .metric, .currency]) | map({ period: (.[0].period[0:7] + "-01T00:00:00Z"), org: .[0].org, tenant: .[0].tenant, blueprint: .[0].blueprint, metric: .[0].metric, currency: .[0].currency, quantity: (map(.quantity) | add | r6), cost: (map(.cost) | add | r6) }) | sort_by([ (if (.blueprint == "_gateway" and .metric == "llm_cost_usd") then 0 else 1 end), .tenant, .blueprint, .metric, .period ]);
+{{- end }}

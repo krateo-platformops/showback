@@ -42,8 +42,8 @@ check(not [d for d in off if d["apiVersion"].startswith(("widgets.templates", "t
 widgets = [d for d in on if d["apiVersion"].startswith(L.GROUP)]
 plat = [d for d in widgets if d["metadata"]["namespace"] == NS]
 ten = [d for d in widgets if d["metadata"]["namespace"] == "acme"]
-check(len(plat) == 16, f"platform page: 16 widgets ({len(plat)})")
-check(len(ten) == 13, f"tenant page: 13 widgets, a month filter but no tenant Select, no price states ({len(ten)})")
+check(len(plat) == 18, f"platform page: 18 widgets ({len(plat)})")
+check(len(ten) == 15, f"tenant page: 15 widgets, a month filter but no tenant Select, no price states ({len(ten)})")
 
 # 2. CRD validation, strict, plus the planted control
 for d in widgets:
@@ -87,7 +87,7 @@ check("from=2026-03-01&to=2026-04-01" in p and "tenant=&" in p, f"March: {p}")
 p = L.jq(api["showback"]["path"], {"month": "../../x", "tenant": "a&tenant=b"})
 check(p.startswith("/v1/showback?granularity=daily&from=") and "tenant=a%26tenant%3Db" in p and p.count("tenant=") == 1, f"a malformed month falls back to this month, an extra cannot add a parameter ({p})")
 out = L.jq("${ . }", {}) if False else json.loads(L.run("jq", "-c", ra["spec"]["filter"], inp=json.dumps(F.stages())).stdout)
-check(out["items"][0]["blueprint"] == "_gateway" and out["items"][0]["metric"] == "llm_cost_usd", "_gateway / llm_cost_usd rows come first")
+check(out["rows"][0]["blueprint"] == "_gateway" and out["rows"][0]["metric"] == "llm_cost_usd", "_gateway / llm_cost_usd rows come first")
 check(out["tenants"] == ["acme", "globex", "sandbox-test"] and out["months"][0] >= "2026-11" and F.THIS in out["months"], f"filters: tenants {out['tenants']}, months {out['months']}")
 check(out["prices"] == 1 and len(out["items"]) == len(F.DAILY), "rows are raw (not totalled), prices counted")
 
@@ -114,7 +114,7 @@ def page(group, stage_out, label, expect_ids):
     for r in refs:
         check(r["name"] in by, f"{label}: ref {r['id']} -> {r['name']} is rendered")
     res = {}
-    shown = set(r["name"] for r in refs) | {"showback-ai-cost", "showback-not-billed", "showback-month", "showback-tenant-filter"} & set(by) if "tiles" in ids or "filters" in ids else set(r["name"] for r in refs)
+    shown = set(by)
     for name in sorted(shown):
         w = by[name]
         r = {"name": name}
@@ -129,11 +129,34 @@ def page(group, stage_out, label, expect_ids):
 
 shell = ["header", "filters"]
 data = page(plat, json.loads(L.run("jq", "-c", ra["spec"]["filter"], inp=json.dumps(F.stages())).stdout), "usage", shell + ["month-heading", "tiles", "chart-heading", "chart", "usage-heading", "usage"])
-check(data["showback-ai-cost"]["value"] == 2.0 and data["showback-not-billed"]["value"] == 1, f"tiles: AI cost 2.0 USD, 1 metric not billed ({data['showback-ai-cost']['value']}, {data['showback-not-billed']['value']})")
+import time as _t
+NOW = _t.gmtime()
+check(data["showback-ai-cost"]["value"] == 2.0 and data["showback-ai-cost"]["suffix"] == "USD" and data["showback-not-billed"]["value"] == 1 and data["showback-not-billed"]["suffix"] == "metric", "tiles: 2.00 USD AI cost, 1 metric not billed")
 rows = data["showback-usage"]["dataSource"]
 tags = [c for r in rows for c in r if c["kind"] == "tag"]
-check(len(rows) == 6 and [c["stringValue"] for c in tags] == ["Measured, not billed"] and tags[0]["color"] == "info", "table: 6 rows, the not-billed cost is an info tag")
-check(rows[0][1]["stringValue"] == "_gateway" and rows[0][0]["valueKey"] == "tenant" and any(r[0]["stringValue"] == "sandbox-test" for r in rows), "table: _gateway first, Tenant column, sandbox-test row visible to platform admins")
+check(len(rows) == 6 and len(F.DAILY) == 7, f"table: one row per tenant x blueprint x metric x currency for the month: 6 rows from 7 daily rows ({len(rows)})")
+check([c["stringValue"] for c in tags] == ["Measured, not billed"] and tags[0]["color"] == "info", "table: the not-billed cost is an info tag")
+cell = lambda r, k: next(c for c in r if c["valueKey"] == k)
+cpu = next(r for r in rows if cell(r, "metric")["stringValue"] == "cpu_hours" and cell(r, "tenant")["stringValue"] == "acme")
+check(cell(cpu, "quantity")["stringValue"] == "88334" and cell(cpu, "cost")["decimalValue"] == "15.60" and cell(cpu, "cost")["type"] == "decimal", "table: the month sums the days (quantity 88334, cost 15.60 as a decimal cell: two places, numeric sort kept)")
+check(cell(cpu, "period")["stringValue"] == _t.strftime("%b %Y", NOW), f"table: Period is the month ({cell(cpu, 'period')['stringValue']})")
+check(rows[0][1]["stringValue"] == "_gateway" and rows[1][1]["stringValue"] == "_gateway" and rows[0][0]["valueKey"] == "tenant" and any(r[0]["stringValue"] == "sandbox-test" for r in rows), "table: _gateway rows first, Tenant column, sandbox-test row visible to platform admins")
+check(cell(rows[0], "cost")["decimalValue"] == "1.25", "table: a plain cost shows two decimals as a decimal cell")
+runf = lambda **k: json.loads(L.run("jq", "-c", ra["spec"]["filter"], inp=json.dumps(F.stages(**k))).stdout)
+base = runf()
+rev = runf(items=list(reversed(F.DAILY)))
+check(rev["rows"] == base["rows"] and base["rows"][0]["blueprint"] == "_gateway" and base["rows"][1]["blueprint"] == "_gateway", "the RESTAction puts _gateway first whatever order the rows arrive in")
+check(len(base["items"]) == 7 and len(base["rows"]) == 6 and base["rows"] != base["items"][:6], "PLANTED CONTROL: the table rows are the month's aggregate, not the daily rows")
+cost_of = lambda rs: round(sum(r["cost"] for r in rs if r["tenant"] == "acme" and r["currency"] == "EUR"), 6)
+check(cost_of(base["rows"]) == cost_of(base["items"]), "aggregation preserves totals")
+two_unbilled = runf(items=F.DAILY + [F.row(6, "acme", "web-shop", "otel_memory", "", 5, 0)])
+d2, _ = L.resolve(next(d for d in plat if d["metadata"]["name"] == "showback-not-billed"), two_unbilled)
+check(d2["value"] == 2 and d2["suffix"] == "metrics", "tile pluralises: 2 metrics")
+cd = data["showback-cost-chart"]["data"]
+import re as _r2
+check(data["showback-cost-chart"]["xField"] == "day" and all(_r2.fullmatch(r"\d{1,2} [A-Z][a-z]{2}", p["day"]) for p in cd) and [p["day"] for p in cd][:2] == ["2 " + _t.strftime("%b", NOW), "3 " + _t.strftime("%b", NOW)], f"chart: x-axis labels are days, not ISO timestamps ({[p['day'] for p in cd]})")
+cards = [d for d in plat if d["kind"] == "Card"]
+check(len(cards) == 2 and all(c["spec"]["widgetData"]["variant"] == "outlined" for c in cards), "the two tiles are outlined Cards")
 check(len(data["showback-month"]["options"]) >= 2 and len(data["showback-tenant-filter"]["options"]) == 3, "filters: month and tenant options come from the RESTAction")
 ra_out = lambda **k: json.loads(L.run("jq", "-c", ra["spec"]["filter"], inp=json.dumps(F.stages(**k))).stdout)
 empty = page(plat, ra_out(items=[]), "no usage", shell + ["empty"])
@@ -146,11 +169,13 @@ check(tby["showback-usage"]["spec"]["apiRef"] == {"name": "showback-tenant", "na
 check(not any(c["valueKey"] == "tenant" for c in tby["showback-usage"]["spec"]["widgetData"]["columns"]), "tenant table has no Tenant column")
 check("showback-month" in tby and "showback-tenant-filter" not in tby, "tenant page has the Month Select and no tenant Select")
 tshell = ["header", "filters"]
-tdata = page(ten, F.tenant_out(), "tenant usage", tshell + ["month-heading", "tiles", "chart-heading", "chart", "usage-heading", "usage"])
+tdata = page(ten, L.tenant_out(on, F.TENANT_DAILY, F.THIS), "tenant usage", tshell + ["month-heading", "tiles", "chart-heading", "chart", "usage-heading", "usage"])
 check(tdata["showback-ai-cost"]["value"] == 1.75, "tenant tile: AI cost of the month")
+trows = tdata["showback-usage"]["dataSource"]
+check(len(trows) == 3 and trows[0][0]["stringValue"] == "_gateway" and any(c.get("decimalValue") == "15.70" for r in trows for c in r) and not any(c["valueKey"] == "tenant" for r in trows for c in r), "tenant table: monthly rows (cpu_hours summed to 15.70), _gateway first, no Tenant column")
 opts = tdata["showback-month"]["options"]
 check(len(opts) == 12 and opts[0]["value"] == F.THIS and len({o["value"] for o in opts}) == 12 and tdata["showback-month"]["defaultValue"] == F.THIS, f"tenant month options: the last 12 months, this one first ({opts[0]['value']} .. {opts[-1]['value']})")
-tempty = page(ten, F.tenant_out(items=[]), "tenant no usage", tshell + ["empty"])
+tempty = page(ten, L.tenant_out(on, [], F.THIS), "tenant no usage", tshell + ["empty"])
 check("Nothing has been recorded for " in tempty["showback-empty"]["subTitle"], "tenant empty state names the month")
 chart = data["showback-cost-chart"]
 check(chart["stack"] is True and chart["colorField"] == "blueprint" and all(r["cost"] > 0 and r["blueprint"] for r in chart["data"]) and len(chart["data"]) == 2, f"USD chart: stacked by blueprint, USD rows only, never not-billed rows ({len(chart['data'])} points)")
@@ -216,7 +241,7 @@ check(" ".join(guard_vars["stages"].split()) == 'object.spec.?api.orValue([]).fi
 bad = list(EXPECT); bad[3] = bad[3].replace("== variables.path", "!= \"\"")
 check(got != bad, "PLANTED CONTROL: a weakened fourth rule is not what the chart renders")
 gfilter = next(v for v in gp["spec"]["variables"] if v["name"] == "restaction")["expression"]
-check('elif . == "*" then "*"' in gfilter and '"month": ((.month' in gfilter and '"items": (.showback.items // [])' in gfilter and gfilter.count('endpointRef') == 1, "the generated RESTAction echoes the month and keeps one stage through the same endpoint")
+check('elif . == "*" then "*"' in gfilter and '"rows": agg' in gfilter and '"month": $m' in gfilter and gfilter.count('endpointRef') == 1, "the generated RESTAction echoes the month and keeps one stage through the same endpoint")
 
 # ---- request extras: what a widget reads (its templates, the RESTAction it calls) is declared in its keyExtras
 import re as _re
@@ -236,8 +261,9 @@ def needs(w, ra_text):
         r |= extras_read(ra_text)
     return r
 
-ra_plat = " ".join([s["path"] for s in ra["spec"]["api"]] + [ra["spec"]["filter"]])
-ra_ten = gen_vars["path"] + " " + gfilter
+body = lambda f: f[f.index("((.month"):]  # after the shared row-shaping defs, which read row fields (.tenant of a row), not extras
+ra_plat = " ".join([s["path"] for s in ra["spec"]["api"]] + [body(ra["spec"]["filter"])])
+ra_ten = gen_vars["path"] + " " + body(gfilter)
 for label, group, ra_text, key in (("platform", plat, ra_plat, "page-showback"), ("tenant", ten, ra_ten, "page-showback")):
     reads_all = set()
     for w in group:

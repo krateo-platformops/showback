@@ -102,3 +102,15 @@ def resolve(widget, restaction_out):
             r = {k: (jq(v, it) if isinstance(v, str) and v.startswith("${") else v) for k, v in t["template"].items()}
             refs.append(r)
     return wd, refs
+
+
+def tenant_filter(docs):
+    """The jq filter of the generated showback-tenant RESTAction (the dyn('...') text in the generating policy)."""
+    gp = next(d for d in docs if d["kind"] == "GeneratingPolicy")
+    expr = next(v["expression"] for v in gp["spec"]["variables"] if v["name"] == "restaction")
+    return re.search(r"\"filter\": dyn\('(.*?)'\)", expr, re.S).group(1)
+
+
+def tenant_out(docs, daily_items, month, error=None):
+    """What showback-tenant returns for a month: the filter run over the stage output."""
+    return json.loads(run("jq", "-c", tenant_filter(docs), inp=json.dumps({"month": month, "showback": {"items": daily_items}, "showbackError": error})).stdout)

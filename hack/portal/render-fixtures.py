@@ -40,7 +40,7 @@ scen = {
     "platform-usage": build(plat, flt()),
     "platform-empty": build(plat, flt(items=[])),
     "platform-no-price": build(plat, flt(items=[], prices=[])),
-    "tenant-usage": build(ten, F.tenant_out()),
+    "tenant-usage": build(ten, L.tenant_out(docs, F.TENANT_DAILY, F.THIS)),
 }
 json.dump(scen, open(sys.argv[1], "w"), indent=1)
 print("wrote", sys.argv[1], {k: len(v) for k, v in scen.items()})

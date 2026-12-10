@@ -16,6 +16,7 @@ DAILY = [
     row(3, "globex", "web-shop", "cpu_hours", "EUR", 12, 1.8),
     row(3, "sandbox-test", "web-shop", "cpu_hours", "EUR", 1, 0),
     row(4, "acme", "web-shop", "otel_cpu_seconds", "", 8400, 0),
+    row(5, "acme", "web-shop", "cpu_hours", "EUR", 88310, 12.0),
 ]
 OVERVIEW = [
     {**r, "period": r["period"][:8] + "01T00:00:00Z"} for r in DAILY
@@ -30,9 +31,5 @@ def stages(items=None, prices=None, overview=None, month=THIS):
 
 
 TENANT_DAILY = [row(2, "acme", "_gateway", "llm_cost_usd", "USD", 1.25, 1.25), row(2, "acme", "web-shop", "cpu_hours", "EUR", 24, 3.6),
-                row(3, "acme", "_gateway", "llm_cost_usd", "USD", 0.5, 0.5), row(4, "acme", "web-shop", "otel_cpu_seconds", "", 8400, 0)]
-
-
-def tenant_out(items=None, month=THIS):
-    """What the generated showback-tenant RESTAction returns (items, error, the month it answered for)."""
-    return {"items": TENANT_DAILY if items is None else items, "error": None, "month": month}
+                row(3, "acme", "_gateway", "llm_cost_usd", "USD", 0.5, 0.5), row(3, "acme", "web-shop", "cpu_hours", "EUR", 88310, 12.1),
+                row(4, "acme", "web-shop", "otel_cpu_seconds", "", 8400, 0)]

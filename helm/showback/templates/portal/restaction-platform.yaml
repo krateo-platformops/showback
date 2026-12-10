@@ -54,11 +54,13 @@ spec:
         namespace: {{ $ns }}
       path: /v1/pricelists
   filter: >-
+    {{ include "showback.shapeDefs" . | replace "\n" " " }}
     {{ $month }} as $m
     | { month: $m,
         months: ([ $m, (now | strftime("%Y-%m")) ] + [ (.overview.items // [])[] | .period[0:7] ] | unique | reverse),
         tenants: ([ (.overview.items // [])[] | .tenant ] | unique),
         prices: ((.prices.items // []) | length),
-        items: ([ (.showback.items // [])[] ] | sort_by([ (if (.blueprint == "_gateway" and .metric == "llm_cost_usd") then 0 else 1 end), .tenant, .blueprint, .metric, .period ])),
+        items: days($m),
+        rows: agg,
         error: (.showbackError // .overviewError // .pricesError) }
 {{- end }}

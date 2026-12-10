@@ -68,7 +68,7 @@ spec:
                   "path": dyn(variables.path)
                 }
               ]),
-              "filter": dyn('{ "items": (.showback.items // []), "error": .showbackError, "month": ((.month // "") | tostring | if test("^[0-9]{4}-(0[1-9]|1[0-2])$") then . elif . == "*" then "*" else (now | strftime("%Y-%m")) end) }')
+              "filter": dyn('{{ include "showback.shapeDefs" . | replace "\n" " " }} ((.month // "") | tostring | if test("^[0-9]{4}-(0[1-9]|1[0-2])$") then . elif . == "*" then "*" else (now | strftime("%Y-%m")) end) as $m | { "items": days($m), "rows": agg, "error": .showbackError, "month": $m }')
             })
           }
         ]
