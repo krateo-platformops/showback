@@ -1,0 +1,86 @@
+{{- if .Values.portal.enabled }}
+{{- include "showback.portal.gate" . }}
+{{- /*
+Who may open the platform page: portal.admin.groups, by a namespaced Role in the showback namespace (never a ClusterRole,
+and never a tenant). The sidebar lists the page roots the signed-in person may list, so someone without this Role has no
+entry; the page's reads are as that person, so a deep link meets the portal's denied state. Widgets are granted by name
+(`list` on flexes cannot be narrowed by name, which the sidebar needs; the roots here are only names and titles).
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "showback.fullname" . }}-page-reader
+  namespace: {{ .Values.tenantView.namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["flexes"]
+    verbs: ["list"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["flexes"]
+    resourceNames: ["page-showback", "showback-filters"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["pageheaders"]
+    resourceNames: ["showback-header"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["selects"]
+    resourceNames: ["showback-month", "showback-tenant-filter"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["paragraphs"]
+    resourceNames: ["showback-heading-month", "showback-heading-chart", "showback-heading-usage"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["rows"]
+    resourceNames: ["showback-tiles"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["cards"]
+    resourceNames: ["showback-card-ai-cost", "showback-card-not-billed"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["statistics"]
+    resourceNames: ["showback-ai-cost", "showback-not-billed"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["barcharts"]
+    resourceNames: ["showback-cost-chart"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["tables"]
+    resourceNames: ["showback-usage"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["alerts"]
+    resourceNames: ["showback-no-price"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["results"]
+    resourceNames: ["showback-empty", "showback-no-priced-rows"]
+    verbs: ["get"]
+  - apiGroups: ["templates.krateo.io"]
+    resources: ["restactions"]
+    resourceNames: ["showback-platform"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "showback.fullname" . }}-page-reader
+  namespace: {{ .Values.tenantView.namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "showback.fullname" . }}-page-reader
+subjects:
+  {{- range .Values.portal.admin.groups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+  {{- end }}
+{{- end }}

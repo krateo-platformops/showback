@@ -126,17 +126,17 @@ tests:
         template: templates/tenant-view-guard-policy.yaml
       - equal: {path: spec.validationActions, value: [Deny]}
         template: templates/tenant-view-guard-policy.yaml
-  - it: the pinned path is identical in the policy and the guard
+  - it: the pinned path is identical in the policy and the guard, and takes a month
     set: {tenantView.enabled: true}
     capabilities: *kyverno
     asserts:
-      - equal:
+      - matchRegex:
           path: 'spec.variables[?(@.name=="path")].expression'
-          value: "'${ \"/v1/showback?tenant=' + variables.tenant + '\" + \"&granularity=\" + ((.granularity // \"monthly\") | tostring | @uri) + \"&from=\" + ((.from // \"\") | tostring | @uri) + \"&to=\" + ((.to // \"\") | tostring | @uri) + \"&blueprint=\" + ((.blueprint // \"\") | tostring | @uri) + \"&metric=\" + ((.metric // \"\") | tostring | @uri) + \"&tagKey=\" + ((.tagKey // \"\") | tostring | @uri) + \"&tagValue=\" + ((.tagValue // \"\") | tostring | @uri) }'"
+          pattern: '^''[$][{] def nxt.*[$]in[.]month.*tenant='' [+] variables[.]tenant [+] ''" [+] "&granularity=.*&tagValue=.* [}]''$'
         template: templates/tenant-view-generating-policy.yaml
-      - equal:
+      - matchRegex:
           path: 'spec.variables[?(@.name=="path")].expression'
-          value: "'${ \"/v1/showback?tenant=' + variables.tenant + '\" + \"&granularity=\" + ((.granularity // \"monthly\") | tostring | @uri) + \"&from=\" + ((.from // \"\") | tostring | @uri) + \"&to=\" + ((.to // \"\") | tostring | @uri) + \"&blueprint=\" + ((.blueprint // \"\") | tostring | @uri) + \"&metric=\" + ((.metric // \"\") | tostring | @uri) + \"&tagKey=\" + ((.tagKey // \"\") | tostring | @uri) + \"&tagValue=\" + ((.tagValue // \"\") | tostring | @uri) }'"
+          pattern: '^''[$][{] def nxt.*[$]in[.]month.*tenant='' [+] variables[.]tenant [+] ''" [+] "&granularity=.*&tagValue=.* [}]''$'
         template: templates/tenant-view-guard-policy.yaml
   - it: uses the configured namespace everywhere and can leave it uncreated
     set: {tenantView.enabled: true, tenantView.namespace: costs, tenantView.createNamespace: false}

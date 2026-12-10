@@ -1,0 +1,66 @@
+{{- if .Values.portal.enabled }}
+{{- include "showback.portal.gate" . }}
+{{- $ns := .Values.tenantView.namespace }}
+{{- /*
+The platform-wide cost view. It lives in the showback namespace (tenantView.namespace), which is the one place the guard
+policy lets a RESTAction reach the showback endpoint other than the generated per-tenant one, and only read-only (GET).
+So it is allowed by design, not by an exception: the guard is untouched. Snowplow resolves the endpoint with its own
+ServiceAccount; who may read the RESTAction is decided by the Role in rbac.yaml (platform admins only).
+
+Request extras (the page's query parameters): month (YYYY-MM, default this month, turned into from/to here; "*" = no month filter), tenant,
+blueprint, metric. Each is @uri-encoded. Three reads: the month's daily rows, every month and tenant that has rows
+(for the two filters), and the price list (to tell "no usage" from "no price yet").
+Output: raw rows with the AI-cost row (_gateway / llm_cost_usd) first, plus what the filters and the empty states read.
+*/}}
+{{- $month := `((.month // "") | tostring | if test("^[0-9]{4}-(0[1-9]|1[0-2])$") then . elif . == "*" then "*" else (now | strftime("%Y-%m")) end)` }}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: showback-platform
+  namespace: {{ $ns }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+spec:
+  api:
+    - name: showback
+      verb: GET
+      continueOnError: true
+      errorKey: showbackError
+      endpointRef:
+        name: showback-endpoint
+        namespace: {{ $ns }}
+      path: >-
+        ${ def nxt($m): ($m[0:4] | tonumber) as $y | ($m[5:7] | tonumber) as $n | (if $n == 12 then [$y + 1, 1] else [$y, $n + 1] end) | (.[0] | tostring) + "-" + (if .[1] < 10 then "0" else "" end) + (.[1] | tostring) + "-01";
+        {{ $month }} as $m
+        | (if $m == "*" then ["", "", "monthly"] else [($m + "-01"), nxt($m), "daily"] end) as $r
+        | "/v1/showback?granularity=" + $r[2] + "&from=" + $r[0] + "&to=" + $r[1]
+        + "&tenant=" + ((.tenant // "") | tostring | @uri)
+        + "&blueprint=" + ((.blueprint // "") | tostring | @uri)
+        + "&metric=" + ((.metric // "") | tostring | @uri) }
+    - name: overview
+      verb: GET
+      continueOnError: true
+      errorKey: overviewError
+      endpointRef:
+        name: showback-endpoint
+        namespace: {{ $ns }}
+      path: /v1/showback?granularity=monthly
+    - name: prices
+      verb: GET
+      continueOnError: true
+      errorKey: pricesError
+      endpointRef:
+        name: showback-endpoint
+        namespace: {{ $ns }}
+      path: /v1/pricelists
+  filter: >-
+    {{ include "showback.shapeDefs" . | replace "\n" " " }}
+    {{ $month }} as $m
+    | { month: $m,
+        months: ([ $m, (now | strftime("%Y-%m")) ] + [ (.overview.items // [])[] | .period[0:7] ] | unique | reverse),
+        tenants: ([ (.overview.items // [])[] | .tenant ] | unique),
+        prices: ((.prices.items // []) | length),
+        items: days($m),
+        rows: agg,
+        error: (.showbackError // .overviewError // .pricesError) }
+{{- end }}

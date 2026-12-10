@@ -37,17 +37,10 @@ spec:
         namespaceObject.metadata.?labels["krateo.io/tenant"].orValue("") == "true"
           ? namespaceObject.metadata.?labels["krateo.io/tenant-user"].orValue("")
           : ""
-    # KEEP IDENTICAL to the `path` variable of 03-showback-tenant-restaction.yaml.
+    # Identical to the generating policy's `path` by construction: both include showback.tenantPath.
     - name: path
       expression: >-
-        '${ "/v1/showback?tenant=' + variables.tenant + '"
-        + "&granularity=" + ((.granularity // "monthly") | tostring | @uri)
-        + "&from=" + ((.from // "") | tostring | @uri)
-        + "&to=" + ((.to // "") | tostring | @uri)
-        + "&blueprint=" + ((.blueprint // "") | tostring | @uri)
-        + "&metric=" + ((.metric // "") | tostring | @uri)
-        + "&tagKey=" + ((.tagKey // "") | tostring | @uri)
-        + "&tagValue=" + ((.tagValue // "") | tostring | @uri) }'
+        {{ include "showback.tenantPath" . }}
   validations:
     - expression: >-
         size(variables.stages) == 0

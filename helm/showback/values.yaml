@@ -154,3 +154,28 @@ priceList:
     # Bump to reload when an EXISTING ConfigMap changed in place (the chart cannot see its content).
     revision: ""
     image: curlimages/curl:8.11.1
+
+# The Cost showback portal page (sidebar group Administration): a platform admin page over the whole platform, and
+# the same page for one tenant. Off by default: it needs the portal's widget CRDs (frontend-crds, see the floor in
+# Chart.yaml) and tenantView.enabled (the showback namespace, its endpoint Secret and the guard policy).
+portal:
+  enabled: false
+  nav:
+    path: /showback
+    group: Administration
+    label: Cost showback
+    icon: fa-coins
+    order: "35"
+  admin:
+    # Groups that may open the platform page: a namespaced Role in tenantView.namespace, never a ClusterRole.
+    # `system:*` groups and `*` are refused; a tenant group is never added here.
+    groups:
+      - admins
+  tenant:
+    # Tenant namespaces that get the tenant variant of the page, bound to the generated showback-tenant RESTAction,
+    # and, in each, a namespaced Role + RoleBinding that let that tenant's admin read exactly those widgets and that
+    # RESTAction (never a ClusterRole). The admin is the User named by the namespace's krateo.io/tenant-user label, read
+    # at install; the namespace must exist (tenant onboarding creates it) or its user must be given in `users`.
+    namespaces: []
+    # Namespace -> user, for a namespace whose label cannot be read (helm template, or not created yet).
+    users: {}

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added (portal page, off by default)
+
+- `portal.enabled`: the Cost showback page (sidebar group Administration), as the approved mockup draws it. A platform page
+  in the `tenantView.namespace` namespace reads the new RESTAction `showback-platform` (read-only GET `/v1/showback`,
+  `/v1/pricelists`; month, tenant, blueprint and metric from the request, `_gateway` rows first) and is readable by
+  `portal.admin.groups` (default `admins`) through a namespaced Role. A tenant variant, bound to the generated
+  `showback-tenant` RESTAction, is rendered into each namespace of `portal.tenant.namespaces`. Needs `tenantView.enabled`
+  and frontend 1.8.194 or later (`krateo.io/requires-frontend`, `requires-frontend-crd`). `hack/portal/test-portal.py` validates every widget
+  against those CRDs.
+
 ### Added (optional platform pieces, all off by default)
 
 - `networkPolicy.ingress`: a NetworkPolicy admitting only listed peers (namespace AND pod label) to the API.

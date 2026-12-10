@@ -38,17 +38,10 @@ spec:
   variables:
     - name: tenant
       expression: 'string(object.metadata.labels["krateo.io/tenant-user"])'
-    # The jq template snowplow evaluates at /call. KEEP IDENTICAL to the guard's `path`.
+    # The jq template snowplow evaluates at /call. Identical to the guard's `path` by construction (showback.tenantPath).
     - name: path
       expression: >-
-        '${ "/v1/showback?tenant=' + variables.tenant + '"
-        + "&granularity=" + ((.granularity // "monthly") | tostring | @uri)
-        + "&from=" + ((.from // "") | tostring | @uri)
-        + "&to=" + ((.to // "") | tostring | @uri)
-        + "&blueprint=" + ((.blueprint // "") | tostring | @uri)
-        + "&metric=" + ((.metric // "") | tostring | @uri)
-        + "&tagKey=" + ((.tagKey // "") | tostring | @uri)
-        + "&tagValue=" + ((.tagValue // "") | tostring | @uri) }'
+        {{ include "showback.tenantPath" . }}
     - name: restaction
       expression: >-
         [
@@ -75,7 +68,7 @@ spec:
                   "path": dyn(variables.path)
                 }
               ]),
-              "filter": dyn('{ "items": (.showback.items // []), "error": .showbackError }')
+              "filter": dyn('{{ include "showback.shapeDefs" . | replace "\n" " " }} ((.month // "") | tostring | if test("^[0-9]{4}-(0[1-9]|1[0-2])$") then . elif . == "*" then "*" else (now | strftime("%Y-%m")) end) as $m | { "items": days($m), "rows": agg, "error": .showbackError, "month": $m }')
             })
           }
         ]

@@ -21,3 +21,9 @@ keywords:
 # (it reads `helm show chart`), and checks the publisher's retracted-versions.yaml accordingly.
 annotations:
   org.opencontainers.image.source: https://github.com/krateo-platformops/showback
+  # 1.8.194: the month Select's defaultValue (its own apiRef) no longer freezes the page, and a Table column can group thousands (numberFormat).
+  # hack/portal/test-portal.py validates every widget of the page set against the CRDs of exactly this version. The installer refuses a pin below it.
+  krateo.io/requires-frontend: ">= 1.8.194"
+  krateo.io/requires-frontend-reason: "loud runtime failure: below 1.8.194 a URL-bound Select whose defaultValue comes from its own apiRef re-keys its own read, unmounts and remounts in a loop, and the page stays on its loading skeleton"
+  krateo.io/requires-frontend-crd: ">= 1.8.194"
+  krateo.io/requires-frontend-crd-reason: "silently pruned CR field: Table columns[].numberFormat is new in the 1.8.194 Table CRD, so below it the API server drops the field and the Quantity column shows ungrouped numbers"
