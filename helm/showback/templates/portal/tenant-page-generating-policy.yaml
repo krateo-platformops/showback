@@ -1,0 +1,62 @@
+{{- if and .Values.portal.enabled .Values.tenantView.enabled }}
+{{- include "showback.kyvernoGate" . }}
+{{- /*
+The objects below are the ones page-tenant.yaml renders for a listed namespace, from the SAME define
+(showback.portal.tenantObjects), with the namespace and the user as placeholders. They are carried as one JSON document
+and parsed by json.unmarshal, so a change to the page is made once and reaches both paths.
+*/}}
+{{- $docs := list }}
+{{- range $d := regexSplit "\n---\n" (include "showback.portal.tenantObjects" (dict "ns" "__NS__" "user" "__USER__" "root" .)) -1 }}
+{{- if trim $d }}{{ $docs = append $docs (fromYaml $d) }}{{ end }}
+{{- end }}
+{{- $json := toJson $docs }}
+{{- if contains "\"\"\"" $json }}{{ fail "the tenant page JSON contains a triple quote: it cannot be carried as a CEL raw string" }}{{ end }}
+# In every tenant namespace (krateo.io/tenant=true and a non-empty krateo.io/tenant-user label), the tenant variant of the
+# Cost showback page: the widgets, and the namespaced Role and RoleBinding that let that tenant's user read them (the widgets
+# by name and the one RESTAction; never a ClusterRole). The user is read from the label, never from the namespace name.
+# A tenant that onboards after install gets its page the moment its namespace carries the labels.
+# synchronize: true, as for the RESTAction (tenant-view-generating-policy.yaml): the page follows the namespace, a deleted or
+# edited object is put back, and a changed page (a helm upgrade) reaches every tenant.
+# skipBackgroundRequests: false because namespaces created by Kyverno's background controller (tenant onboarding) are
+# otherwise ignored by a GeneratingPolicy.
+# Namespaces named in portal.tenant.namespaces are rendered by Helm (page-tenant.yaml) and are skipped here, so the two
+# paths never own the same object.
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: showback-tenant-page
+  annotations:
+    policies.kyverno.io/title: Tenant showback page
+    policies.kyverno.io/description: >-
+      Creates in every tenant namespace the tenant variant of the Cost showback page (the widgets,
+      and a namespaced Role and RoleBinding for that tenant's user).
+spec:
+  evaluation:
+    skipBackgroundRequests: false
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+    objectSelector:
+      matchLabels:
+        krateo.io/tenant: "true"
+  matchConditions:
+    - name: has-tenant
+      expression: 'object.metadata.?labels["krateo.io/tenant-user"].orValue("") != ""'
+    - name: not-listed-in-values
+      expression: '!(object.metadata.name in {{ .Values.portal.tenant.namespaces | default list | toJson }})'
+  variables:
+    - name: tenant
+      expression: 'string(object.metadata.labels["krateo.io/tenant-user"])'
+    - name: objects
+      expression: |-
+        json.unmarshal(r"""{{ $json }}""".replace("__NS__", string(object.metadata.name)).replace("__USER__", variables.tenant))
+  generate:
+    - expression: generator.Apply(object.metadata.name, variables.objects)
+{{- end }}

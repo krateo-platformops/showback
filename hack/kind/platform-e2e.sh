@@ -9,6 +9,8 @@
 # Expects Kyverno installed with the RESTAction grants for its background and reports controllers
 # (the workflow does it), and the showback image already loaded into the cluster. Proves:
 #   - the tenant view generates the RESTAction per tenant, pinned to the tenant label;
+#   - the portal page: every tenant namespace (existing, or created after the install) gets the page objects and a namespaced
+#     Role and RoleBinding for its user, field for field what the static path renders; namespaces that are not tenants get none;
 #   - the guard denies and allows;
 #   - the ingress admits each configured peer (default peers, an extra peer, the loader);
 #   - a pod WITHOUT an admitted label times out (not 403), even with a real token;
@@ -39,6 +41,22 @@ rm -rf "$S/showback/tests"
 
 step "1. Prerequisites: RESTAction CRD, the Kyverno background controller restarted after it"
 k apply --server-side -f "$SNOWPLOW/go/snowplow/crds/templates.krateo.io_restactions.yaml" >/dev/null && pass "RESTAction CRD installed" || abort "CRD"
+# The portal page: the widget CRDs at the chart's floor, and the grants the background controller needs to generate the page
+# (the widget kinds, roles and rolebindings; holding what the Role grants is RBAC escalation prevention). The chart ships none.
+FLOOR=$(sed -n 's/^ *krateo.io\/requires-frontend-crd: *"*>= *\([0-9.]*\).*/\1/p' "$HERE/helm/showback/Chart.yaml" | head -1)
+[ -n "$FLOOR" ] || abort "no frontend-crd floor in Chart.yaml"
+helm pull oci://ghcr.io/krateo-platformops/charts/frontend-crds --version "$FLOOR" --untar -d "$S/fc" >/dev/null 2>&1 \
+  && helm template f "$S/fc/frontend-crds" | k apply --server-side -f - >/dev/null && pass "frontend-crds $FLOOR installed" || abort "frontend-crds $FLOOR"
+cat <<'YAML' | k apply -f - >/dev/null
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: showback-tenant-page-e2e
+  labels: {app.kubernetes.io/component: background-controller, app.kubernetes.io/instance: kyverno, app.kubernetes.io/part-of: kyverno}
+rules:
+  - {apiGroups: [widgets.templates.krateo.io], resources: ["*"], verbs: [get, list, watch, create, update, patch, delete]}
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, list, watch, create, update, patch, delete]}
+YAML
 # Kyverno maps the kinds it generates when the controller starts: restart it after the CRD exists.
 k -n kyverno rollout restart deploy/kyverno-background-controller >/dev/null
 k -n kyverno rollout status deploy/kyverno-background-controller --timeout=600s >/dev/null && pass "background controller restarted after the CRD"
@@ -50,6 +68,10 @@ k create ns alice >/dev/null; k label ns alice krateo.io/tenant=true krateo.io/t
 k create ns tenant-bob >/dev/null; k label ns tenant-bob krateo.io/tenant=true krateo.io/tenant-user=bob >/dev/null
 k create ns tenant-nouser >/dev/null; k label ns tenant-nouser krateo.io/tenant=true >/dev/null
 k create ns extra-ns >/dev/null
+# Planted controls for the page: not tenants, so none of them may get the page.
+k create ns plain-ns >/dev/null
+k create ns tenant-useronly >/dev/null; k label ns tenant-useronly krateo.io/tenant-user=mallory >/dev/null
+k create ns tenant-falsy >/dev/null; k label ns tenant-falsy krateo.io/tenant=false krateo.io/tenant-user=eve >/dev/null
 
 step "3. ClickHouse, a TEST price list, and the chart with all three toggles on"
 cat <<'YAML' | k apply -f - >/dev/null
@@ -95,13 +117,14 @@ networkPolicy:
     enabled: true
     extraPeers: [{namespace: extra-ns, podLabels: {app: extra}}]
 tenantView: {enabled: true}
+portal: {enabled: true}
 priceList:
   load: {enabled: true, configMapName: e2e-pricelist}
 YAML
 helm install showback "$S/showback" -n $NS -f "$S/values.yaml" --wait --timeout 10m >"$S/helm.log" 2>&1 \
   && pass "chart installed with tenantView, networkPolicy.ingress and priceList.load on" \
   || { cat "$S/helm.log"; k -n $NS logs deploy/showback --tail=30 2>&1; abort "helm install"; }
-for p in generatingpolicy/showback-tenant-restaction validatingpolicy/showback-endpoint-guard; do
+for p in generatingpolicy/showback-tenant-restaction generatingpolicy/showback-tenant-page validatingpolicy/showback-endpoint-guard; do
   waitFor 120 sh -c "kubectl get $p -o jsonpath='{.status.conditionStatus.ready}' | grep -qx true" \
     && pass "$p ready" || fail "$p not ready: $(k get $p -o jsonpath='{.status.conditionStatus}')"
 done
@@ -140,6 +163,46 @@ rendered=$(echo '{"granularity":"daily&tenant=bob","from":"x#y"}' | jq -r "$(sed
 expect "$(python3 -I -c 'import sys,urllib.parse as u;print(u.parse_qs(u.urlsplit(sys.argv[1]).query)["tenant"])' "$rendered")" "['alice']" "extras cannot add a tenant parameter (rendered: $rendered)"
 k -n alice delete restaction showback-tenant >/dev/null
 waitFor 90 sh -c "kubectl -n alice get restaction showback-tenant" && pass "deleted by an admin, regenerated (synchronize)" || fail "not regenerated"
+
+step "5b. The tenant page, generated into every tenant namespace"
+PAGE_KINDS=$(for r in flexes pageheaders selects paragraphs rows cards statistics barcharts tables results; do printf "%s.widgets.templates.krateo.io," $r; done); PAGE_KINDS=${PAGE_KINDS%,}
+page_objs() { k -n "$1" get "$PAGE_KINDS" -o name 2>/dev/null | wc -l | tr -d ' '; k -n "$1" get role,rolebinding -o name 2>/dev/null | grep -c showback-page-reader; }
+page_count() { echo "$(page_objs "$1" | head -1)+$(page_objs "$1" | tail -1)"; }
+# 15 widgets, a Role and a RoleBinding.
+for t in alice tenant-bob; do waitFor 120 sh -c "[ \"\$(kubectl -n $t get $PAGE_KINDS -o name | wc -l)\" -eq 15 ]" && pass "$t: the 15 page widgets exist (tenant existed before the chart)" || fail "$t: page widgets: $(page_count $t)"; done
+expect "$(k -n alice get rolebinding showback-page-reader -o jsonpath='{.subjects[0].kind}/{.subjects[0].name}')" "User/alice" "alice: bound to the user of the tenant-user label"
+expect "$(k -n tenant-bob get rolebinding showback-page-reader -o jsonpath='{.subjects[0].kind}/{.subjects[0].name}')" "User/bob" "tenant-bob: bound to bob, from the label, not the namespace name"
+expect "$(k -n alice get role showback-page-reader -o jsonpath='{.rules[-1:].resourceNames}')" '["showback-tenant"]' "the Role reads the one RESTAction, showback-tenant"
+expect "$(k get clusterrolebindings,clusterroles -o name | grep -c showback-page-reader)" 0 "never a ClusterRole"
+expect "$(k -n alice get flex page-showback -o jsonpath='{.spec.apiRef.namespace}/{.spec.apiRef.name}')" "alice/showback-tenant" "the page is bound to alice's showback-tenant"
+# Planted controls: a namespace that is not a tenant gets nothing.
+sleep 15
+for n in tenant-nouser plain-ns tenant-useronly tenant-falsy; do expect "$(page_count $n)" "0+0" "$n (not a tenant): no page object, no Role"; done
+k create ns tenant-dave >/dev/null; k label ns tenant-dave krateo.io/tenant=true krateo.io/tenant-user=dave >/dev/null
+waitFor 90 sh -c "[ \"\$(kubectl -n tenant-dave get $PAGE_KINDS -o name | wc -l)\" -eq 15 ]" && pass "a tenant created AFTER the chart gets the page, with no values edit" || fail "tenant-dave: $(page_count tenant-dave)"
+expect "$(k -n tenant-dave get rolebinding showback-page-reader -o jsonpath='{.subjects[0].name}')" dave "tenant-dave: bound to dave"
+# A namespace labelled AFTER it was created (the controls above, now made tenants) is picked up too.
+k label ns plain-ns krateo.io/tenant=true krateo.io/tenant-user=pat >/dev/null
+waitFor 90 sh -c "[ \"\$(kubectl -n plain-ns get $PAGE_KINDS -o name | wc -l)\" -eq 15 ]" && pass "a namespace labelled later gets the page" || fail "plain-ns: $(page_count plain-ns)"
+# The objects are what the static path renders: same object bodies (labels and annotations that Kyverno adds are not compared).
+helm template t "$S/showback" -n $NS --api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy \
+  --set tenantView.enabled=true --set portal.enabled=true --set 'portal.tenant.namespaces={alice}' --set portal.tenant.users.alice=alice -s templates/portal/page-tenant.yaml >"$S/static.yaml"
+same=0; diffs=0
+while read -r o; do
+  kind=$(jq -r .kind <<<"$o"); name=$(jq -r .metadata.name <<<"$o")
+  case "$kind" in Role|RoleBinding) res=$(tr 'A-Z' 'a-z' <<<"$kind").rbac.authorization.k8s.io;; *) res=$(tr 'A-Z' 'a-z' <<<"$kind").widgets.templates.krateo.io;; esac
+  want=$(jq -S -c '{spec,rules,subjects,roleRef,k:((.metadata.annotations//{})|with_entries(select(.key|startswith("krateo.io/"))))}' <<<"$o")
+  got=$(k -n alice get "$res" "$name" -o json | jq -S -c '{spec,rules,subjects,roleRef,k:((.metadata.annotations//{})|with_entries(select(.key|startswith("krateo.io/"))))}')
+  if [ "$want" = "$got" ]; then same=$((same+1)); else diffs=$((diffs+1)); echo "DIFF $kind/$name"; diff <(jq -S . <<<"$want") <(jq -S . <<<"$got") | head -8; fi
+done < <(k create --dry-run=client -f "$S/static.yaml" -o json | jq -c '(.items // [.])[]')
+expect "$same/$diffs" "17/0" "all 17 generated objects of alice equal the static render (spec, rules, subjects, roleRef, krateo.io annotations)"
+# synchronize: an object deleted or edited by an admin is put back.
+k -n alice delete table.widgets.templates.krateo.io showback-usage >/dev/null
+waitFor 90 sh -c "kubectl -n alice get table.widgets.templates.krateo.io showback-usage" && pass "a deleted widget is regenerated (synchronize)" || fail "widget not regenerated"
+k -n alice patch rolebinding showback-page-reader --type=json -p '[{"op":"replace","path":"/subjects/0/name","value":"mallory"}]' >/dev/null
+waitFor 90 sh -c "[ \"\$(kubectl -n alice get rolebinding showback-page-reader -o jsonpath='{.subjects[0].name}')\" = alice ]" && pass "a RoleBinding edited to another user is put back to the label's user" || fail "RoleBinding stayed: $(k -n alice get rolebinding showback-page-reader -o jsonpath='{.subjects[0].name}')"
+# The page leaves with the namespace.
+k delete ns tenant-dave --wait=true --timeout=120s >/dev/null && pass "tenant-dave deleted with its page" || fail "tenant-dave not deleted"
 
 step "6. The guard, as cluster-admin"
 probe() { cat <<EOF2

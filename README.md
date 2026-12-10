@@ -349,9 +349,18 @@ A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds
   also takes a `month` (`YYYY-MM`, turned into `from`/`to`, daily). With no month, no `from`/`to` and no `granularity` it
   answers for the current month; a query that names `from`, `to` or `granularity` behaves as before. The guard policy checks
   the same path text, so a tenant still reaches only its own rows.
-- `portal.tenant.namespaces`: the tenant namespaces that get the tenant page. In each, the chart also renders a namespaced
-  Role and RoleBinding (named `showback-page-reader`) that let that tenant's admin read exactly the page's widgets and the
-  one RESTAction, and nothing else (never a ClusterRole). The admin is the User named by the namespace's
-  `krateo.io/tenant-user` label, read when the chart is installed; the namespace has to exist, or give the user in
-  `portal.tenant.users.<namespace>` (always the case with `helm template`). The render fails when it cannot tell who the
-  admin is. Namespaces onboarded after the install are not picked up until the list is changed and the chart upgraded.
+- Tenant page, for every tenant: the GeneratingPolicy `showback-tenant-page` (cluster-scoped, rendered when `portal.enabled`)
+  watches namespaces labelled `krateo.io/tenant=true` with a non-empty `krateo.io/tenant-user` label, the same selector as the
+  RESTAction policy, and generates in each the page widgets and a namespaced Role and RoleBinding (both named
+  `showback-page-reader`) that let that tenant's user (the label's value) read exactly the page's widgets and the one
+  RESTAction, and nothing else (never a ClusterRole). Tenants that exist at install are covered (`generateExisting`) and so are
+  tenants onboarded later: nobody edits values. `synchronize` is on, as for the RESTAction: the page is removed with its
+  namespace, a deleted or edited object is put back, and a changed page reaches every tenant at the next `helm upgrade`. The objects are
+  rendered from the same template as the static path (`showback.portal.tenantObjects`), so they cannot drift.
+  In Kyverno's own install, the background controller needs create/update/patch/delete on the widget kinds
+  (`widgets.templates.krateo.io`: flexes, pageheaders, selects, paragraphs, rows, cards, statistics, barcharts, tables, results),
+  on `roles` and `rolebindings` (RBAC escalation prevention also requires it to hold what the Role grants: get/list on those
+  widgets, get on RESTActions); the chart ships no grants for Kyverno's controllers.
+- `portal.tenant.namespaces` and `portal.tenant.users` are DEPRECATED and kept only as an explicit override: a listed namespace
+  is rendered by Helm (the same objects, the user read from its label at install or given in `users`; the render fails when it
+  cannot tell who the user is) and the policy skips it, for a namespace whose label cannot be read. Leave them empty.

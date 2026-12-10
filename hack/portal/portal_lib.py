@@ -106,7 +106,7 @@ def resolve(widget, restaction_out):
 
 def tenant_filter(docs):
     """The jq filter of the generated showback-tenant RESTAction (the dyn('...') text in the generating policy)."""
-    gp = next(d for d in docs if d["kind"] == "GeneratingPolicy")
+    gp = next(d for d in docs if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-restaction")
     expr = next(v["expression"] for v in gp["spec"]["variables"] if v["name"] == "restaction")
     return re.search(r"\"filter\": dyn\('(.*?)'\)", expr, re.S).group(1)
 
