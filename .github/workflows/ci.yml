@@ -210,13 +210,6 @@ jobs:
           ref: 295c474093ef2fed5d247d981d89f21e15c00290
           path: snowplow
           persist-credentials: false
-      # Public. Only the Kyverno values (the RESTAction grants of Kyverno's controllers) are used.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: krateo-platformops/saas
-          ref: ae6510d3c3287bae15fa6c9c7a19eb9bd6e43c7f
-          path: saas
-          persist-credentials: false
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
         with:
           version: v3.19.0
@@ -242,8 +235,9 @@ jobs:
       - name: Kyverno 3.9.2, and wait until it serves
         run: |
           set -euo pipefail
+          # Stock values: no grant for Kyverno's controllers beyond its defaults. The chart's own ClusterRoles must suffice.
           helm upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace \
-            -f saas/policies/kyverno/kyverno-values.yaml --wait --timeout 8m
+            --wait --timeout 8m
           # Ready is when Kyverno SERVES: every controller rolled out, the admission service has a ready
           # endpoint, the policy webhook accepts a server-side dry run of a valid policy and refuses a
           # planted invalid-CEL one.

@@ -32,6 +32,7 @@ try:
     check(len(schemas) > 20, f"loaded {len(schemas)} widget CRD schemas from frontend-crds {ver} (the chart's floor)")
     off = L.render(tmp, "--set", "tenantView.enabled=true")
     on = L.render(tmp, "--set", "tenantView.enabled=true", "--set", "portal.enabled=true", "--set", "portal.tenant.namespaces={acme}", "--set", "portal.tenant.users.acme=acme")
+    gen = L.render(tmp, "--set", "tenantView.enabled=true", "--set", "portal.enabled=true")
 finally:
     shutil.rmtree(tmp)
 
@@ -44,6 +45,20 @@ plat = [d for d in widgets if d["metadata"]["namespace"] == NS]
 ten = [d for d in widgets if d["metadata"]["namespace"] == "acme"]
 check(len(plat) == 18, f"platform page: 18 widgets ({len(plat)})")
 check(len(ten) == 15, f"tenant page: 15 widgets, a month filter but no tenant Select, no price states ({len(ten)})")
+
+# 1b. the GeneratingPolicy generates exactly what the static path renders (same define, placeholders substituted as the policy does)
+import re
+pol = next(d for d in gen if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-page")
+expr = next(v["expression"] for v in pol["spec"]["variables"] if v["name"] == "objects")
+raw = re.fullmatch(r'json\.unmarshal\(r"""(.*)"""\.replace\("__NS__", string\(object\.metadata\.name\)\)\.replace\("__USER__", variables\.tenant\)\)', expr, re.S)
+check(raw is not None, "the policy's objects variable is json.unmarshal of one raw JSON string with the two placeholders substituted")
+generated = json.loads(raw.group(1).replace("__NS__", "acme").replace("__USER__", "acme"))
+static = [d for d in on if d["metadata"].get("namespace") == "acme" and d["kind"] != "GeneratingPolicy"]
+key = lambda d: (d["kind"], d["metadata"]["name"])
+check(len(generated) == len(static) == 17 and sorted(map(key, generated)) == sorted(map(key, static)), f"generated and static render the same objects ({len(generated)} and {len(static)}: 15 widgets, Role, RoleBinding)")
+check(all(g == next(d for d in static if key(d) == key(g)) for g in generated), "every generated object is identical to the static one, field for field")
+check(not [d for d in gen if d["metadata"].get("namespace") == "acme"], "no static tenant objects when portal.tenant.namespaces is empty (the policy alone serves the tenants)")
+check(any(c["expression"] == '!(object.metadata.name in ["acme"])' for c in next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-page")["spec"]["matchConditions"]), "a namespace rendered by Helm is skipped by the policy (never two owners)")
 
 # 2. CRD validation, strict, plus the planted control
 for d in widgets:
@@ -185,7 +200,7 @@ check(chart["stack"] is True and chart["colorField"] == "blueprint" and all(r["c
 
 # ---- the generated tenant RESTAction and the guard: the month, and nothing else changed
 import re
-gp = next(d for d in on if d["kind"] == "GeneratingPolicy")
+gp = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-restaction")
 guard_vars = {v["name"]: v["expression"] for v in guard["spec"]["variables"]}
 gen_vars = {v["name"]: v["expression"] for v in gp["spec"]["variables"]}
 check(guard_vars["path"] == gen_vars["path"], "the guard's path and the generating policy's path are the same text")

@@ -1,0 +1,43 @@
+{{- if and .Values.tenantView.enabled .Values.rbac.aggregateToKyverno }}
+{{- /*
+Grants for Kyverno's own controllers, as ClusterRoles Kyverno aggregates into its roles (rbac.kyverno.io/aggregate-to-*). Never
+bound to a tenant, a person or a group. Kyverno checks them when a policy is created, and refuses to generate a kind its
+controller cannot write. Fixed names: one release per cluster, like the policies.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: showback-kyverno-background
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  # tenantView: the RESTAction showback-tenant generated in each tenant namespace (policy showback-tenant-restaction).
+  - apiGroups: [templates.krateo.io]
+    resources: [restactions]
+    verbs: [get, list, watch, create, update, patch, delete]
+{{- if .Values.portal.enabled }}
+  # portal: the tenant page generated in each tenant namespace (policy showback-tenant-page): the widgets it uses ...
+  - apiGroups: [widgets.templates.krateo.io]
+    resources: [flexes, pageheaders, selects, paragraphs, rows, cards, statistics, barcharts, tables, results]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # ... and the namespaced Role and RoleBinding for the tenant's user. To create the Role the controller must hold what the Role
+  # grants: get and list on those widgets (above) and get on RESTActions (above).
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [get, list, watch, create, update, patch, delete]
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: showback-kyverno-reports
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  # The guard policy (showback-endpoint-guard) is evaluated in the background over RESTActions.
+  - apiGroups: [templates.krateo.io]
+    resources: [restactions]
+    verbs: [get, list, watch]
+{{- end }}

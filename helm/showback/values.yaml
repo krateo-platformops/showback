@@ -122,6 +122,14 @@ networkPolicy:
     # Additional peers, same shape as `peers`, unioned with it.
     extraPeers: []
 
+# The grants the Kyverno policies below need on Kyverno's OWN controllers, rendered as ClusterRoles that Kyverno aggregates into
+# its own (rbac.kyverno.io/aggregate-to-*): they are never bound to a tenant, a person or a group. With tenantView: the background
+# controller creates the RESTAction showback-tenant, the reports controller reads RESTActions (the guard policy). With portal:
+# the background controller also creates the page widgets, Roles and RoleBindings in tenant namespaces (and, to create a Role, holds
+# what the Role grants: get/list on the widgets, get on RESTActions). Turn off only when the Kyverno install values carry them.
+rbac:
+  aggregateToKyverno: true
+
 # The tenant cost view, with Kyverno (policies.kyverno.io/v1 must be served, or the render fails):
 #  - a snowplow Endpoint Secret for showback (URL only, no credential), in its own namespace;
 #  - a GeneratingPolicy that creates, in every tenant namespace (label krateo.io/tenant=true with a
@@ -129,9 +137,8 @@ networkPolicy:
 #  - a ValidatingPolicy that refuses any other RESTAction reaching showback.
 # The namespace is its own because snowplow never templates an endpointRef namespace, so "which
 # RESTActions can reach showback" is exactly "which name this namespace", which the guard checks.
-# Prerequisite, in the Kyverno install (Kyverno checks it when a policy is created): the
-# background controller may create/update/patch/delete RESTActions, the reports controller may
-# read them. The chart ships no grants for Kyverno's controllers.
+# The grants Kyverno's controllers need (background: create/update/patch/delete RESTActions; reports: read them) are shipped by
+# the chart, see rbac.aggregateToKyverno.
 # Cluster-scoped policy names are fixed: one release per cluster.
 tenantView:
   enabled: false
@@ -172,10 +179,15 @@ portal:
     groups:
       - admins
   tenant:
-    # Tenant namespaces that get the tenant variant of the page, bound to the generated showback-tenant RESTAction,
-    # and, in each, a namespaced Role + RoleBinding that let that tenant's admin read exactly those widgets and that
-    # RESTAction (never a ClusterRole). The admin is the User named by the namespace's krateo.io/tenant-user label, read
-    # at install; the namespace must exist (tenant onboarding creates it) or its user must be given in `users`.
+    # Every tenant namespace (label krateo.io/tenant=true and a non-empty krateo.io/tenant-user) gets the tenant variant of the
+    # page automatically, including tenants that onboard after install: a Kyverno GeneratingPolicy (showback-tenant-page)
+    # generates the widgets, and a namespaced Role + RoleBinding that let that tenant's user read exactly those widgets and the
+    # showback-tenant RESTAction (never a ClusterRole). The Kyverno background controller needs create/update/patch/delete on
+    # the widget kinds of the page, roles and rolebindings (see the README).
+    #
+    # DEPRECATED, an explicit override only: a namespace listed here is rendered by Helm instead (and the policy skips it), for a
+    # namespace whose label cannot be read. The user comes from the label at install, or from `users`. Normally leave both
+    # empty; they will be removed in a later release.
     namespaces: []
-    # Namespace -> user, for a namespace whose label cannot be read (helm template, or not created yet).
+    # DEPRECATED with `namespaces`: namespace -> user, for a listed namespace whose label cannot be read (helm template, or not created yet).
     users: {}

@@ -5,6 +5,8 @@ templates:
   - templates/portal/page-tenant.yaml
   - templates/portal/restaction-platform.yaml
   - templates/portal/rbac.yaml
+  - templates/portal/tenant-page-generating-policy.yaml
+  - templates/kyverno-rbac.yaml
 capabilities:
   apiVersions: [policies.kyverno.io/v1/GeneratingPolicy, policies.kyverno.io/v1/ValidatingPolicy]
 tests:
@@ -98,3 +100,72 @@ tests:
     asserts:
       - equal: {path: metadata.namespace, value: acme}
       - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: User, name: acme}]}
+  - it: the tenant page policy is absent when the portal is off
+    set: {tenantView.enabled: true}
+    template: templates/portal/tenant-page-generating-policy.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the tenant page policy selects tenant namespaces, synchronizes, and reads the user from the label
+    set: {portal.enabled: true, tenantView.enabled: true}
+    template: templates/portal/tenant-page-generating-policy.yaml
+    asserts:
+      - isKind: {of: GeneratingPolicy}
+      - equal: {path: metadata.name, value: showback-tenant-page}
+      - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {"krateo.io/tenant": "true"}}
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [namespaces]}
+      - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: [CREATE, UPDATE]}
+      - equal: {path: spec.evaluation.synchronize.enabled, value: true}
+      - equal: {path: spec.evaluation.generateExisting.enabled, value: true}
+      - equal: {path: spec.evaluation.skipBackgroundRequests, value: false}
+      - equal: {path: 'spec.matchConditions[0].expression', value: 'object.metadata.?labels["krateo.io/tenant-user"].orValue("") != ""'}
+      - equal: {path: 'spec.matchConditions[1].expression', value: '!(object.metadata.name in [])'}
+      - equal: {path: 'spec.variables[0].expression', value: 'string(object.metadata.labels["krateo.io/tenant-user"])'}
+      - equal: {path: 'spec.generate[0].expression', value: 'generator.Apply(object.metadata.name, variables.objects)'}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: 'replace\("__NS__", string\(object.metadata.name\)\).replace\("__USER__", variables.tenant\)'}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"kind":"Role","metadata":\{"labels":.*"name":"showback-page-reader","namespace":"__NS__"\}'}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"kind":"RoleBinding".*"subjects":\[\{"apiGroup":"rbac.authorization.k8s.io","kind":"User","name":"__USER__"\}\]'}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: 'ClusterRole'}
+  - it: a namespace given as an explicit override is skipped by the policy
+    set: {portal.enabled: true, tenantView.enabled: true, portal.tenant.namespaces: [acme], portal.tenant.users: {acme: acme}}
+    template: templates/portal/tenant-page-generating-policy.yaml
+    asserts:
+      - equal: {path: 'spec.matchConditions[1].expression', value: '!(object.metadata.name in ["acme"])'}
+  - it: Kyverno's controllers get exact grants through aggregated ClusterRoles, never bound
+    set: {portal.enabled: true, tenantView.enabled: true}
+    template: templates/kyverno-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: ClusterRole}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: showback-kyverno-background}
+        documentIndex: 0
+      - equal: {path: 'metadata.labels["rbac.kyverno.io/aggregate-to-background-controller"]', value: "true"}
+        documentIndex: 0
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [templates.krateo.io], resources: [restactions], verbs: [get, list, watch, create, update, patch, delete]}
+            - {apiGroups: [widgets.templates.krateo.io], resources: [flexes, pageheaders, selects, paragraphs, rows, cards, statistics, barcharts, tables, results], verbs: [get, list, watch, create, update, patch, delete]}
+            - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, list, watch, create, update, patch, delete]}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: showback-kyverno-reports}
+        documentIndex: 1
+      - equal: {path: 'metadata.labels["rbac.kyverno.io/aggregate-to-reports-controller"]', value: "true"}
+        documentIndex: 1
+      - equal: {path: rules, value: [{apiGroups: [templates.krateo.io], resources: [restactions], verbs: [get, list, watch]}]}
+        documentIndex: 1
+  - it: without the portal the grants are the RESTAction ones only
+    set: {tenantView.enabled: true}
+    template: templates/kyverno-rbac.yaml
+    asserts:
+      - equal: {path: rules, value: [{apiGroups: [templates.krateo.io], resources: [restactions], verbs: [get, list, watch, create, update, patch, delete]}]}
+        documentIndex: 0
+  - it: the grants are absent when rbac.aggregateToKyverno is false
+    set: {portal.enabled: true, tenantView.enabled: true, rbac.aggregateToKyverno: false}
+    template: templates/kyverno-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: the grants are absent without tenantView
+    template: templates/kyverno-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 0}
