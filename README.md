@@ -328,9 +328,9 @@ Three blocks of `helm/showback/values.yaml`, all off by default (the default ren
 
 - `networkPolicy.ingress`: only the listed peers may open a connection to the API. `peers` is the Krateo platform
   set; add with `extraPeers`. Needs a CNI that enforces NetworkPolicy.
-- `tenantView`: needs Kyverno serving `policies.kyverno.io/v1`, and in Kyverno's own install the grants for its
-  background controller (create/update/patch/delete RESTActions) and reports controller (read them). One release per
-  cluster (the policies have fixed names).
+- `tenantView`: needs Kyverno serving `policies.kyverno.io/v1`. The chart ships the grants for Kyverno's background controller
+  (create/update/patch/delete RESTActions) and reports controller (read them) as aggregated ClusterRoles
+  (`rbac.aggregateToKyverno`, default true). One release per cluster (the policies and ClusterRoles have fixed names).
 - `priceList.load`: one POST of a price list. Give `configMapName` (key `pricelist.json`, in the release
   namespace) or `inline`. A changed list or `revision` is a new Job; the old one is pruned.
 
@@ -357,10 +357,11 @@ A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds
   tenants onboarded later: nobody edits values. `synchronize` is on, as for the RESTAction: the page is removed with its
   namespace, a deleted or edited object is put back, and a changed page reaches every tenant at the next `helm upgrade`. The objects are
   rendered from the same template as the static path (`showback.portal.tenantObjects`), so they cannot drift.
-  In Kyverno's own install, the background controller needs create/update/patch/delete on the widget kinds
-  (`widgets.templates.krateo.io`: flexes, pageheaders, selects, paragraphs, rows, cards, statistics, barcharts, tables, results),
-  on `roles` and `rolebindings` (RBAC escalation prevention also requires it to hold what the Role grants: get/list on those
-  widgets, get on RESTActions); the chart ships no grants for Kyverno's controllers.
+  The grants Kyverno's controllers need ship with the chart (`rbac.aggregateToKyverno`, default true): ClusterRoles labelled
+  `rbac.kyverno.io/aggregate-to-background-controller` (create/update/patch/delete on the RESTAction and, with `portal`, on exactly the
+  ten widget kinds of the page, `roles` and `rolebindings`; to create the tenant Role the controller must hold what it grants, which
+  these cover) and `aggregate-to-reports-controller` (read RESTActions). They are for Kyverno's own controllers, never bound to a
+  tenant. Set it false only when the Kyverno install values carry the same grants.
 - `portal.tenant.namespaces` and `portal.tenant.users` are DEPRECATED and kept only as an explicit override: a listed namespace
   is rendered by Helm (the same objects, the user read from its label at install or given in `users`; the render fails when it
   cannot tell who the user is) and the policy skips it, for a namespace whose label cannot be read. Leave them empty.

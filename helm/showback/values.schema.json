@@ -291,6 +291,15 @@
         }
       }
     },
+    "rbac": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "aggregateToKyverno": {
+          "type": "boolean"
+        }
+      }
+    },
     "tenantView": {
       "type": "object",
       "additionalProperties": false,

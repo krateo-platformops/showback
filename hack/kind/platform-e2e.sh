@@ -6,8 +6,8 @@
 #   usage: KUBECONFIG=<disposable kind cluster> SNOWPLOW=<snowplow checkout> IMAGE=<loaded image> \
 #          hack/kind/platform-e2e.sh
 #
-# Expects Kyverno installed with the RESTAction grants for its background and reports controllers
-# (the workflow does it), and the showback image already loaded into the cluster. Proves:
+# Expects stock Kyverno (the chart ships the grants its controllers need, rbac.aggregateToKyverno)
+# and the showback image already loaded into the cluster. Proves:
 #   - the tenant view generates the RESTAction per tenant, pinned to the tenant label;
 #   - the portal page: every tenant namespace (existing, or created after the install) gets the page objects and a namespaced
 #     Role and RoleBinding for its user, field for field what the static path renders; namespaces that are not tenants get none;
@@ -41,26 +41,16 @@ rm -rf "$S/showback/tests"
 
 step "1. Prerequisites: RESTAction CRD, the Kyverno background controller restarted after it"
 k apply --server-side -f "$SNOWPLOW/go/snowplow/crds/templates.krateo.io_restactions.yaml" >/dev/null && pass "RESTAction CRD installed" || abort "CRD"
-# The portal page: the widget CRDs at the chart's floor, and the grants the background controller needs to generate the page
-# (the widget kinds, roles and rolebindings; holding what the Role grants is RBAC escalation prevention). The chart ships none.
+# The portal page: the widget CRDs at the chart's floor. The grants Kyverno's controllers need come from the chart itself
+# (rbac.aggregateToKyverno, default on); Kyverno here has only its stock grants.
 FLOOR=$(sed -n 's/^ *krateo.io\/requires-frontend-crd: *"*>= *\([0-9.]*\).*/\1/p' "$HERE/helm/showback/Chart.yaml" | head -1)
 [ -n "$FLOOR" ] || abort "no frontend-crd floor in Chart.yaml"
 helm pull oci://ghcr.io/krateo-platformops/charts/frontend-crds --version "$FLOOR" --untar -d "$S/fc" >/dev/null 2>&1 \
   && helm template f "$S/fc/frontend-crds" | k apply --server-side -f - >/dev/null && pass "frontend-crds $FLOOR installed" || abort "frontend-crds $FLOOR"
-cat <<'YAML' | k apply -f - >/dev/null
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: showback-tenant-page-e2e
-  labels: {app.kubernetes.io/component: background-controller, app.kubernetes.io/instance: kyverno, app.kubernetes.io/part-of: kyverno}
-rules:
-  - {apiGroups: [widgets.templates.krateo.io], resources: ["*"], verbs: [get, list, watch, create, update, patch, delete]}
-  - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, list, watch, create, update, patch, delete]}
-YAML
 # Kyverno maps the kinds it generates when the controller starts: restart it after the CRD exists.
 k -n kyverno rollout restart deploy/kyverno-background-controller >/dev/null
 k -n kyverno rollout status deploy/kyverno-background-controller --timeout=600s >/dev/null && pass "background controller restarted after the CRD"
-expect "$(k auth can-i create restactions.templates.krateo.io -n default --as system:serviceaccount:kyverno:kyverno-background-controller 2>/dev/null)" yes "background controller may create RESTActions"
+expect "$(k auth can-i create restactions.templates.krateo.io -n default --as system:serviceaccount:kyverno:kyverno-background-controller 2>/dev/null)" no "before the chart: the background controller may NOT create RESTActions (stock Kyverno)"
 k create ns $NS >/dev/null 2>&1 || true
 
 step "2. Tenants that exist BEFORE the chart is installed"
@@ -163,6 +153,11 @@ rendered=$(echo '{"granularity":"daily&tenant=bob","from":"x#y"}' | jq -r "$(sed
 expect "$(python3 -I -c 'import sys,urllib.parse as u;print(u.parse_qs(u.urlsplit(sys.argv[1]).query)["tenant"])' "$rendered")" "['alice']" "extras cannot add a tenant parameter (rendered: $rendered)"
 k -n alice delete restaction showback-tenant >/dev/null
 waitFor 90 sh -c "kubectl -n alice get restaction showback-tenant" && pass "deleted by an admin, regenerated (synchronize)" || fail "not regenerated"
+
+expect "$(k auth can-i create restactions.templates.krateo.io -n default --as system:serviceaccount:kyverno:kyverno-background-controller 2>/dev/null)" yes "the chart's ClusterRole lets the background controller create RESTActions"
+expect "$(k auth can-i create flexes.widgets.templates.krateo.io -n default --as system:serviceaccount:kyverno:kyverno-background-controller 2>/dev/null)" yes "...and the page widgets"
+expect "$(k auth can-i create roles.rbac.authorization.k8s.io -n default --as system:serviceaccount:kyverno:kyverno-background-controller 2>/dev/null)" yes "...and Roles"
+expect "$(k get clusterrolebindings -o json | jq '[.items[] | select(.roleRef.name | test("showback-kyverno"))] | length')" 0 "the chart's Kyverno ClusterRoles are bound to nobody (Kyverno aggregates them)"
 
 step "5b. The tenant page, generated into every tenant namespace"
 PAGE_KINDS=$(for r in flexes pageheaders selects paragraphs rows cards statistics barcharts tables results; do printf "%s.widgets.templates.krateo.io," $r; done); PAGE_KINDS=${PAGE_KINDS%,}
@@ -271,5 +266,16 @@ out=$(QSA=trial-reaper q $NS '{}' -w '\n%{http_code}' "$SB/v1/usage/sum?tenant=a
 echo "unlabelled pod with trial-reaper's token: $(tr '\n' ' ' <<<"$out")"
 contains "$out" "timed out" "a pod with a reader's token but no admitted label times out (not a 403)"
 case "$out" in *403*|*401*|*'"quantity"'*) fail "...it got an HTTP answer from showback";; *) pass "...and got no answer from showback at all";; esac
+
+step "8. Planted control: without the chart's grants nothing is generated"
+helm upgrade showback "$S/showback" -n $NS -f "$S/values.yaml" --set-string priceList.load.revision=2 --set rbac.aggregateToKyverno=false --wait --timeout 10m >"$S/up2.log" 2>&1 && pass "helm upgrade with rbac.aggregateToKyverno=false" || { cat "$S/up2.log"; fail "upgrade"; }
+expect "$(k get clusterroles -o name | grep -c showback-kyverno)" 0 "the chart's Kyverno ClusterRoles are gone"
+waitFor 60 sh -c "[ \"\$(kubectl auth can-i create flexes.widgets.templates.krateo.io -n default --as system:serviceaccount:kyverno:kyverno-background-controller)\" = no ]" && pass "the background controller can no longer create widgets" || fail "controller still holds the grant"
+k create ns tenant-erin >/dev/null; k label ns tenant-erin krateo.io/tenant=true krateo.io/tenant-user=erin >/dev/null
+sleep 45
+expect "$(page_count tenant-erin)" "0+0" "tenant-erin: no page without the grants (generation is refused)"
+expect "$(k -n tenant-erin get restactions.templates.krateo.io -o name 2>/dev/null)" "" "tenant-erin: no RESTAction either"
+helm upgrade showback "$S/showback" -n $NS -f "$S/values.yaml" --set-string priceList.load.revision=2 --wait --timeout 10m >/dev/null 2>&1 && pass "grants restored" || fail "restore upgrade"
+waitFor 120 sh -c "[ \"\$(kubectl -n tenant-erin get $PAGE_KINDS -o name | wc -l)\" -eq 15 ]" && pass "with the grants back, tenant-erin gets its page (so the refusal was the grants)" || fail "tenant-erin: $(page_count tenant-erin)"
 
 echo; [ "$FAILS" -gt 0 ] && { echo "$FAILS check(s) failed"; exit 1; }; echo "platform pieces proven on kind"

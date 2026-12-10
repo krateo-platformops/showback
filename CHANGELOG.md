@@ -12,7 +12,9 @@
   `krateo.io/tenant-user`), including tenants onboarded after install, by the GeneratingPolicy `showback-tenant-page`
   (synchronize on), with a namespaced Role and RoleBinding for that tenant's user. `portal.tenant.namespaces` and
   `portal.tenant.users` are deprecated: an explicit override, rendered by Helm instead, for a namespace whose label cannot
-  be read. The Kyverno background controller needs create/update/patch/delete on the page's widget kinds, roles and rolebindings. Needs `tenantView.enabled`
+  be read. The grants Kyverno's controllers need (RESTActions with `tenantView`; with `portal` also the page's ten widget kinds, roles and
+  rolebindings) ship with the chart as ClusterRoles aggregated into Kyverno's background and reports controllers
+  (`rbac.aggregateToKyverno`, default true; never bound to a tenant). Needs `tenantView.enabled`
   and frontend 1.8.194 or later (`krateo.io/requires-frontend`, `requires-frontend-crd`). `hack/portal/test-portal.py` validates every widget
   against those CRDs.
 
