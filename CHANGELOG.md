@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added (zero-price tenants)
+
+- `rating.zeroPriceTenants` (a NEW values key, array of tenant names, default `[sandbox-test]`; env `ZERO_PRICE_TENANTS`, comma-separated, default
+  `sandbox-test`, set but empty = none): usage of a listed tenant is never priced, whatever its source. It is rated as showback only (cost 0,
+  `rating_status` `showback_only`, quantity kept), like in-child telemetry: visible per blueprint at no cost, not a tariff gap, and added to no
+  tenant's spend or to the total of billable spend. This is how blueprint sandbox test runs are metered (tenant `sandbox-test`); before, a test run of a
+  priced blueprint was rated at the normal rate, since pricing is by (blueprint, metric). Tags need no change: an extra key such as `sandbox_run_id`
+  sums into one per-blueprint line, and is only split by run under `tagKey=sandbox_run_id`. A tenant page is pinned to its own tenant, so it never
+  reads `sandbox-test`; the platform page lists it as "Measured, not billed".
+- The rating view embeds the list: a start with another list drops and recreates it (`showback_records` is kept; rows rated before keep their
+  rating until `POST /v1/admin/rerate` re-rates the window). A list value that is not letters, digits, `.`, `_` or `-` is refused.
+- The default chart render gains one env var, `ZERO_PRICE_TENANTS: sandbox-test` (the helm-unittest snapshot is updated).
+
 ### Added (portal page, off by default)
 
 - `portal.enabled`: the Cost showback page (sidebar group Administration), as the approved mockup draws it. A platform page

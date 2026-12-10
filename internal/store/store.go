@@ -29,7 +29,15 @@ type Config struct {
 	// RawMonths is how many months the raw tables (usage_records, showback_records) keep a row,
 	// counted from its window start. 0 keeps them forever. The daily rollups are never expired.
 	RawMonths int
+	// ZeroPriceTenants are tenants whose usage is never priced, whatever its source: rated as
+	// showback only (cost 0, quantity kept, listed). Names are plain identifiers (letters, digits,
+	// '.', '_', '-'). Empty means none; the daemon defaults it to DefaultZeroPriceTenants.
+	ZeroPriceTenants []string
 }
+
+// DefaultZeroPriceTenants is the zero-price list when none is configured: the tenant blueprint
+// sandbox test runs are metered under.
+var DefaultZeroPriceTenants = []string{"sandbox-test"}
 
 // Store wraps the ClickHouse connection used by the engine.
 type Store struct {
@@ -41,6 +49,8 @@ type Store struct {
 	user, pass string
 	// rawMonths is Config.RawMonths.
 	rawMonths int
+	// zeroTenants is Config.ZeroPriceTenants.
+	zeroTenants []string
 }
 
 // Open connects to ClickHouse. The database is created by Migrate.
@@ -50,6 +60,9 @@ func Open(cfg Config, log *slog.Logger) (*Store, error) {
 	}
 	if cfg.RawMonths < 0 {
 		return nil, fmt.Errorf("invalid raw retention %d months: must be 0 (forever) or more", cfg.RawMonths)
+	}
+	if _, err := zeroTenantsLiteral(cfg.ZeroPriceTenants); err != nil {
+		return nil, err
 	}
 	conn, err := clickhouse.Open(&clickhouse.Options{
 		Addr: []string{cfg.Addr},
@@ -63,7 +76,7 @@ func Open(cfg Config, log *slog.Logger) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connecting to clickhouse: %w", err)
 	}
-	return &Store{conn: conn, db: cfg.Database, log: log, user: cfg.Username, pass: cfg.Password, rawMonths: cfg.RawMonths}, nil
+	return &Store{conn: conn, db: cfg.Database, log: log, user: cfg.Username, pass: cfg.Password, rawMonths: cfg.RawMonths, zeroTenants: cfg.ZeroPriceTenants}, nil
 }
 
 // Ping checks connectivity.
@@ -87,11 +100,16 @@ func chQuote(s string) string {
 // StatementsWith is Statements with the credentials the price dictionary's source connects
 // with. An empty user leaves the source without credentials (ClickHouse then uses `default`).
 func StatementsWith(database, user, password string) ([]string, error) {
-	return statementsFor(database, user, password, 0)
+	return statementsFor(database, user, password, 0, nil)
 }
 
-// statementsFor is StatementsWith for a raw retention of rawMonths (the rollup views embed it).
-func statementsFor(database, user, password string, rawMonths int) ([]string, error) {
+// statementsFor is StatementsWith for a raw retention of rawMonths (the rollup views embed it) and
+// a zero-price tenant list (the rating view embeds it).
+func statementsFor(database, user, password string, rawMonths int, zeroTenants []string) ([]string, error) {
+	zero, err := zeroTenantsLiteral(zeroTenants)
+	if err != nil {
+		return nil, err
+	}
 	auth := ""
 	if user != "" {
 		auth = " USER '" + chQuote(user) + "' PASSWORD '" + chQuote(password) + "'"
@@ -117,6 +135,7 @@ func statementsFor(database, user, password string, rawMonths int) ([]string, er
 		// The database first, the credentials last: a password is never itself expanded.
 		sql := strings.ReplaceAll(string(raw), "{{database}}", database)
 		sql = strings.ReplaceAll(sql, "{{raw_months}}", strconv.Itoa(rawMonths))
+		sql = strings.ReplaceAll(sql, "{{zero_price_tenants}}", zero)
 		out = append(out, strings.ReplaceAll(sql, "{{source_auth}}", auth))
 	}
 	return out, nil
@@ -147,7 +166,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.dropStaleRollupViews(ctx); err != nil {
 		return err
 	}
-	stmts, err := statementsFor(s.db, s.user, s.pass, s.rawMonths)
+	// The rating view embeds the zero-price list: one of another list is dropped and recreated.
+	if err := s.dropStaleRatingView(ctx); err != nil {
+		return err
+	}
+	stmts, err := statementsFor(s.db, s.user, s.pass, s.rawMonths, s.zeroTenants)
 	if err != nil {
 		return err
 	}

@@ -193,6 +193,18 @@ changes keep this, because the decision is made from the usage row's `source` ea
 `showback_records.rating_status` (`rated`, `unpriced`, `showback_only`) is new; rows rated before
 it existed get `rated` or `unpriced` from their `rated` flag.
 
+### Zero-price tenants (`sandbox-test`)
+
+Pricing is by (blueprint, metric), not by tenant. A tenant listed in the chart's `rating.zeroPriceTenants`
+(env `ZERO_PRICE_TENANTS`, comma-separated; default `sandbox-test`, the tenant blueprint sandbox test runs are
+metered under) is never priced, whatever the `source` of its records: they are rated exactly like in-child
+telemetry above (`rating_status = 'showback_only'`, cost 0, quantity kept). They stay visible per blueprint, are
+not a tariff gap (not in `showback_unrated`), and add nothing to any tenant's spend or to the total of billable
+spend. Tags are not special: a `sandbox_run_id` tag is one more key, so runs of one blueprint sum into one
+per-blueprint line, and appear per run only under `tagKey=sandbox_run_id`. The list is baked into the rating
+view: a start with another list recreates the view (rated rows are kept), and `POST /v1/admin/rerate` re-rates a
+past window under the new list. Names are letters, digits, `.`, `_` and `-`. Set it empty to price every tenant.
+
 ### Breaking change: `service` is now `blueprint`
 
 The usage field `service` was always the blueprint's name, and is now called `blueprint` everywhere:
@@ -308,6 +320,7 @@ helm install showback chart/showback \
 | `CLICKHOUSE_USERNAME` | `default` | User |
 | `CLICKHOUSE_PASSWORD` | — | Password (Secret-mounted in the chart) |
 | `RAW_RETENTION_MONTHS` | `13` | Months raw rows are kept (chart: `retention.rawMonths`); `0` keeps them forever: see Retention |
+| `ZERO_PRICE_TENANTS` | `sandbox-test` | Comma-separated tenants whose usage is never priced (chart: `rating.zeroPriceTenants`); set but empty means none: see Zero-price tenants |
 | `MIGRATE` | `true` | Apply embedded DDL at startup |
 | `PORT` | `8080` | HTTP port |
 | `AUTH_MODE` | `enforce` | `enforce` or `off` (tests only): see Write authorization |

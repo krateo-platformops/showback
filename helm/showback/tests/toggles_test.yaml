@@ -229,3 +229,25 @@ tests:
         documentIndex: 1
       - matchRegex: {path: metadata.name, pattern: '^t-showback-pricelist-loader-[0-9a-f]{10}$'}
         documentIndex: 1
+
+  # ---- rating.zeroPriceTenants
+  - it: zero-prices the sandbox-test tenant by default
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ZERO_PRICE_TENANTS, value: "sandbox-test"}
+  - it: renders a changed list, comma-separated, and an empty one as none
+    template: templates/deployment.yaml
+    set: {rating.zeroPriceTenants: [sandbox-test, load-test]}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ZERO_PRICE_TENANTS, value: "sandbox-test,load-test"}
+  - it: an empty list is set, so none is zero-priced (not the default)
+    template: templates/deployment.yaml
+    set: {rating.zeroPriceTenants: []}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ZERO_PRICE_TENANTS, value: ""}

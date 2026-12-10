@@ -128,6 +128,21 @@
         }
       }
     },
+    "rating": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "zeroPriceTenants": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]+$"
+          },
+          "description": "Tenants whose usage is never priced (rated as showback only: cost 0, quantity kept, listed). [] = none."
+        }
+      }
+    },
     "migrate": {
       "type": "boolean"
     },
