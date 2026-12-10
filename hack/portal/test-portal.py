@@ -111,6 +111,15 @@ guard = next(d for d in on if d["kind"] == "ValidatingPolicy" and d["metadata"][
 exprs = " ".join(v["expression"] for v in guard["spec"]["validations"])
 check('object.metadata.namespace == "krateo-showback"' in exprs and 'in ["", "GET", "get"]' in exprs, "the guard (unchanged) admits a GET RESTAction in the showback namespace, which is how the platform view is allowed")
 
+# A real tenant's page is pinned to its own tenant: asking for the sandbox-test tenant (the one blueprint sandbox runs are metered
+# under) through the request extras cannot reach it. The generated RESTAction's path is the policy's `path` variable.
+tpol = next(d for d in gen if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-restaction")
+tpath = next(v["expression"] for v in tpol["spec"]["variables"] if v["name"] == "path")
+tpath = tpath.strip()[1:-1].replace("' + variables.tenant + '", "acme")
+p = L.jq(tpath, {"month": "2026-12", "tenant": "sandbox-test", "tagKey": "sandbox_run_id"})
+check(p.count("tenant=") == 1 and "?tenant=acme&" in p and "sandbox-test" not in p, f"tenant page: tenant=sandbox-test in the extras cannot reach the sandbox tenant ({p})")
+p = L.jq(tpath, {"month": "2026-12", "tenant": "x&tenant=sandbox-test"})
+check("?tenant=acme&" in p and "&tenant=sandbox-test" not in p, f"an encoded second tenant parameter stays inside the encoded extra ({p})")
 p = L.jq(api["showback"]["path"], {"month": "*", "tenant": "acme"})
 check(p == "/v1/showback?granularity=monthly&from=&to=&tenant=acme&blueprint=&metric=", f"platform month=* means no month filter ({p})")
 p = L.jq(api["showback"]["path"], {"month": "x"})

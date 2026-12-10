@@ -66,6 +66,14 @@ retention:
   # refuses windows older than this (raw rows before it are gone).
   rawMonths: 13
 
+# Rating. Pricing is by (blueprint, metric), not by tenant.
+rating:
+  # Tenants whose usage is never priced, whatever its source: rated as showback only (cost 0, quantity kept and listed per
+  # blueprint, never a tariff gap), so it adds to no tenant's spend. sandbox-test is the tenant blueprint sandbox test runs are
+  # metered under. [] = none (every tenant is priced). A change recreates the rating view at the next start (rated rows are
+  # kept); POST /v1/admin/rerate re-rates a past window under the new list.
+  zeroPriceTenants: [sandbox-test]
+
 # Apply the embedded ClickHouse DDL at startup (idempotent).
 migrate: true
 

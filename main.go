@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -42,6 +43,18 @@ func main() {
 		cfg.RawMonths = n
 	} else {
 		cfg.RawMonths = 13
+	}
+
+	// ZERO_PRICE_TENANTS: comma-separated tenants whose usage is never priced (default sandbox-test, the
+	// tenant blueprint sandbox test runs are metered under); set but empty means none.
+	if v, ok := os.LookupEnv("ZERO_PRICE_TENANTS"); ok {
+		for _, t := range strings.Split(v, ",") {
+			if t = strings.TrimSpace(t); t != "" {
+				cfg.ZeroPriceTenants = append(cfg.ZeroPriceTenants, t)
+			}
+		}
+	} else {
+		cfg.ZeroPriceTenants = store.DefaultZeroPriceTenants
 	}
 
 	st, err := store.Open(cfg, log)
