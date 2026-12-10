@@ -218,5 +218,46 @@ check(got != bad, "PLANTED CONTROL: a weakened fourth rule is not what the chart
 gfilter = next(v for v in gp["spec"]["variables"] if v["name"] == "restaction")["expression"]
 check('elif . == "*" then "*"' in gfilter and '"month": ((.month' in gfilter and '"items": (.showback.items // [])' in gfilter and gfilter.count('endpointRef') == 1, "the generated RESTAction echoes the month and keeps one stage through the same endpoint")
 
+# ---- request extras: what a widget reads (its templates, the RESTAction it calls) is declared in its keyExtras
+import re as _re
+
+def extras_read(text):
+    """The page's request extras (month, tenant) a jq text reads: `.month`, `$in.month`, `.tenant`; not `variables.tenant` (the policy's own)."""
+    return {m.group(1) for m in _re.finditer(r"(?<![\w.])(?:\$in)?\.(month|tenant)\b", text.replace("variables.tenant", ""))}
+
+def declared(w):
+    return set(w["spec"].get("keyExtras", []))
+
+def needs(w, ra_text):
+    """Extras a widget reads: in its widgetDataTemplate / resourcesRefsTemplate, plus the ones its RESTAction reads when it has an apiRef."""
+    texts = [t["expression"] for t in w["spec"].get("widgetDataTemplate", []) or []] + [t["iterator"] for t in w["spec"].get("resourcesRefsTemplate", []) or [] if "iterator" in t]
+    r = set().union(*[extras_read(t) for t in texts]) if texts else set()
+    if w["spec"].get("apiRef"):
+        r |= extras_read(ra_text)
+    return r
+
+ra_plat = " ".join([s["path"] for s in ra["spec"]["api"]] + [ra["spec"]["filter"]])
+ra_ten = gen_vars["path"] + " " + gfilter
+for label, group, ra_text, key in (("platform", plat, ra_plat, "page-showback"), ("tenant", ten, ra_ten, "page-showback")):
+    reads_all = set()
+    for w in group:
+        n = needs(w, ra_text)
+        reads_all |= n
+        check(n <= declared(w), f"{label} {w['kind']}/{w['metadata']['name']}: reads {sorted(n)} and declares {sorted(declared(w))}")
+    root = next(w for w in group if w["metadata"]["name"] == key)
+    dec = declared(root) - {"projects"}
+    check(dec <= reads_all, f"{label}: every extra the page declares is read by something (declared {sorted(dec)}, read {sorted(reads_all)})")
+    check(set(root["metadata"]["annotations"]["krateo.io/filter-keys"].split(",")) == declared(root), f"{label}: filter-keys equals the root's keyExtras")
+# PLANTED CONTROLS
+w = copy.deepcopy(next(x for x in plat if x["metadata"]["name"] == "showback-ai-cost"))
+w["spec"]["keyExtras"] = ["projects"]
+check(not (needs(w, ra_plat) <= declared(w)), "PLANTED CONTROL: a widget reading month through its RESTAction without declaring it FAILS the check")
+w = copy.deepcopy(next(x for x in plat if x["metadata"]["name"] == "showback-heading-month"))
+w["spec"]["widgetDataTemplate"] = [{"forPath": "text", "expression": '${ .month }'}]
+w["spec"]["keyExtras"] = ["projects"]
+check(not (needs(w, ra_plat) <= declared(w)), "PLANTED CONTROL: a template reading .month without declaring it FAILS the check")
+unused = declared(next(x for x in ten if x["metadata"]["name"] == "page-showback")) | {"blueprint"}
+check(not ((unused - {"projects"}) <= set().union(*[needs(x, ra_ten) for x in ten])), "PLANTED CONTROL: a declared key nobody reads is flagged")
+
 print(f"\n{len(fails)} failure(s)")
 sys.exit(1 if fails else 0)

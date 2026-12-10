@@ -9,7 +9,7 @@ Call: include "showback.portal.set" (dict "ns" <namespace> "mode" "platform|tena
 */}}
 
 {{- define "showback.portal.keyExtras" -}}
-{{- if eq . "platform" }}[projects, month, tenant]{{ else }}[projects]{{ end -}}
+{{- if eq . "platform" }}[projects, month, tenant]{{ else }}[projects, month]{{ end -}}
 {{- end }}
 
 {{/* jq prelude shared by the widgetDataTemplate expressions. `.` is the RESTAction output. */}}
