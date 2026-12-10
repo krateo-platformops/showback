@@ -54,6 +54,9 @@ spec:
   variables:
     - name: tenant
       expression: 'string(object.metadata.labels["krateo.io/tenant-user"])'
+    # Injection-safe splice: __NS__ and __USER__ are replaced inside a JSON document. The namespace is a DNS label and the user comes
+    # from a LABEL value (only [A-Za-z0-9._-], at most 63 characters), so neither can hold a quote, a backslash or a control character
+    # that would break the JSON or add a field. NEVER switch the user's source to a free-text value such as an annotation.
     - name: objects
       expression: |-
         json.unmarshal(r"""{{ $json }}""".replace("__NS__", string(object.metadata.name)).replace("__USER__", variables.tenant))
