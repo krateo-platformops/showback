@@ -96,6 +96,13 @@ guard = next(d for d in on if d["kind"] == "ValidatingPolicy" and d["metadata"][
 exprs = " ".join(v["expression"] for v in guard["spec"]["validations"])
 check('object.metadata.namespace == "krateo-showback"' in exprs and 'in ["", "GET", "get"]' in exprs, "the guard (unchanged) admits a GET RESTAction in the showback namespace, which is how the platform view is allowed")
 
+p = L.jq(api["showback"]["path"], {"month": "*", "tenant": "acme"})
+check(p == "/v1/showback?granularity=monthly&from=&to=&tenant=acme&blueprint=&metric=", f"platform month=* means no month filter ({p})")
+p = L.jq(api["showback"]["path"], {"month": "x"})
+check("from=&" not in p and "granularity=daily" in p, "PLANTED CONTROL: a month that is not * is still this month, so the * branch is what removes the filter")
+fo = json.loads(L.run("jq", "-c", ra["spec"]["filter"], inp=json.dumps(F.stages(month="*"))).stdout)
+check(fo["month"] == "*", "platform output echoes month * ")
+
 # 3. resolved widgets in each state
 def page(group, stage_out, label, expect_ids):
     by = {d["metadata"]["name"]: d for d in group}
@@ -177,6 +184,12 @@ url, q = tenant_query("acme", {"from": "2026-01-01", "to": "2026-03-01"})
 check(q["from"] == ["2026-01-01"] and q["to"] == ["2026-03-01"] and q["granularity"] == ["monthly"], "from/to without a month behave as before (monthly)")
 url, q = tenant_query("acme", {})
 check(q["from"] == [F.THIS + "-01"] and q["granularity"] == ["daily"], "no query at all: this month, daily")
+url, q = tenant_query("acme", {"month": "*"})
+check(q["tenant"] == ["acme"] and q["from"] == [""] and q["to"] == [""] and q["granularity"] == ["monthly"], f"tenant month=* means no month filter, still pinned to the tenant ({url})")
+url, q = tenant_query("acme", {"month": "x"})
+check(q["from"] == [F.THIS + "-01"], "PLANTED CONTROL: a month that is not * is still this month")
+url, q = tenant_query("acme", {"month": "*", "tenant": "globex", "blueprint": "a&tenant=globex"})
+check(q["tenant"] == ["acme"] and url.count("tenant=") == 1, "month=* with hostile extras still cannot change the tenant")
 for hostile in ({"month": "2026-12&tenant=globex"}, {"month": "x", "tenant": "globex"}, {"blueprint": "a&tenant=globex", "month": "2026-12"}, {"metric": "m#x&tenant=globex"}, {"tagKey": "k&tenant=globex"}, {"from": "a&tenant=globex"}, {"granularity": "daily&tenant=globex"}):
     url, q = tenant_query("acme", hostile)
     check(q["tenant"] == ["acme"] and url.count("tenant=") == 1 and url.startswith("/v1/showback?tenant=acme&"), f"extras {hostile} cannot add or change the tenant parameter")
@@ -203,7 +216,7 @@ check(" ".join(guard_vars["stages"].split()) == 'object.spec.?api.orValue([]).fi
 bad = list(EXPECT); bad[3] = bad[3].replace("== variables.path", "!= \"\"")
 check(got != bad, "PLANTED CONTROL: a weakened fourth rule is not what the chart renders")
 gfilter = next(v for v in gp["spec"]["variables"] if v["name"] == "restaction")["expression"]
-check('"month": ((.month' in gfilter and '"items": (.showback.items // [])' in gfilter and gfilter.count('endpointRef') == 1, "the generated RESTAction echoes the month and keeps one stage through the same endpoint")
+check('elif . == "*" then "*"' in gfilter and '"month": ((.month' in gfilter and '"items": (.showback.items // [])' in gfilter and gfilter.count('endpointRef') == 1, "the generated RESTAction echoes the month and keeps one stage through the same endpoint")
 
 print(f"\n{len(fails)} failure(s)")
 sys.exit(1 if fails else 0)

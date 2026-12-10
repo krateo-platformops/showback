@@ -48,7 +48,7 @@ tests:
       - equal: {path: "spec.api[2].verb", value: GET}
       - equal: {path: "spec.api[1].path", value: "/v1/showback?granularity=monthly"}
       - equal: {path: "spec.api[2].path", value: /v1/pricelists}
-      - matchRegex: {path: "spec.api[0].path", pattern: '/v1/showback\?granularity=daily&from='}
+      - matchRegex: {path: "spec.api[0].path", pattern: '[$]r[[]2[]] [+] "&from="'}
       - matchRegex: {path: "spec.api[0].path", pattern: '&tenant=" \+ \(\(\.tenant'}
       - equal: {path: "spec.api[0].endpointRef", value: {name: showback-endpoint, namespace: krateo-showback}}
   - it: platform admins read the page through a namespaced Role, never a ClusterRole

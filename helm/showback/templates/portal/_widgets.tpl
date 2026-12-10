@@ -15,7 +15,7 @@ Call: include "showback.portal.set" (dict "ns" <namespace> "mode" "platform|tena
 {{/* jq prelude shared by the widgetDataTemplate expressions. `.` is the RESTAction output. */}}
 {{- define "showback.portal.defs" -}}
 def mname: ["January","February","March","April","May","June","July","August","September","October","November","December"];
-def mlabel($m): mname[($m[5:7] | tonumber) - 1] + " " + $m[0:4];
+def mlabel($m): if $m == "*" then "all months" else mname[($m[5:7] | tonumber) - 1] + " " + $m[0:4] end;
 def rows: (.items // []);
 def isai: (.blueprint == "_gateway" and .metric == "llm_cost_usd");
 def unbilled: ((.cost // 0) == 0 and ((.currency // "") == ""));
