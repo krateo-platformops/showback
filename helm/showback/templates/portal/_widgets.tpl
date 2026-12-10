@@ -375,6 +375,7 @@ spec:
         title: Period
       - valueKey: quantity
         title: Quantity
+        numberFormat: grouped
       - valueKey: cost
         title: Cost
       - valueKey: currency

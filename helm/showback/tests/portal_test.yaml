@@ -37,6 +37,18 @@ tests:
       - equal: {path: 'metadata.annotations["krateo.io/nav-label"]', value: Cost showback}
       - equal: {path: 'metadata.annotations["krateo.io/nav-group"]', value: Administration}
       - equal: {path: 'metadata.annotations["krateo.io/nav-order"]', value: "35"}
+  - it: the Quantity column groups thousands and the month Select defaults to this month
+    set: {portal.enabled: true, tenantView.enabled: true}
+    template: templates/portal/page-platform.yaml
+    asserts:
+      - equal: {path: 'spec.widgetData.columns[4].numberFormat', value: grouped}
+        documentSelector: {path: metadata.name, value: showback-usage}
+      - equal: {path: 'spec.widgetData.columns[4].valueKey', value: quantity}
+        documentSelector: {path: metadata.name, value: showback-usage}
+      - equal:
+          path: 'spec.widgetDataTemplate[1]'
+          value: {forPath: defaultValue, expression: "${ .month }"}
+        documentSelector: {path: metadata.name, value: showback-month}
   - it: the platform RESTAction is a read-only GET in the showback namespace
     set: {portal.enabled: true, tenantView.enabled: true}
     template: templates/portal/restaction-platform.yaml

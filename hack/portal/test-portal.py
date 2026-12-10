@@ -139,6 +139,8 @@ check([c["stringValue"] for c in tags] == ["Measured, not billed"] and tags[0]["
 cell = lambda r, k: next(c for c in r if c["valueKey"] == k)
 cpu = next(r for r in rows if cell(r, "metric")["stringValue"] == "cpu_hours" and cell(r, "tenant")["stringValue"] == "acme")
 check(cell(cpu, "quantity")["stringValue"] == "88334" and cell(cpu, "cost")["decimalValue"] == "15.60" and cell(cpu, "cost")["type"] == "decimal", "table: the month sums the days (quantity 88334, cost 15.60 as a decimal cell: two places, numeric sort kept)")
+_qcol = next(c for c in next(x for x in plat if x["metadata"]["name"] == "showback-usage")["spec"]["widgetData"]["columns"] if c["valueKey"] == "quantity")
+check(_qcol.get("numberFormat") == "grouped", "table: the Quantity column opts in to thousands grouping (numberFormat: grouped)")
 check(cell(cpu, "period")["stringValue"] == _t.strftime("%b %Y", NOW), f"table: Period is the month ({cell(cpu, 'period')['stringValue']})")
 check(rows[0][1]["stringValue"] == "_gateway" and rows[1][1]["stringValue"] == "_gateway" and rows[0][0]["valueKey"] == "tenant" and any(r[0]["stringValue"] == "sandbox-test" for r in rows), "table: _gateway rows first, Tenant column, sandbox-test row visible to platform admins")
 check(cell(rows[0], "cost")["decimalValue"] == "1.25", "table: a plain cost shows two decimals as a decimal cell")
@@ -174,6 +176,7 @@ check(tdata["showback-ai-cost"]["value"] == 1.75, "tenant tile: AI cost of the m
 trows = tdata["showback-usage"]["dataSource"]
 check(len(trows) == 3 and trows[0][0]["stringValue"] == "_gateway" and any(c.get("decimalValue") == "15.70" for r in trows for c in r) and not any(c["valueKey"] == "tenant" for r in trows for c in r), "tenant table: monthly rows (cpu_hours summed to 15.70), _gateway first, no Tenant column")
 opts = tdata["showback-month"]["options"]
+check(data["showback-month"]["defaultValue"] == F.THIS and tdata["showback-month"]["defaultValue"] == F.THIS, "month Select: defaultValue is this month on both pages")
 check(len(opts) == 12 and opts[0]["value"] == F.THIS and len({o["value"] for o in opts}) == 12 and tdata["showback-month"]["defaultValue"] == F.THIS, f"tenant month options: the last 12 months, this one first ({opts[0]['value']} .. {opts[-1]['value']})")
 tempty = page(ten, L.tenant_out(on, [], F.THIS), "tenant no usage", tshell + ["empty"])
 check("Nothing has been recorded for " in tempty["showback-empty"]["subTitle"], "tenant empty state names the month")

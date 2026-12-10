@@ -337,7 +337,7 @@ Three blocks of `helm/showback/values.yaml`, all off by default (the default ren
 
 ### The Cost showback portal page (`portal`)
 
-A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds 1.8.193 or later, the chart's
+A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds 1.8.194 or later, the chart's
 `krateo.io/requires-frontend-crd`) and `tenantView.enabled`.
 
 - Platform page (sidebar: Administration, "Cost showback"): month and tenant filters, the AI cost (USD) and
