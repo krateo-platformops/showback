@@ -164,7 +164,7 @@ PAGE_KINDS=$(for r in flexes pageheaders selects paragraphs rows cards statistic
 page_objs() { k -n "$1" get "$PAGE_KINDS" -o name 2>/dev/null | wc -l | tr -d ' '; k -n "$1" get role,rolebinding -o name 2>/dev/null | grep -c showback-page-reader; }
 page_count() { echo "$(page_objs "$1" | head -1)+$(page_objs "$1" | tail -1)"; }
 # 15 widgets, a Role and a RoleBinding.
-for t in alice tenant-bob; do waitFor 120 sh -c "[ \"\$(kubectl -n $t get $PAGE_KINDS -o name | wc -l)\" -eq 15 ]" && pass "$t: the 15 page widgets exist (tenant existed before the chart)" || fail "$t: page widgets: $(page_count $t)"; done
+for t in alice tenant-bob; do waitFor 120 sh -c "[ \"\$(kubectl -n $t get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n $t get rolebinding showback-page-reader" && pass "$t: the 15 page widgets exist (tenant existed before the chart)" || fail "$t: page widgets: $(page_count $t)"; done
 expect "$(k -n alice get rolebinding showback-page-reader -o jsonpath='{.subjects[0].kind}/{.subjects[0].name}')" "User/alice" "alice: bound to the user of the tenant-user label"
 expect "$(k -n tenant-bob get rolebinding showback-page-reader -o jsonpath='{.subjects[0].kind}/{.subjects[0].name}')" "User/bob" "tenant-bob: bound to bob, from the label, not the namespace name"
 expect "$(k -n alice get role showback-page-reader -o jsonpath='{.rules[-1:].resourceNames}')" '["showback-tenant"]' "the Role reads the one RESTAction, showback-tenant"
@@ -174,11 +174,11 @@ expect "$(k -n alice get flex page-showback -o jsonpath='{.spec.apiRef.namespace
 sleep 15
 for n in tenant-nouser plain-ns tenant-useronly tenant-falsy; do expect "$(page_count $n)" "0+0" "$n (not a tenant): no page object, no Role"; done
 k create ns tenant-dave >/dev/null; k label ns tenant-dave krateo.io/tenant=true krateo.io/tenant-user=dave >/dev/null
-waitFor 90 sh -c "[ \"\$(kubectl -n tenant-dave get $PAGE_KINDS -o name | wc -l)\" -eq 15 ]" && pass "a tenant created AFTER the chart gets the page, with no values edit" || fail "tenant-dave: $(page_count tenant-dave)"
+waitFor 90 sh -c "[ \"\$(kubectl -n tenant-dave get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n tenant-dave get rolebinding showback-page-reader" && pass "a tenant created AFTER the chart gets the page, with no values edit" || fail "tenant-dave: $(page_count tenant-dave)"
 expect "$(k -n tenant-dave get rolebinding showback-page-reader -o jsonpath='{.subjects[0].name}')" dave "tenant-dave: bound to dave"
 # A namespace labelled AFTER it was created (the controls above, now made tenants) is picked up too.
 k label ns plain-ns krateo.io/tenant=true krateo.io/tenant-user=pat >/dev/null
-waitFor 90 sh -c "[ \"\$(kubectl -n plain-ns get $PAGE_KINDS -o name | wc -l)\" -eq 15 ]" && pass "a namespace labelled later gets the page" || fail "plain-ns: $(page_count plain-ns)"
+waitFor 90 sh -c "[ \"\$(kubectl -n plain-ns get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n plain-ns get rolebinding showback-page-reader" && pass "a namespace labelled later gets the page" || fail "plain-ns: $(page_count plain-ns)"
 # The objects are what the static path renders: same object bodies (labels and annotations that Kyverno adds are not compared).
 helm template t "$S/showback" -n $NS --api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy \
   --set tenantView.enabled=true --set portal.enabled=true --set 'portal.tenant.namespaces={alice}' --set portal.tenant.users.alice=alice -s templates/portal/page-tenant.yaml >"$S/static.yaml"
@@ -276,6 +276,9 @@ sleep 45
 expect "$(page_count tenant-erin)" "0+0" "tenant-erin: no page without the grants (generation is refused)"
 expect "$(k -n tenant-erin get restactions.templates.krateo.io -o name 2>/dev/null)" "" "tenant-erin: no RESTAction either"
 helm upgrade showback "$S/showback" -n $NS -f "$S/values.yaml" --set-string priceList.load.revision=2 --wait --timeout 10m >/dev/null 2>&1 && pass "grants restored" || fail "restore upgrade"
-waitFor 120 sh -c "[ \"\$(kubectl -n tenant-erin get $PAGE_KINDS -o name | wc -l)\" -eq 15 ]" && pass "with the grants back, tenant-erin gets its page (so the refusal was the grants)" || fail "tenant-erin: $(page_count tenant-erin)"
+# Kyverno does not retry a generation it was refused: the namespace is updated (any change) to trigger it again.
+waitFor 60 sh -c "[ \"\$(kubectl auth can-i create flexes.widgets.templates.krateo.io -n default --as system:serviceaccount:kyverno:kyverno-background-controller)\" = yes ]"
+k annotate ns tenant-erin showback.e2e/retrigger=1 --overwrite >/dev/null
+waitFor 120 sh -c "[ \"\$(kubectl -n tenant-erin get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n tenant-erin get rolebinding showback-page-reader" && pass "with the grants back, tenant-erin gets its page (so the refusal was the grants)" || fail "tenant-erin: $(page_count tenant-erin)"
 
 echo; [ "$FAILS" -gt 0 ] && { echo "$FAILS check(s) failed"; exit 1; }; echo "platform pieces proven on kind"
