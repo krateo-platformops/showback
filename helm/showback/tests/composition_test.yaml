@@ -188,11 +188,22 @@ tests:
         - policies.kyverno.io/v1/GeneratingPolicy
     template: templates/charges-kyverno-rbac.yaml
     asserts:
+      - hasDocuments: {count: 2}
       - isKind: {of: ClusterRole}
       - equal: {path: 'metadata.labels["rbac.kyverno.io/aggregate-to-background-controller"]', value: "true"}
+        documentIndex: 0
+      - contains:
+          path: rules
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, list, watch, create, update, patch, delete]}
+        documentIndex: 0
+      - equal: {path: 'metadata.labels["rbac.kyverno.io/aggregate-to-reports-controller"]', value: "true"}
+        documentIndex: 1
+      - equal: {path: 'metadata.labels["rbac.kyverno.io/aggregate-to-admission-controller"]', value: "true"}
+        documentIndex: 1
       - contains:
           path: rules
           content: {apiGroups: [showback.krateo.io], resources: [charges], verbs: [get, list, watch]}
+        documentIndex: 1
 
   - it: ships no Kyverno grant when rbac.aggregateToKyverno is off
     set: {compositionShowback.enabled: true, compositionShowback.charges.policies.enabled: true, rbac.aggregateToKyverno: false}
