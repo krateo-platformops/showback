@@ -154,8 +154,8 @@ spec:
           - serviceAccountToken: {audience: showback, expirationSeconds: 3600, path: token}
 YAML
 }
-caller collector collector; caller intruder intruder; caller ops ops; caller reaper reaper
-for p in collector intruder ops reaper; do k -n $NS wait --for=condition=Ready pod/$p --timeout=300s >/dev/null || fail "pod $p"; done
+caller collector collector; caller intruder intruder; caller ops ops; caller reaper reaper; caller analyst analyst
+for p in collector intruder ops reaper analyst; do k -n $NS wait --for=condition=Ready pod/$p --timeout=300s >/dev/null || fail "pod $p"; done
 
 URL=http://sb-showback.$NS.svc:8080
 # post <pod> <path> <tokenfile|none|garbage> <body>  -> prints the HTTP code only

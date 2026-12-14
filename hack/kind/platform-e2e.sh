@@ -471,11 +471,11 @@ for pth in '/v1/showback?granularity=monthly' /v1/feeds /v1/pricelists '/v1/unat
 done
 out=$(nocred $NS "$SNOW" -o /dev/null -w '%{http_code}' "$SBU/v1/showback?tenant=alice&tenant=bob"); expect "$out" 400 "two tenants: 400"
 
-# The platform RESTActions read through the credentialed endpoint: a pod that mounts its Secret (the token is used by curl, never printed).
+# The platform RESTActions read through the credentialed endpoint: a pod (restricted Pod Security: that namespace enforces it) that mounts its Secret (the token is used by curl, never printed).
 withcred() { # withcred <url>: body, then the status, read with the portal reader's token (mounted from its Secret, never printed)
   local p="wc-$RANDOM" ovr script
   script='curl -sS --max-time 10 -w "\n%{http_code}" -H "Authorization: Bearer $(cat /var/run/reader/token)" "$0"; true'
-  ovr=$(jq -nc --arg p "$p" --arg sc "$script" --arg u "$1" '{metadata:{labels:{app:"e2e-portal"}},spec:{containers:[{name:$p,image:"curlimages/curl:8.11.1",command:["sh","-c",$sc,$u],volumeMounts:[{name:"rd",mountPath:"/var/run/reader",readOnly:true}]}],volumes:[{name:"rd",secret:{secretName:"showback-endpoint-reader"}}]}}')
+  ovr=$(jq -nc --arg p "$p" --arg sc "$script" --arg u "$1" '{metadata:{labels:{app:"e2e-portal"}},spec:{securityContext:{runAsNonRoot:true,runAsUser:100,seccompProfile:{type:"RuntimeDefault"}},containers:[{name:$p,image:"curlimages/curl:8.11.1",command:["sh","-c",$sc,$u],securityContext:{allowPrivilegeEscalation:false,capabilities:{drop:["ALL"]}},volumeMounts:[{name:"rd",mountPath:"/var/run/reader",readOnly:true}]}],volumes:[{name:"rd",secret:{secretName:"showback-endpoint-reader"}}]}}')
   k -n krateo-showback run "$p" --restart=Never --image=curlimages/curl:8.11.1 --overrides="$ovr" --override-type=strategic >/dev/null
   k -n krateo-showback wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$p" --timeout=180s >/dev/null
   k -n krateo-showback logs "$p"; k -n krateo-showback delete pod "$p" --wait=false >/dev/null; }
