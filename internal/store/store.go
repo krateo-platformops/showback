@@ -33,7 +33,13 @@ type Config struct {
 	// showback only (cost 0, quantity kept, listed). Names are plain identifiers (letters, digits,
 	// '.', '_', '-'). Empty means none; the daemon defaults it to DefaultZeroPriceTenants.
 	ZeroPriceTenants []string
+	// DeriveGrace is how far past a window's end a feed's watermark must be before the window is derived (POST /v1/admin/remeter uses
+	// it; the derivation loop is given its own). 0 means DefaultDeriveGrace.
+	DeriveGrace time.Duration
 }
+
+// DefaultDeriveGrace is the derivation grace when none is configured.
+const DefaultDeriveGrace = 2 * time.Minute
 
 // DefaultZeroPriceTenants is the zero-price list when none is configured: the tenant blueprint
 // sandbox test runs are metered under.
@@ -51,6 +57,8 @@ type Store struct {
 	rawMonths int
 	// zeroTenants is Config.ZeroPriceTenants.
 	zeroTenants []string
+	// deriveGrace is Config.DeriveGrace.
+	deriveGrace time.Duration
 }
 
 // Open connects to ClickHouse. The database is created by Migrate.
@@ -64,6 +72,10 @@ func Open(cfg Config, log *slog.Logger) (*Store, error) {
 	if _, err := zeroTenantsLiteral(cfg.ZeroPriceTenants); err != nil {
 		return nil, err
 	}
+	grace := cfg.DeriveGrace
+	if grace <= 0 {
+		grace = DefaultDeriveGrace
+	}
 	conn, err := clickhouse.Open(&clickhouse.Options{
 		Addr: []string{cfg.Addr},
 		Auth: clickhouse.Auth{
@@ -76,7 +88,7 @@ func Open(cfg Config, log *slog.Logger) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connecting to clickhouse: %w", err)
 	}
-	return &Store{conn: conn, db: cfg.Database, log: log, user: cfg.Username, pass: cfg.Password, rawMonths: cfg.RawMonths, zeroTenants: cfg.ZeroPriceTenants}, nil
+	return &Store{conn: conn, db: cfg.Database, log: log, user: cfg.Username, pass: cfg.Password, rawMonths: cfg.RawMonths, zeroTenants: cfg.ZeroPriceTenants, deriveGrace: grace}, nil
 }
 
 // Ping checks connectivity.

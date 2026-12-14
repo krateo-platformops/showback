@@ -318,3 +318,44 @@ func (s *Store) FeedStates(ctx context.Context) ([]FeedState, error) {
 	}
 	return out, rows.Err()
 }
+
+// UnattributedRow is one non-zero line of the unattributed view.
+type UnattributedRow struct {
+	Feed         string
+	Tenant       string
+	Metric       string
+	WindowStart  time.Time
+	WindowEnd    time.Time
+	Unit         string
+	Observed     float64
+	Attributed   float64
+	Unattributed float64
+}
+
+// UnattributedEpsilon is the relative noise below which observed and attributed are the same number (counts are exact).
+const UnattributedEpsilon = 1e-9
+
+// Unattributed returns the lines of the unattributed view of the closed windows [from, to) where observed and attributed differ by more
+// than float noise (relative UnattributedEpsilon of the larger, at least 1e-9 absolute).
+func (s *Store) Unattributed(ctx context.Context, from, to time.Time) ([]UnattributedRow, error) {
+	rows, err := s.conn.Query(ctx, fmt.Sprintf(
+		`SELECT feed, tenant, metric, window_start, window_end, unit, observed, attributed, unattributed
+		   FROM %s.unattributed
+		  WHERE window_start >= toDateTime64(?, 3, 'UTC') AND window_end <= toDateTime64(?, 3, 'UTC')
+		    AND abs(unattributed) > ? * greatest(abs(observed), abs(attributed), 1)
+		  ORDER BY feed, tenant, metric, window_start`, s.db),
+		from.UTC().Format(sumTime), to.UTC().Format(sumTime), UnattributedEpsilon)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UnattributedRow
+	for rows.Next() {
+		var r UnattributedRow
+		if err := rows.Scan(&r.Feed, &r.Tenant, &r.Metric, &r.WindowStart, &r.WindowEnd, &r.Unit, &r.Observed, &r.Attributed, &r.Unattributed); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

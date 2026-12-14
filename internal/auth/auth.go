@@ -87,6 +87,11 @@ func (k *KubeReviewer) Review(ctx context.Context, token, audience string) (stri
 	return res.Status.User.Username, nil
 }
 
+// ReservedSources are the usage sources showback writes itself (the rows derived from the resource ledger, and the rows of a Charge). They
+// can never be listed in a writer's sources: no HTTP caller may write them, so the credits and showback totals built on them cannot be
+// forged through the API.
+var ReservedSources = []string{"ledger", "charge"}
+
 // Writer is one entry of the static authorization map.
 type Writer struct {
 	User    string   `json:"user"`
@@ -157,6 +162,11 @@ func New(mode Mode, audience string, r Reviewer, writers []Writer, ttl time.Dura
 		for _, s := range w.Sources {
 			if s == "" {
 				return nil, fmt.Errorf("writers[%d] (%s): empty source", i, w.User)
+			}
+			for _, r := range ReservedSources {
+				if s == r {
+					return nil, fmt.Errorf("writers[%d] (%s): source %q is written by showback itself and cannot be granted to a writer", i, w.User, s)
+				}
 			}
 			g.sources[s] = struct{}{}
 		}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/krateo-platformops/showback/internal/store"
 )
@@ -162,4 +163,44 @@ func (h *handler) heartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"feed": hb.Feed, "tenant": hb.Tenant, "status": hb.Status})
+}
+
+// POST /v1/admin/remeter?from&to: re-derive the ledger windows of the range (after a ledger correction, or an outage longer than the
+// derivation lookback), then re-rate it. Admin writers only. The range is refused beyond the raw retention, as for rerate.
+func (h *handler) remeter(w http.ResponseWriter, r *http.Request) {
+	if !h.requireAdmin(w, r) {
+		return
+	}
+	from, err := parseTime(r.URL.Query().Get("from"))
+	if err != nil || from.IsZero() {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("from is required (RFC3339 or YYYY-MM-DD)"))
+		return
+	}
+	to, err := parseTime(r.URL.Query().Get("to"))
+	if err != nil || to.IsZero() {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("to is required (RFC3339 or YYYY-MM-DD)"))
+		return
+	}
+	if !to.After(from) {
+		writeErr(w, http.StatusBadRequest, errors.New("to must be after from"))
+		return
+	}
+	if m := h.st.RawMonths(); m > 0 {
+		if oldest := time.Now().UTC().AddDate(0, -m, 0); from.Before(oldest) {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("from %s is older than the raw retention of %d months: raw usage before %s has been deleted and cannot be re-metered",
+				from.UTC().Format(time.RFC3339), m, oldest.Format(time.RFC3339)))
+			return
+		}
+	}
+	res, err := h.st.Remeter(r.Context(), from, to)
+	if err != nil {
+		h.log.Error("remeter failed", slog.Any("err", err))
+		writeErr(w, http.StatusInternalServerError, errors.New("remeter failed"))
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"remetered": map[string]any{
+		"from":    from.UTC().Format(time.RFC3339),
+		"to":      to.UTC().Format(time.RFC3339),
+		"derived": res.Written,
+	}})
 }

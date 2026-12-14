@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added (composition-level showback: derivation, checker, alerts)
+
+- The derivation loop (`compositionShowback.derive`): hourly usage rows (source `ledger`) from the resource ledger, closed windows only, gated on
+  each tenant's `external` feed watermark (only heartbeats `ok` advance it), 72 hour lookback by default, deterministic record ids, only new or
+  changed windows written. Lifecycle metrics `composition.created` and `composition.active`, only where a price covers them.
+- `POST /v1/admin/remeter?from&to` (admin writers): re-derive a range, zero its stale derived windows, re-rate it.
+- The checker loop (`compositionShowback.checker`): log lines with the markers `showback.unattributed.nonzero` and `showback.feed.stale`; two chart
+  `Alert` objects (`compositionShowback.alert`) count them.
+- Env: `DERIVE_ENABLED`, `DERIVE_INTERVAL`, `DERIVE_GRACE`, `DERIVE_LOOKBACK`, `CHECKER_ENABLED`, `CHECKER_STALE_COMPUTE`, `CHECKER_STALE_EXTERNAL`,
+  `CHECKER_STALE_LLM`, `CHECKER_NEVER_AFTER`.
+
 ### Added (composition-level showback: the showback.krateo.io resources)
 
 - `compositionShowback.enabled` (new values block, off by default; the default render is unchanged): installs the CRDs `MeterDefinition` and

@@ -131,3 +131,42 @@ func TestUsageAcceptsCompositionFields(t *testing.T) {
 		t.Errorf("inserted %d", fb.inserted)
 	}
 }
+
+func TestRemeterIsAdminOnlyAndValidatesTheRange(t *testing.T) {
+	mux, fb := server(t, auth.ModeEnforce, tokens)
+	q := "/v1/admin/remeter?from=2026-12-01&to=2026-12-02"
+	if w := do(mux, "POST", q, "", ""); w.Code != 401 {
+		t.Errorf("no token: %d", w.Code)
+	}
+	for _, tok := range []string{"tc", "tm", "tlr", "tu"} {
+		if w := do(mux, "POST", q, tok, ""); w.Code != 403 {
+			t.Errorf("%s: %d", tok, w.Code)
+		}
+	}
+	if fb.remetered != 0 {
+		t.Fatal("a refused call remetered")
+	}
+	w := do(mux, "POST", q, "tr", "")
+	if w.Code != 202 || fb.remetered != 1 {
+		t.Fatalf("admin: %d %s", w.Code, w.Body)
+	}
+	var got struct {
+		Remetered struct {
+			From, To string
+			Derived  uint64
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Remetered.Derived != 7 || !strings.HasPrefix(got.Remetered.From, "2026-12-01") {
+		t.Errorf("%s (%v)", w.Body, err)
+	}
+	for _, bad := range []string{"/v1/admin/remeter", "/v1/admin/remeter?from=2026-12-01", "/v1/admin/remeter?from=x&to=2026-12-02", "/v1/admin/remeter?from=2026-12-02&to=2026-12-01"} {
+		if w := do(mux, "POST", bad, "tr", ""); w.Code != 400 {
+			t.Errorf("%s: %d", bad, w.Code)
+		}
+	}
+	// Beyond the raw retention it is refused, as rerate is.
+	fb.rawMonths = 1
+	if w := do(mux, "POST", "/v1/admin/remeter?from=2020-01-01&to=2020-01-02", "tr", ""); w.Code != 400 {
+		t.Errorf("older than the retention: %d", w.Code)
+	}
+}

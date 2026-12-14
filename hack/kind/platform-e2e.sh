@@ -283,7 +283,7 @@ waitFor 120 sh -c "[ \"\$(kubectl -n tenant-erin get $PAGE_KINDS -o name | wc -l
 
 step "9. Composition showback: the CRDs, the controllers, the Charge policies"
 helm upgrade showback "$S/showback" -n $NS -f "$S/values.yaml" --set-string priceList.load.revision=2 \
-  --set compositionShowback.enabled=true --set compositionShowback.charges.policies.enabled=true --wait --timeout 10m >"$S/up3.log" 2>&1 \
+  --set compositionShowback.enabled=true --set compositionShowback.charges.policies.enabled=true --set compositionShowback.alert.enabled=false --wait --timeout 10m >"$S/up3.log" 2>&1 \
   && pass "helm upgrade with compositionShowback and its Charge policies on" || { cat "$S/up3.log"; abort "upgrade with compositionShowback"; }
 for c in meterdefinitions pricelists charges; do k wait --for=condition=established "crd/$c.showback.krateo.io" --timeout=60s >/dev/null && pass "CRD $c established" || fail "CRD $c"; done
 expect "$(k get crd charges.showback.krateo.io -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}')" keep "the CRDs are kept on uninstall"

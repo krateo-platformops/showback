@@ -204,3 +204,86 @@ tests:
     template: templates/charges-kyverno-rbac.yaml
     asserts:
       - hasDocuments: {count: 0}
+
+  - it: switches the derivation and checker loops on in the service, with their settings
+    set: {compositionShowback.enabled: true, compositionShowback.derive.lookback: 48h, compositionShowback.checker.staleAfter.external: 20m}
+    template: templates/deployment.yaml
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: DERIVE_ENABLED, value: "true"}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: DERIVE_INTERVAL, value: 5m}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: DERIVE_GRACE, value: 2m}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: DERIVE_LOOKBACK, value: 48h}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: CHECKER_ENABLED, value: "true"}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: CHECKER_STALE_COMPUTE, value: 15m}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: CHECKER_STALE_EXTERNAL, value: 20m}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: CHECKER_STALE_LLM, value: 15m}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: CHECKER_NEVER_AFTER, value: 15m}}
+
+  - it: renders no Alert without compositionShowback
+    template: templates/composition-alerts.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: renders the two Alerts on the checker's markers
+    set: {compositionShowback.enabled: true}
+    template: templates/composition-alerts.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: Alert}
+        documentIndex: 0
+      - equal: {path: apiVersion, value: observability.krateo.io/v1alpha1}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: t-showback-unattributed}
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 0
+      - matchRegex: {path: spec.where, pattern: "ServiceName = 'showback' AND Body LIKE '%showback.unattributed.nonzero%'"}
+        documentIndex: 0
+      - equal: {path: spec.threshold, value: 1}
+        documentIndex: 0
+      - equal: {path: spec.thresholdType, value: above}
+        documentIndex: 0
+      - equal: {path: spec.interval, value: 1h}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: t-showback-feed-stale}
+        documentIndex: 1
+      - matchRegex: {path: spec.where, pattern: "ServiceName = 'showback' AND Body LIKE '%showback.feed.stale%'"}
+        documentIndex: 1
+      - equal: {path: spec.interval, value: 15m}
+        documentIndex: 1
+
+  - it: the Alerts follow their settings
+    set: {compositionShowback.enabled: true, compositionShowback.alert.serviceName: other, compositionShowback.alert.namespace: ops, compositionShowback.alert.stale.threshold: 3, compositionShowback.alert.unattributed.interval: 6h}
+    template: templates/composition-alerts.yaml
+    asserts:
+      - equal: {path: metadata.namespace, value: ops}
+        documentIndex: 1
+      - matchRegex: {path: spec.where, pattern: "ServiceName = 'other'"}
+        documentIndex: 1
+      - equal: {path: spec.threshold, value: 3}
+        documentIndex: 1
+      - equal: {path: spec.interval, value: 6h}
+        documentIndex: 0
+
+  - it: renders no Alert when they are turned off
+    set: {compositionShowback.enabled: true, compositionShowback.alert.enabled: false}
+    template: templates/composition-alerts.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: refuses a threshold of 0, which would fire on every evaluation
+    set: {compositionShowback.enabled: true, compositionShowback.alert.unattributed.threshold: 0}
+    template: templates/composition-alerts.yaml
+    asserts: [{failedTemplate: {}}]
+  - it: refuses an interval the alert provider does not take
+    set: {compositionShowback.enabled: true, compositionShowback.alert.stale.interval: 7m}
+    template: templates/composition-alerts.yaml
+    asserts: [{failedTemplate: {}}]
+  - it: the Alerts count the checker's lines, so they refuse to render without the checker
+    set: {compositionShowback.enabled: true, compositionShowback.checker.enabled: false}
+    template: templates/composition-alerts.yaml
+    asserts: [{failedTemplate: {}}]
+  - it: refuses a loop setting that is not a duration
+    set: {compositionShowback.enabled: true, compositionShowback.derive.lookback: forever}
+    template: templates/deployment.yaml
+    asserts: [{failedTemplate: {}}]

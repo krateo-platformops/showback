@@ -73,6 +73,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 | `GET` | `/v1/pricelists` | List price periods. |
 | `GET` | `/v1/showback` | Query rollups. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). |
 | `POST` | `/v1/admin/rerate` | Recompute a window (`from`, `to` required). |
+| `POST` | `/v1/admin/remeter` | Re-derive the ledger windows of a range (`from`, `to` required), then re-rate it. Admin writers only. See [Derivation](#derivation-and-the-checker). |
 | `POST` | `/v1/resources` | Post resource-ledger revisions (`{"revisions": [...]}`), source `ledger-reader`. See [Composition-level showback](#composition-level-showback). |
 | `GET` | `/v1/resources?tenant=<t>&open=true` | The open ledger rows of a tenant (`{"items": [...]}`), readable by the `ledger-reader` writer. |
 | `POST` | `/v1/observed` | Post observed denominators (`{"rows": [...]}`), source `ledger-reader`. |
@@ -156,6 +157,8 @@ auth:
 - `POST /v1/pricelists` and `POST /v1/admin/rerate` need `admin: true`.
 - `POST /v1/resources`, `GET /v1/resources`, `POST /v1/observed` and `POST /v1/heartbeat` need the source `ledger-reader` in the caller's `sources`
   (the rows carry no `source` of their own; showback stamps it).
+- The sources `ledger` (rows derived from the resource ledger) and `charge` (rows of a Charge) are written by showback itself: a writer entry
+  that lists them is refused at start (and by the chart's schema), so no HTTP caller can write them.
 - A caller not listed is `403` everywhere. An empty `writers` list refuses every write.
 
 `auth.mode` is `enforce` (default) or `off`. `off` switches authentication and authorization off
@@ -225,6 +228,34 @@ writer identity (source `ledger-reader`, normally the child reader of `cmp-usage
   `gateway` rows of the tenant (an observed row of tenant `*` is the gateway's total across tenants).
 
 Batches are bounded (20,000 rows), unknown fields are refused, and nothing is stored from a request that fails validation.
+
+### Derivation and the checker
+
+Two loops in the service (enabled by `compositionShowback.derive` and `.checker` in the chart; env `DERIVE_ENABLED`, `DERIVE_INTERVAL` (5m),
+`DERIVE_GRACE` (2m), `DERIVE_LOOKBACK` (72h), `CHECKER_ENABLED`, `CHECKER_STALE_COMPUTE`/`_EXTERNAL`/`_LLM` (15m/10m/15m), `CHECKER_NEVER_AFTER` (15m)):
+
+- **Derivation.** Every pass turns the ledger into ordinary usage rows, one per `(resource, metric, hour, class)`, for the closed hourly windows of
+  the lookback (source `ledger`, deterministic `record_id`, stamped with the composition tags). Quantity is the level over the hour:
+  `quantity x overlap seconds / 3600`, so a resource alive from 10:20 to 10:50 yields 0.5 for the 10:00 window, one created at 10:20 and still
+  alive yields 0.667 and then 1.0, and a class change at 10:30 yields two rows for the hour, each at its own class. A resource's intervals run from
+  `max(revision_start, started_at)` to the next revision's start or `ended_at`. **A window of a tenant is derived only when the tenant's
+  `external` feed watermark (`feed_state.last_observed_at`, advanced by heartbeats `ok` only) has passed its end by the grace**: a stalled feed derives nothing
+  (never a zero row) and its windows are back-filled when it resumes, within the lookback. A pass writes only windows that are new or whose
+  quantity changed, so the steady state writes the hour that just closed. The rows are rated by the rating view on insert.
+- **Lifecycle metrics.** `composition.created` (quantity 1 in the hour a composition started) and `composition.active` (level 1 while it is open) are
+  derived from the `composition` resources, **only where a price period covers them** (a price for the blueprint, or for `*`, class `""`): no price
+  row, no fee, and no tariff-gap row either.
+- **`POST /v1/admin/remeter?from&to`** (admin writers) re-derives the range with no lookback limit (after a ledger correction, or an outage longer
+  than the lookback), sets to zero the derived rows of a reachable window that no longer have a candidate (a corrected, earlier end), and re-rates
+  the range as `rerate` does. The two lifecycle metrics are not zeroed. It refuses a range older than the raw retention.
+- **Checker.** Every minute it logs `showback.feed.stale` for each feed with no heartbeat `ok` within its limit (a feed that never completed a
+  snapshot: `neverAfter` after it first reported), with the failure class the reader last reported (`unreachable`, `unauthorized`, `forbidden_kind`,
+  `no_credential`, `never_observed`, or `silent`); a stale feed logs at every check, once at the transition and every minute after. Every five minutes
+  it logs `showback.unattributed.nonzero` for each `(feed, tenant, metric, window)` of the closed windows of the last two hours whose observed and
+  attributed amounts differ by more than float noise (relative 1e-9; counts are exact), with both amounts.
+- **Alerts** (`compositionShowback.alert`, on by default with the block; needs the alert-provider CRDs): two `observability.krateo.io/v1alpha1`
+  `Alert` objects count those markers (`Body LIKE '%marker%'`, threshold at least 1 because the comparison is `>=`), in `alert.namespace` for the log
+  service `alert.serviceName`.
 
 ### In-child telemetry is showback only (`source = 'otel'`)
 

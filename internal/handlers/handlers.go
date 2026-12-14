@@ -33,6 +33,7 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 	mux.HandleFunc("GET /v1/pricelists", h.listPrices)
 	mux.HandleFunc("GET /v1/showback", h.queryShowback)
 	mux.HandleFunc("POST /v1/admin/rerate", h.rerate)
+	mux.HandleFunc("POST /v1/admin/remeter", h.remeter)
 	mux.HandleFunc("GET /v1/usage/sum", h.usageSum)
 
 	// Composition-level showback: the resource ledger, the observed denominators and the feed heartbeats.
@@ -57,6 +58,7 @@ type Backend interface {
 	OpenRevisions(ctx context.Context, tenant string) ([]store.ResourceRevision, error)
 	InsertObserved(ctx context.Context, rows []store.Observed, source string) error
 	RecordHeartbeat(ctx context.Context, h store.Heartbeat) error
+	Remeter(ctx context.Context, from, to time.Time) (store.DeriveResult, error)
 }
 
 type handler struct {
