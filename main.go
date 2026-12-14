@@ -282,6 +282,9 @@ func buildAuth(log *slog.Logger) (*auth.Authenticator, error) {
 			log.Warn("auth enforce with no writers: every write will be refused (403)")
 		}
 	}
+	for _, msg := range auth.SourceWarnings(writers) {
+		log.Warn(msg)
+	}
 	az, err := auth.New(mode, envStr("AUTH_AUDIENCE", "showback"), rev, writers, ttl)
 	if err != nil {
 		return nil, err

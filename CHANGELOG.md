@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added (startup warning for writer sources that look like typos)
+
+- At start, showback logs one warning per `auth.writers[].sources` entry that is not a built-in source name (`gateway`, `ledger-reader`, `ledger`,
+  `charge`, `host-meter`, `adapter`) but equals one once case and `-` `_` `.` and spaces are dropped, or is one edit away from it (`ledger_reader`,
+  `Ledger-Reader`, `gatewy`), naming the writer, the configured value and the likely name. Sources stay open (a third-party adapter names its own)
+  and nothing is refused: unrelated names such as `my-adapter` give no warning. The built-in list is `store.BuiltinSources()`; the reserved
+  sources of `auth.ReservedSources` now reuse the same constants.
+
 ### BREAKING (AI credit: one source, the credit state ConfigMap)
 
 - `portal.composition.aiCredit` (`allowances`, `defaultPlan`) is REMOVED, and with it the plan annotation logic (`llm.krateo.io/plan` of the tenant
