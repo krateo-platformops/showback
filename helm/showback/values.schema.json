@@ -6,6 +6,35 @@
   "required": [
     "clickhouse"
   ],
+  "$defs": {
+    "duration": {
+      "type": "string",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$",
+      "description": "A Go duration."
+    },
+    "alertWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "interval": {
+          "type": "string",
+          "enum": [
+            "5m",
+            "15m",
+            "30m",
+            "1h",
+            "6h",
+            "12h",
+            "1d"
+          ]
+        },
+        "threshold": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  },
   "properties": {
     "replicaCount": {
       "type": "integer",
@@ -155,9 +184,7 @@
           "minLength": 1
         },
         "resync": {
-          "type": "string",
-          "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$",
-          "description": "Go duration."
+          "$ref": "#/$defs/duration"
         },
         "crds": {
           "type": "object",
@@ -190,6 +217,74 @@
                 }
               },
               "description": "Platform admin groups. system:* groups and * are refused (the policy already admits system:masters)."
+            }
+          }
+        },
+        "derive": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "interval": {
+              "$ref": "#/$defs/duration"
+            },
+            "grace": {
+              "$ref": "#/$defs/duration"
+            },
+            "lookback": {
+              "$ref": "#/$defs/duration"
+            }
+          }
+        },
+        "checker": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "staleAfter": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "compute": {
+                  "$ref": "#/$defs/duration"
+                },
+                "external": {
+                  "$ref": "#/$defs/duration"
+                },
+                "llm": {
+                  "$ref": "#/$defs/duration"
+                }
+              }
+            },
+            "neverAfter": {
+              "$ref": "#/$defs/duration"
+            }
+          }
+        },
+        "alert": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "namespace": {
+              "type": "string",
+              "minLength": 1
+            },
+            "serviceName": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+            },
+            "unattributed": {
+              "$ref": "#/$defs/alertWindow"
+            },
+            "stale": {
+              "$ref": "#/$defs/alertWindow"
             }
           }
         },
@@ -272,7 +367,13 @@
                 "type": "array",
                 "items": {
                   "type": "string",
-                  "minLength": 1
+                  "minLength": 1,
+                  "not": {
+                    "enum": [
+                      "ledger",
+                      "charge"
+                    ]
+                  }
                 },
                 "uniqueItems": true
               },

@@ -71,6 +71,28 @@ spec:
               value: {{ .Values.compositionShowback.resync | quote }}
             - name: SHOWBACK_ORG
               value: {{ .Values.compositionShowback.org | quote }}
+            {{- with .Values.compositionShowback.derive }}
+            - name: DERIVE_ENABLED
+              value: {{ .enabled | quote }}
+            - name: DERIVE_INTERVAL
+              value: {{ .interval | quote }}
+            - name: DERIVE_GRACE
+              value: {{ .grace | quote }}
+            - name: DERIVE_LOOKBACK
+              value: {{ .lookback | quote }}
+            {{- end }}
+            {{- with .Values.compositionShowback.checker }}
+            - name: CHECKER_ENABLED
+              value: {{ .enabled | quote }}
+            - name: CHECKER_STALE_COMPUTE
+              value: {{ .staleAfter.compute | quote }}
+            - name: CHECKER_STALE_EXTERNAL
+              value: {{ .staleAfter.external | quote }}
+            - name: CHECKER_STALE_LLM
+              value: {{ .staleAfter.llm | quote }}
+            - name: CHECKER_NEVER_AFTER
+              value: {{ .neverAfter | quote }}
+            {{- end }}
             {{- end }}
             - name: PORT
               value: "8080"

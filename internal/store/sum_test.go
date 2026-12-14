@@ -192,11 +192,24 @@ func TestGrants_Lifecycle(t *testing.T) {
 		if err := st.InsertObserved(ctx, []Observed{{Feed: FeedExternal, Tenant: "acme", Metric: "repo.count", WindowStart: ws, WindowEnd: ws.Add(time.Hour), Quantity: 1, Unit: "repo"}}, SourceLedgerReader); err != nil {
 			t.Fatalf("insert observed: %v", err)
 		}
-		if err := st.RecordHeartbeat(ctx, Heartbeat{Feed: FeedExternal, Tenant: "acme", ObservedAt: ws, Status: HeartbeatOK}); err != nil {
+		if err := st.RecordHeartbeat(ctx, Heartbeat{Feed: FeedExternal, Tenant: "acme", ObservedAt: ws.Add(2 * time.Hour), Status: HeartbeatOK}); err != nil {
 			t.Fatalf("heartbeat: %v", err)
 		}
 		if n := scalar(t, st, "SELECT count() FROM "+db+".unattributed"); n != "1" {
 			t.Errorf("unattributed view rows: %s", n)
+		}
+		// The derivation and the remeter (INSERT ... SELECT over the ledger, dictGet, rerate) and the checker's read.
+		if _, err := st.Derive(ctx, DeriveParams{From: ws, To: ws.Add(2 * time.Hour), Grace: time.Minute}); err != nil {
+			t.Fatalf("derive: %v", err)
+		}
+		if _, err := st.Remeter(ctx, ws, ws.Add(2*time.Hour)); err != nil {
+			t.Fatalf("remeter: %v", err)
+		}
+		if _, err := st.Unattributed(ctx, ws.Add(-time.Hour), ws.Add(time.Hour)); err != nil {
+			t.Fatalf("unattributed: %v", err)
+		}
+		if n := scalar(t, st, "SELECT count() FROM "+db+".usage_records FINAL WHERE source = 'ledger'"); n != "1" {
+			t.Errorf("the hour the resource was alive was not derived: %s", n)
 		}
 	}
 

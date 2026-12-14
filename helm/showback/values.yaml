@@ -222,6 +222,39 @@ compositionShowback:
     # tenant), and that the Charge admission policy lets through. system:masters is always allowed by the policy. [] binds nobody.
     groups:
       - admins
+  # The derivation loop: turns the resource ledger into hourly usage rows (closed windows only, gated on each tenant's feed watermark, so a
+  # stalled feed is never read as zero). Needs the usage collector's child reader (or any ledger-reader writer) to have something to derive.
+  derive:
+    enabled: true
+    interval: 5m
+    # How far past a window's end the feed's watermark must be before the window is derived.
+    grace: 2m
+    # How far back every pass re-derives. An outage longer than this needs POST /v1/admin/remeter.
+    lookback: 72h
+  # The checker loop: logs a line with the marker showback.unattributed.nonzero for observed usage that was not attributed (every 5m, over
+  # the closed windows of the last 2h), and showback.feed.stale for a feed that has gone quiet (every minute while it lasts).
+  checker:
+    enabled: true
+    # How long without a heartbeat `ok` makes a feed stale: three of its windows.
+    staleAfter:
+      compute: 15m
+      external: 10m
+      llm: 15m
+    # How long a feed that never completed a snapshot may exist before it is stale.
+    neverAfter: 15m
+  # The platform Alerts (alert-provider, observability.krateo.io/v1alpha1; the CRDs must exist) on the two markers. They count the checker's lines.
+  alert:
+    enabled: true
+    namespace: krateo-system
+    # The ServiceName the platform's log pipeline gives showback's log rows.
+    serviceName: showback
+    unattributed:
+      interval: 1h
+      # Lines per interval. At least 1 (the alert fires at ">= threshold", so 0 would fire on every evaluation).
+      threshold: 1
+    stale:
+      interval: 15m
+      threshold: 1
   charges:
     # Kyverno policies on Charges (policies.kyverno.io/v1 ValidatingPolicy, MutatingPolicy and GeneratingPolicy must be served, or the
     # render fails): only admins write a Charge, the creator is stamped from the request into showback.krateo.io/created-by (never

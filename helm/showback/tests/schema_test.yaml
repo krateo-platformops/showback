@@ -44,3 +44,9 @@ tests:
   - it: refuses a resync that is not a duration
     set: {compositionShowback.resync: soon}
     asserts: [{failedTemplate: {}}]
+  - it: refuses a source showback writes itself
+    set: {auth.writers: [{user: "system:serviceaccount:a:b", sources: [ledger]}]}
+    asserts: [{failedTemplate: {}}]
+  - it: refuses the charge source
+    set: {auth.writers: [{user: "system:serviceaccount:a:b", sources: [charge]}]}
+    asserts: [{failedTemplate: {}}]

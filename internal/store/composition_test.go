@@ -422,6 +422,21 @@ func TestUnattributedView(t *testing.T) {
 	if got != want {
 		t.Errorf("unattributed\n got %s\nwant %s", got, want)
 	}
+	// The checker's read: the closed windows in range with a difference above noise (the matching llm row of acme is not one).
+	rows, err := st.Unattributed(ctx, w0.Add(-time.Hour), w0.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, r := range rows {
+		lines = append(lines, fmt.Sprintf("%s:%s:%.2f", r.Feed, r.Tenant, r.Unattributed))
+	}
+	if got := strings.Join(lines, " "); got != "compute:acme:3.00 external:acme:2.00 llm:*:0.25 llm:globex:0.50" {
+		t.Errorf("non-zero lines: %s", got)
+	}
+	if rows, _ := st.Unattributed(ctx, w0.Add(2*time.Hour), w0.Add(3*time.Hour)); len(rows) != 0 {
+		t.Errorf("a range with no window: %+v", rows)
+	}
 }
 
 // The llm_cost_usd rows of an estate from before composition-level showback keep their record ids, their shape and their sum through

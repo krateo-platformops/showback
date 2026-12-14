@@ -22,7 +22,9 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/krateo-platformops/showback/internal/auth"
+	"github.com/krateo-platformops/showback/internal/checker"
 	"github.com/krateo-platformops/showback/internal/controllers"
+	"github.com/krateo-platformops/showback/internal/derive"
 	"github.com/krateo-platformops/showback/internal/handlers"
 	"github.com/krateo-platformops/showback/internal/store"
 )
@@ -59,6 +61,13 @@ func main() {
 		}
 	} else {
 		cfg.ZeroPriceTenants = store.DefaultZeroPriceTenants
+	}
+
+	if g, err := envDuration("DERIVE_GRACE", 0); err != nil {
+		log.Error("DERIVE_GRACE", slog.Any("err", err))
+		os.Exit(1)
+	} else {
+		cfg.DeriveGrace = g
 	}
 
 	st, err := store.Open(cfg, log)
@@ -129,6 +138,40 @@ func main() {
 		}()
 	}
 
+	// Composition-level showback loops: the derivation of ledger windows into usage rows, and the checker that logs the markers the chart's
+	// Alerts count. Off unless the chart enables them.
+	if envBool("DERIVE_ENABLED", false) {
+		dc := derive.Config{Log: log}
+		var err error
+		if dc.Interval, err = envDuration("DERIVE_INTERVAL", 5*time.Minute); err == nil {
+			if dc.Grace, err = envDuration("DERIVE_GRACE", store.DefaultDeriveGrace); err == nil {
+				dc.Lookback, err = envDuration("DERIVE_LOOKBACK", 72*time.Hour)
+			}
+		}
+		if err != nil {
+			log.Error("derivation settings", slog.Any("err", err))
+			os.Exit(1)
+		}
+		go derive.Run(ctx, st, dc)
+	}
+	if envBool("CHECKER_ENABLED", false) {
+		cc := checker.Config{Log: log, StaleAfter: map[string]time.Duration{}}
+		var err error
+		for env, feed := range map[string]string{"CHECKER_STALE_COMPUTE": store.FeedCompute, "CHECKER_STALE_EXTERNAL": store.FeedExternal, "CHECKER_STALE_LLM": store.FeedLLM} {
+			if err == nil {
+				cc.StaleAfter[feed], err = envDuration(env, 0)
+			}
+		}
+		if err == nil {
+			cc.NeverAfter, err = envDuration("CHECKER_NEVER_AFTER", 0)
+		}
+		if err != nil {
+			log.Error("checker settings", slog.Any("err", err))
+			os.Exit(1)
+		}
+		go checker.Run(ctx, st, cc)
+	}
+
 	log.Info("showback listening", slog.String("addr", srv.Addr), slog.String("database", cfg.Database))
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("server failed", slog.Any("err", err))
@@ -141,6 +184,19 @@ func envStr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// envDuration reads a Go duration; unset gives def.
+func envDuration(key string, def time.Duration) (time.Duration, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("%s must be a duration: %q", key, v)
+	}
+	return d, nil
 }
 
 func envBool(key string, def bool) bool {

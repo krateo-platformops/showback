@@ -16,16 +16,16 @@ import (
 )
 
 type fakeBackend struct {
-	inserted, upserted, rerated int
-	sums                        []store.SumParams
-	rawMonths                   int
-	sumErr                      error
-	revisions                   []store.ResourceRevision
-	revisionSource              string
-	observed                    []store.Observed
-	heartbeats                  []store.Heartbeat
-	open                        []store.ResourceRevision
-	openTenant                  string
+	inserted, upserted, rerated, remetered int
+	sums                                   []store.SumParams
+	rawMonths                              int
+	sumErr                                 error
+	revisions                              []store.ResourceRevision
+	revisionSource                         string
+	observed                               []store.Observed
+	heartbeats                             []store.Heartbeat
+	open                                   []store.ResourceRevision
+	openTenant                             string
 }
 
 func (f *fakeBackend) Ping(context.Context) error { return nil }
@@ -48,6 +48,10 @@ func (f *fakeBackend) UsageSum(_ context.Context, p store.SumParams) (store.SumR
 	return store.SumResult{Tenant: p.Tenant, Metric: p.Metric, Source: p.Source, From: p.From, To: p.To, Quantity: 1.5, Unit: "usd", Records: 3}, f.sumErr
 }
 
+func (f *fakeBackend) Remeter(context.Context, time.Time, time.Time) (store.DeriveResult, error) {
+	f.remetered++
+	return store.DeriveResult{Written: 7}, nil
+}
 func (f *fakeBackend) InsertRevisions(_ context.Context, r []store.ResourceRevision, source string) error {
 	f.revisions, f.revisionSource = append(f.revisions, r...), source
 	return nil

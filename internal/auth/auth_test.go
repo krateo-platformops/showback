@@ -169,3 +169,16 @@ func TestReaders(t *testing.T) {
 		}
 	}
 }
+
+// The sources showback writes itself cannot be granted to an HTTP writer.
+func TestReservedSourcesCannotBeGranted(t *testing.T) {
+	for _, src := range []string{"ledger", "charge"} {
+		_, err := New(ModeOff, "showback", nil, []Writer{{User: "u", Sources: []string{"host-meter", src}}}, 0)
+		if err == nil {
+			t.Errorf("source %q was accepted", src)
+		}
+	}
+	if _, err := New(ModeOff, "showback", nil, []Writer{{User: "u", Sources: []string{"host-meter", "ledger-reader", "gateway"}}}, 0); err != nil {
+		t.Errorf("an ordinary list: %v", err)
+	}
+}
