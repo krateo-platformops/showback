@@ -20,6 +20,12 @@ type fakeBackend struct {
 	sums                        []store.SumParams
 	rawMonths                   int
 	sumErr                      error
+	revisions                   []store.ResourceRevision
+	revisionSource              string
+	observed                    []store.Observed
+	heartbeats                  []store.Heartbeat
+	open                        []store.ResourceRevision
+	openTenant                  string
 }
 
 func (f *fakeBackend) Ping(context.Context) error { return nil }
@@ -40,6 +46,23 @@ func (f *fakeBackend) Rerate(context.Context, time.Time, time.Time) error { f.re
 func (f *fakeBackend) UsageSum(_ context.Context, p store.SumParams) (store.SumResult, error) {
 	f.sums = append(f.sums, p)
 	return store.SumResult{Tenant: p.Tenant, Metric: p.Metric, Source: p.Source, From: p.From, To: p.To, Quantity: 1.5, Unit: "usd", Records: 3}, f.sumErr
+}
+
+func (f *fakeBackend) InsertRevisions(_ context.Context, r []store.ResourceRevision, source string) error {
+	f.revisions, f.revisionSource = append(f.revisions, r...), source
+	return nil
+}
+func (f *fakeBackend) OpenRevisions(_ context.Context, tenant string) ([]store.ResourceRevision, error) {
+	f.openTenant = tenant
+	return f.open, nil
+}
+func (f *fakeBackend) InsertObserved(_ context.Context, r []store.Observed, _ string) error {
+	f.observed = append(f.observed, r...)
+	return nil
+}
+func (f *fakeBackend) RecordHeartbeat(_ context.Context, h store.Heartbeat) error {
+	f.heartbeats = append(f.heartbeats, h)
+	return nil
 }
 
 type reviewer map[string]string
@@ -79,6 +102,7 @@ func server(t *testing.T, mode auth.Mode, rv auth.Reviewer) (*http.ServeMux, *fa
 		{User: "collector", Sources: []string{"cmp-usage-collector"}},
 		{User: "meter", Sources: []string{"host-meter", "other"}},
 		{User: "legacy", Sources: []string{"adapter"}},
+		{User: "reader", Sources: []string{"ledger-reader"}},
 		{User: "root", Admin: true},
 	}, 0)
 	if err != nil {
@@ -106,7 +130,7 @@ func do(mux *http.ServeMux, method, path, token, body string) *httptest.Response
 	return w
 }
 
-var tokens = reviewer{"treaper": "reaper", "tanalyst": "analyst", "tc": "collector", "tm": "meter", "tl": "legacy", "tr": "root", "tu": "stranger"}
+var tokens = reviewer{"treaper": "reaper", "tanalyst": "analyst", "tc": "collector", "tm": "meter", "tl": "legacy", "tr": "root", "tu": "stranger", "tlr": "reader"}
 
 func TestNoTokenOrBadTokenIs401OnEveryWriteEndpoint(t *testing.T) {
 	mux, fb := server(t, auth.ModeEnforce, tokens)

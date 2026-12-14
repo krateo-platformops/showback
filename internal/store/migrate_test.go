@@ -43,12 +43,18 @@ func applyLegacy(t *testing.T, st *Store) { applyLegacyAs(t, st, "", "") }
 // cannot read price_periods until the new start-up recreates it, but a test has to insert rows
 // (rated through that dictionary) before it does.
 func applyLegacyAs(t *testing.T, st *Store, user, pass string) {
+	applySnapshotAs(t, st, "legacy", user, pass)
+}
+
+// applySnapshotAs creates the schema of a frozen snapshot, testdata/<dir>: "legacy" is the pre-rename DDL, "pre-composition" the DDL
+// of before composition-level showback (migration 017).
+func applySnapshotAs(t *testing.T, st *Store, dir, user, pass string) {
 	t.Helper()
 	ctx := context.Background()
 	if err := st.conn.Exec(ctx, "CREATE DATABASE "+st.db); err != nil {
 		t.Fatal(err)
 	}
-	files, _ := filepath.Glob("testdata/legacy/*.sql")
+	files, _ := filepath.Glob("testdata/" + dir + "/*.sql")
 	sort.Strings(files)
 	for _, f := range files {
 		raw, err := os.ReadFile(f)
@@ -197,7 +203,7 @@ func TestMigrate_EstateWithRows(t *testing.T) {
 		if !strings.Contains(sk, "blueprint") {
 			t.Errorf("%s sorting key %q lacks blueprint", tb, sk)
 		}
-		if tb == "price_list" && sk != "blueprint, metric, valid_from" {
+		if tb == "price_list" && sk != "blueprint, metric, class, valid_from" {
 			t.Errorf("price_list sorting key %q", sk)
 		}
 		if scalar(t, st, fmt.Sprintf("SELECT count() FROM system.tables WHERE database='%s' AND name='%s%s'", st.db, tb, stageSuffix)) != "0" {

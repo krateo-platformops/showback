@@ -30,7 +30,11 @@ CREATE TABLE IF NOT EXISTS {{database}}.showback_records
     window_start  DateTime64(3, 'UTC'),
     window_end    DateTime64(3, 'UTC'),
     tags          Map(LowCardinality(String), String),
-    rated_at      DateTime64(3, 'UTC')
+    rated_at      DateTime64(3, 'UTC'),
+    -- Composition-level showback (see ddl/001): copied from the usage row by the rating view.
+    composition_id    String DEFAULT '',
+    blueprint_version LowCardinality(String) DEFAULT '',
+    class             LowCardinality(String) DEFAULT ''
 )
 ENGINE = ReplacingMergeTree(rated_at)
 PARTITION BY toYYYYMM(window_start)

@@ -20,13 +20,14 @@ CREATE OR REPLACE DICTIONARY {{database}}.price_dict
 (
     blueprint     String,
     metric        String,
+    class         String,
     price_list_id String DEFAULT '',
     unit_price    Float64 DEFAULT 0,
     currency      String DEFAULT '',
     valid_from    DateTime,
     valid_to_incl DateTime
 )
-PRIMARY KEY blueprint, metric
+PRIMARY KEY blueprint, metric, class
 SOURCE(CLICKHOUSE(DB '{{database}}' TABLE 'price_periods'{{source_auth}}))
 LIFETIME(MIN 30 MAX 90)
 LAYOUT(COMPLEX_KEY_RANGE_HASHED(RANGE_LOOKUP_STRATEGY 'max'))

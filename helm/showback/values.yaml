@@ -52,6 +52,8 @@ auth:
   #     sources: [<usage source>, ...]   # every record's `source` must be in this list;
   #                                      # a record without `source` counts as "adapter"
   #     admin: false                     # true: may POST /v1/pricelists and /v1/admin/rerate
+  #     # The child reader of composition-level showback needs `ledger-reader` (POST /v1/resources, /v1/observed, /v1/heartbeat,
+  #     # GET /v1/resources) next to `host-meter` (compute rows), e.g. sources: [host-meter, cmp-usage-collector, ledger-reader]
   writers: []
   # Who may read raw usage (GET /v1/usage/sum): user -> the metrics it may sum ("*" = any).
   # Anyone not listed gets 403 (401 without a valid token). The other reads are not covered.

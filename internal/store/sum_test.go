@@ -178,6 +178,26 @@ func TestGrants_Lifecycle(t *testing.T) {
 		if err != nil || sum.Quantity != 0.75 || sum.Records != 1 {
 			t.Errorf("sum: %v %+v", err, sum)
 		}
+		// The composition ledger: revisions, observed rows, heartbeats, the open read and the unattributed view.
+		rev := ResourceRevision{Tenant: "acme", CompositionID: "c1", ResourceID: "r1", Type: TypeManagedResource, Blueprint: "b", Metric: "repo.count", Quantity: 1, Unit: "repo", StartedAt: ws, RevisionStart: ws}
+		if err := rev.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.InsertRevisions(ctx, []ResourceRevision{rev}, SourceLedgerReader); err != nil {
+			t.Fatalf("insert revisions: %v", err)
+		}
+		if open, err := st.OpenRevisions(ctx, "acme"); err != nil || len(open) != 1 {
+			t.Fatalf("open revisions: %v %v", err, open)
+		}
+		if err := st.InsertObserved(ctx, []Observed{{Feed: FeedExternal, Tenant: "acme", Metric: "repo.count", WindowStart: ws, WindowEnd: ws.Add(time.Hour), Quantity: 1, Unit: "repo"}}, SourceLedgerReader); err != nil {
+			t.Fatalf("insert observed: %v", err)
+		}
+		if err := st.RecordHeartbeat(ctx, Heartbeat{Feed: FeedExternal, Tenant: "acme", ObservedAt: ws, Status: HeartbeatOK}); err != nil {
+			t.Fatalf("heartbeat: %v", err)
+		}
+		if n := scalar(t, st, "SELECT count() FROM "+db+".unattributed"); n != "1" {
+			t.Errorf("unattributed view rows: %s", n)
+		}
 	}
 
 	t.Run("first start", func(t *testing.T) {
@@ -204,6 +224,23 @@ func TestGrants_Lifecycle(t *testing.T) {
 		}
 		if n := scalar(t, admin, "SELECT count() FROM "+db+".usage_records FINAL WHERE blueprint = 'compute'"); n != "1" {
 			t.Errorf("the legacy row did not survive: %s", n)
+		}
+		exercise(t, app)
+	})
+
+	t.Run("pre-composition estate", func(t *testing.T) {
+		dropDB()
+		applySnapshotAs(t, admin, "pre-composition", adminU, adminP)
+		exec(t, admin, fmt.Sprintf(`INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source) VALUES
+			('old2','o','legacy','compute','r1','cpu',1,'u','2026-01-10 10:00:00','2026-01-10 11:00:00',{},'adapter')`, db))
+		exec(t, admin, fmt.Sprintf(`INSERT INTO %s.price_list (price_list_id, blueprint, metric, unit, unit_price, currency, valid_from, valid_to) VALUES
+			('p0','compute','cpu','u',1,'EUR','2026-01-01 00:00:00', toDateTime('2106-02-07 06:28:15','UTC'))`, db))
+		app := openAs(t, db, appU, appP)
+		if err := app.Migrate(ctx); err != nil {
+			t.Fatalf("migrate a pre-composition estate (017: ALTER ADD COLUMN, price_list rebuild, rating view): %v", err)
+		}
+		if n := scalar(t, admin, "SELECT count() FROM "+db+".usage_records FINAL WHERE blueprint = 'compute'"); n != "1" {
+			t.Errorf("the old row did not survive: %s", n)
 		}
 		exercise(t, app)
 	})

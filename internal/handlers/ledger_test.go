@@ -1,0 +1,133 @@
+package handlers
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/krateo-platformops/showback/internal/auth"
+	"github.com/krateo-platformops/showback/internal/store"
+)
+
+const revision = `{"tenant":"acme","composition_id":"c1","resource_id":"r1","type":"managed-resource","blueprint":"web-app","blueprint_version":"0.1.0",` +
+	`"metric":"repo.count","attributes":{"name":"x"},"quantity":1,"unit":"repo","started_at":"2026-12-01T10:20:00Z","revision_start":"2026-12-01T10:20:00Z",` +
+	`"ended_at":null,"ended_estimated":false}`
+
+func TestLedgerWritesNeedTheLedgerReaderSource(t *testing.T) {
+	mux, fb := server(t, auth.ModeEnforce, tokens)
+	posts := []struct{ path, body string }{
+		{"/v1/resources", `{"revisions":[` + revision + `]}`},
+		{"/v1/observed", `{"rows":[{"feed":"compute","tenant":"acme","metric":"compute.cpu","window_start":"2026-12-01T10:00:00Z","window_end":"2026-12-01T10:05:00Z","quantity":2,"unit":"core"}]}`},
+		{"/v1/heartbeat", `{"feed":"compute","tenant":"acme","observed_at":"2026-12-01T10:05:00Z","status":"ok"}`},
+	}
+	for _, p := range posts {
+		if w := do(mux, "POST", p.path, "", p.body); w.Code != 401 {
+			t.Errorf("%s without a token: %d", p.path, w.Code)
+		}
+		// A writer of another source, an admin without the source, and a stranger are refused.
+		for _, tok := range []string{"tc", "tm", "tr", "tu"} {
+			if w := do(mux, "POST", p.path, tok, p.body); w.Code != 403 {
+				t.Errorf("%s as %s: %d", p.path, tok, w.Code)
+			}
+		}
+		if w := do(mux, "POST", p.path, "tlr", p.body); w.Code != 202 {
+			t.Errorf("%s as the ledger reader: %d %s", p.path, w.Code, w.Body)
+		}
+	}
+	if len(fb.revisions) != 1 || fb.revisionSource != "ledger-reader" || len(fb.observed) != 1 || len(fb.heartbeats) != 1 {
+		t.Errorf("stored %d revisions (%s), %d observed, %d heartbeats", len(fb.revisions), fb.revisionSource, len(fb.observed), len(fb.heartbeats))
+	}
+	if r := fb.revisions[0]; r.Org != "default" || r.CompositionID != "c1" || r.EndedAt != nil || r.Attributes["name"] != "x" {
+		t.Errorf("revision %+v", r)
+	}
+}
+
+func TestLedgerPayloadsAreStrict(t *testing.T) {
+	mux, fb := server(t, auth.ModeEnforce, tokens)
+	bad := map[string]struct{ path, body string }{
+		"unknown field":        {"/v1/resources", `{"revisions":[` + strings.Replace(revision, `"unit":"repo"`, `"unit":"repo","extra":1`, 1) + `]}`},
+		"unknown wrapper key":  {"/v1/resources", `{"revisions":[` + revision + `],"x":1}`},
+		"empty":                {"/v1/resources", `{"revisions":[]}`},
+		"bad type":             {"/v1/resources", `{"revisions":[` + strings.Replace(revision, `"managed-resource"`, `"vm"`, 1) + `]}`},
+		"composition metric":   {"/v1/resources", `{"revisions":[` + strings.Replace(revision, `"type":"managed-resource"`, `"type":"composition"`, 1) + `]}`},
+		"no start":             {"/v1/resources", `{"revisions":[` + strings.Replace(revision, `"started_at":"2026-12-01T10:20:00Z",`, ``, 1) + `]}`},
+		"end before start":     {"/v1/resources", `{"revisions":[` + strings.Replace(revision, `"ended_at":null`, `"ended_at":"2026-12-01T10:00:00Z"`, 1) + `]}`},
+		"negative quantity":    {"/v1/resources", `{"revisions":[` + strings.Replace(revision, `"quantity":1`, `"quantity":-1`, 1) + `]}`},
+		"observed bad feed":    {"/v1/observed", `{"rows":[{"feed":"x","tenant":"a","metric":"m","window_start":"2026-12-01T10:00:00Z","window_end":"2026-12-01T10:05:00Z","quantity":1,"unit":"u"}]}`},
+		"observed empty win":   {"/v1/observed", `{"rows":[{"feed":"llm","tenant":"a","metric":"m","window_start":"2026-12-01T10:00:00Z","window_end":"2026-12-01T10:00:00Z","quantity":1,"unit":"u"}]}`},
+		"heartbeat bad status": {"/v1/heartbeat", `{"feed":"compute","tenant":"a","observed_at":"2026-12-01T10:05:00Z","status":"fine"}`},
+		"heartbeat no time":    {"/v1/heartbeat", `{"feed":"compute","tenant":"a","status":"ok"}`},
+		"heartbeat unknown":    {"/v1/heartbeat", `{"feed":"compute","tenant":"a","observed_at":"2026-12-01T10:05:00Z","status":"ok","x":1}`},
+		"trailing content":     {"/v1/heartbeat", `{"feed":"compute","tenant":"a","observed_at":"2026-12-01T10:05:00Z","status":"ok"} {}`},
+	}
+	for name, c := range bad {
+		if w := do(mux, "POST", c.path, "tlr", c.body); w.Code != 400 {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if len(fb.revisions)+len(fb.observed)+len(fb.heartbeats) != 0 {
+		t.Error("a refused payload reached the store")
+	}
+}
+
+func TestHeartbeatStatuses(t *testing.T) {
+	mux, fb := server(t, auth.ModeEnforce, tokens)
+	for _, st := range []string{"ok", "unreachable", "unauthorized", "forbidden_kind", "no_credential", "never_observed"} {
+		body := `{"feed":"external","tenant":"acme","observed_at":"2026-12-01T10:05:00Z","status":"` + st + `","detail":"d"}`
+		if w := do(mux, "POST", "/v1/heartbeat", "tlr", body); w.Code != 202 {
+			t.Errorf("%s: %d %s", st, w.Code, w.Body)
+		}
+	}
+	if len(fb.heartbeats) != 6 || fb.heartbeats[1].Detail != "d" {
+		t.Errorf("%+v", fb.heartbeats)
+	}
+}
+
+func TestOpenResources(t *testing.T) {
+	mux, fb := server(t, auth.ModeEnforce, tokens)
+	fb.open = []store.ResourceRevision{{Tenant: "acme", ResourceID: "r1", Type: "managed-resource", Metric: "repo.count"}}
+	q := "/v1/resources?tenant=acme&open=true"
+	if w := do(mux, "GET", q, "", ""); w.Code != 401 {
+		t.Errorf("no token: %d", w.Code)
+	}
+	if w := do(mux, "GET", q, "tc", ""); w.Code != 403 {
+		t.Errorf("another writer: %d", w.Code)
+	}
+	w := do(mux, "GET", q, "tlr", "")
+	if w.Code != 200 || fb.openTenant != "acme" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var got struct{ Items []store.ResourceRevision }
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Items) != 1 || got.Items[0].ResourceID != "r1" {
+		t.Errorf("%s (%v)", w.Body, err)
+	}
+	for _, bad := range []string{"/v1/resources?open=true", "/v1/resources?tenant=acme", "/v1/resources?tenant=acme&open=false", "/v1/resources?tenant=acme&open=true&x=1"} {
+		if w := do(mux, "GET", bad, "tlr", ""); w.Code != 400 {
+			t.Errorf("%s: %d", bad, w.Code)
+		}
+	}
+}
+
+// The usage endpoint accepts the three new optional fields (both spellings) and still refuses anything else.
+func TestUsageAcceptsCompositionFields(t *testing.T) {
+	mux, fb := server(t, auth.ModeEnforce, tokens)
+	ok := strings.TrimSuffix(rec, "}") + `,"source":"host-meter","composition_id":"c1","blueprint_version":"0.1.0","class":"large"}`
+	if w := do(mux, "POST", "/v1/usage", "tm", ok); w.Code != 202 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	camel := strings.TrimSuffix(rec, "}") + `,"source":"host-meter","compositionId":"c1","blueprintVersion":"0.1.0"}`
+	if w := do(mux, "POST", "/v1/usage", "tm", camel); w.Code != 202 {
+		t.Fatalf("camel: %d %s", w.Code, w.Body)
+	}
+	both := strings.TrimSuffix(rec, "}") + `,"source":"host-meter","compositionId":"c1","composition_id":"c1"}`
+	if w := do(mux, "POST", "/v1/usage", "tm", both); w.Code != 400 {
+		t.Errorf("both spellings: %d", w.Code)
+	}
+	typo := strings.TrimSuffix(rec, "}") + `,"source":"host-meter","composition":"c1"}`
+	if w := do(mux, "POST", "/v1/usage", "tm", typo); w.Code != 400 {
+		t.Errorf("misspelt field: %d", w.Code)
+	}
+	if fb.inserted != 2 {
+		t.Errorf("inserted %d", fb.inserted)
+	}
+}

@@ -14,7 +14,12 @@ CREATE TABLE IF NOT EXISTS {{database}}.usage_records
     window_end   DateTime64(3, 'UTC'),
     tags         Map(LowCardinality(String), String),
     source       LowCardinality(String) DEFAULT 'adapter',
-    ingested_at  DateTime64(3, 'UTC') DEFAULT now64(3)
+    ingested_at  DateTime64(3, 'UTC') DEFAULT now64(3),
+    -- Composition-level showback (migration 017 adds these to an existing table, appended last: so a new and a migrated table are identical).
+    -- Not in the sorting key. '' = not attributed to a composition / no class; rows from before read ''.
+    composition_id    String DEFAULT '',
+    blueprint_version LowCardinality(String) DEFAULT '',
+    class             LowCardinality(String) DEFAULT ''
 )
 ENGINE = ReplacingMergeTree(ingested_at)
 PARTITION BY toYYYYMM(window_start)
