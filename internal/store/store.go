@@ -497,3 +497,106 @@ func (s *Store) UsageSum(ctx context.Context, p SumParams) (SumResult, error) {
 	}
 	return res, nil
 }
+
+// ClosePriceList closes, at the given instant, every period of the price list with this id that is valid at that instant. History is never
+// deleted: a closed period keeps rating the windows it covered. The dictionary is reloaded when anything changed.
+func (s *Store) ClosePriceList(ctx context.Context, id string, at time.Time) error {
+	rows, err := s.conn.Query(ctx, fmt.Sprintf(
+		`SELECT blueprint, metric, class, valid_from
+		   FROM %s.price_list FINAL
+		  WHERE price_list_id = ? AND valid_from < ? AND valid_to > ?`, s.db), id, at.UTC(), at.UTC())
+	if err != nil {
+		return err
+	}
+	var periods []PriceEntry
+	for rows.Next() {
+		p := PriceEntry{PriceListID: id}
+		if err := rows.Scan(&p.Blueprint, &p.Metric, &p.Class, &p.ValidFrom); err != nil {
+			rows.Close()
+			return err
+		}
+		periods = append(periods, p)
+	}
+	rows.Close()
+	return s.ClosePeriods(ctx, periods, at)
+}
+
+// ClosePeriods closes, at the given instant, the periods named by (blueprint, metric, class, validFrom) that are valid at that instant
+// (a period that starts at or after it is not touched). The same key is re-inserted with a valid_to, the idiom of a price change.
+func (s *Store) ClosePeriods(ctx context.Context, periods []PriceEntry, at time.Time) error {
+	if len(periods) == 0 {
+		return nil
+	}
+	batch, err := s.conn.PrepareBatch(ctx, fmt.Sprintf(
+		"INSERT INTO %s.price_list (price_list_id, blueprint, metric, class, unit, unit_price, currency, valid_from, valid_to)", s.db))
+	if err != nil {
+		return err
+	}
+	n := 0
+	for _, p := range periods {
+		if !p.ValidFrom.Before(at) {
+			continue
+		}
+		cur, err := s.conn.Query(ctx, fmt.Sprintf(
+			`SELECT price_list_id, unit, toFloat64(unit_price), currency
+			   FROM %s.price_list FINAL
+			  WHERE blueprint = ? AND metric = ? AND class = ? AND valid_from = ? AND valid_to > ?`, s.db),
+			p.Blueprint, p.Metric, p.Class, p.ValidFrom.UTC(), at.UTC())
+		if err != nil {
+			return err
+		}
+		for cur.Next() {
+			var id, unit, currency string
+			var price float64
+			if err := cur.Scan(&id, &unit, &price, &currency); err != nil {
+				cur.Close()
+				return err
+			}
+			if err := batch.Append(id, p.Blueprint, p.Metric, p.Class, unit, price, currency, p.ValidFrom.UTC(), at.UTC()); err != nil {
+				cur.Close()
+				return err
+			}
+			n++
+		}
+		cur.Close()
+	}
+	if n == 0 {
+		return batch.Abort()
+	}
+	if err := batch.Send(); err != nil {
+		return err
+	}
+	if err := s.conn.Exec(ctx, fmt.Sprintf("SYSTEM RELOAD DICTIONARY %s.price_dict", s.db)); err != nil {
+		return errors.New(s.redact(err.Error()))
+	}
+	return nil
+}
+
+// Composition is a composition of the ledger, found by its name.
+type Composition struct {
+	ID               string
+	Blueprint        string
+	BlueprintVersion string
+}
+
+// CompositionByName finds the composition of a tenant whose ledger attribute `name` is name (the newest by start when several share
+// it, for example in different namespaces of the child).
+func (s *Store) CompositionByName(ctx context.Context, tenant, name string) (Composition, bool, error) {
+	rows, err := s.conn.Query(ctx, fmt.Sprintf(
+		`SELECT resource_id, blueprint, blueprint_version
+		   FROM %s.resource_revisions FINAL
+		  WHERE tenant = ? AND type = 'composition' AND attributes['name'] = ?
+		  ORDER BY started_at DESC, revision_start DESC LIMIT 1`, s.db), tenant, name)
+	if err != nil {
+		return Composition{}, false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return Composition{}, false, rows.Err()
+	}
+	var c Composition
+	if err := rows.Scan(&c.ID, &c.Blueprint, &c.BlueprintVersion); err != nil {
+		return Composition{}, false, err
+	}
+	return c, true, nil
+}

@@ -1,0 +1,21 @@
+{{- if and .Values.compositionShowback.enabled .Values.compositionShowback.charges.policies.enabled .Values.rbac.aggregateToKyverno }}
+{{- /*
+The grants Kyverno's background controller needs to generate the tenant's read access to its Charges (policy showback-tenant-charges):
+create the Role and RoleBinding in a tenant namespace, and hold what the Role grants (get and list on charges), or Kyverno refuses the
+generation. Aggregated into Kyverno's own role; never bound to a tenant, a person or a group.
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: showback-kyverno-charges
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [showback.krateo.io]
+    resources: [charges]
+    verbs: [get, list, watch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    verbs: [get, list, watch, create, update, patch, delete]
+{{- end }}

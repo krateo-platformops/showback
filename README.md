@@ -397,6 +397,34 @@ Three blocks of `helm/showback/values.yaml`, all off by default (the default ren
   namespace) or `inline`. A changed list or `revision` is a new Job; the old one is pruned.
 
 
+### Composition-level showback resources (`compositionShowback`)
+
+Off by default (the default render is unchanged). `compositionShowback.enabled` installs three CRDs (group `showback.krateo.io`, version
+`v1alpha1`, as templates so an upgrade updates them; kept on uninstall because they hold billing records; `crds.install: false` leaves them
+to you), runs their controllers inside the service (`CONTROLLERS_ENABLED`, `CONTROLLERS_RESYNC`, `SHOWBACK_ORG`), and grants the service
+account what they need: get/list/watch the three kinds, patch their status, get namespaces. Admins (`compositionShowback.admin.groups`,
+default `admins`) get a ClusterRole/ClusterRoleBinding to create, change and delete them; tenants are never bound by this chart's RBAC.
+
+| Kind | Scope | What it is | What showback does |
+|---|---|---|---|
+| `MeterDefinition` | cluster | Which child objects are metered and how: `metric`, `unit`, `match.resource` (group, kind), optional `match.blueprints` and `match.where` (equality on dotted paths), optional `class` (`from` paths with an optional `map`, and a `default`), `quantity` (a `value`, or a `path` with `factor`, `offset`, `mutate` none\|ceil\|floor\|numbool), `attributes`. | Validates it (the OpenAPI schema, plus path syntax and the quantity rules) and writes the `Ready` condition. It does **not** write `status.childrenWatched` and `status.objectsObserved`: the collector, which consumes the definition, owns them (showback patches the conditions only). |
+| `PriceList` | cluster | `currency`, `validFrom`, `prices[]` of `blueprint` (`*` = any), `metric`, optional `class`, `unitPrice` (a decimal string), `per`. | Loads it into the price table (ids `pricelist/<name>`): rating takes the most specific match, and for each `(blueprint, metric, class)` a list with a later `validFrom` closes the periods of the earlier ones from its own `validFrom`. Status: `loaded`, `rows`, `Ready`. An invalid list loads nothing and keeps what it loaded before; two lists pricing the same key at the same `validFrom` conflict (the first by name wins). Deleting a list, or a row from it, closes its periods now; history is never deleted. `POST /v1/pricelists` stays as the path the controller uses, and for periods loaded through it. |
+| `Charge` | namespaced, in the tenant namespace | `composition` (a composition name, empty = the whole tenant), `description`, `type` `Recurring`\|`OneOff`, `amount` (decimal string), `currency`, `per: month` (Recurring), `validFrom` and `validTo` (dates), `reason`. | Bills it into usage rows (source `charge`, metric `charge`, resource `<namespace>/<name>`, blueprint the composition's or `_tenant`, class `""`), rated at 1 per currency unit. **Recurring** = the amount per calendar month (UTC), prorated by the hour: each closed hour is `amount / hours in its month`, so a whole month sums to the amount; it starts at 00:00 UTC of `validFrom`, is back-dated, and ends at 00:00 UTC of `validTo` (**exclusive**) or never. **OneOff** = one row, the first hour of `validFrom`, once. The tenant is the `krateo.io/tenant-user` label of the namespace (no label: `NoTenant`, nothing billed). A `composition` is looked up by name in the ledger (not found yet: `CompositionNotFound`, retried at the next resync). Status: `billedThrough` (the UTC date of the newest hour billed) and `Ready`. Rows already billed are never withdrawn: an edit re-bills the windows under the same ids (the newest wins), a shortened or deleted charge keeps what it billed. |
+
+Optional, with Kyverno (`policies.kyverno.io/v1` `ValidatingPolicy`, `MutatingPolicy` and `GeneratingPolicy` must be served or the render fails):
+`compositionShowback.charges.policies.enabled`.
+
+- `showback-charge-admin-only` (ValidatingPolicy): only a user in `compositionShowback.admin.groups` (or `system:masters`) creates, updates or deletes
+  a Charge, whatever RBAC says; the namespace and garbage-collector controllers may delete (or deleting a tenant namespace would hang on its
+  Charges); `showback.krateo.io/created-by` cannot change after creation.
+- `showback-charge-created-by` (MutatingPolicy): on create, stamps `showback.krateo.io/created-by` from `request.userInfo.username`, over any value
+  the object carried.
+- `showback-tenant-charges` (GeneratingPolicy): in every tenant namespace (label `krateo.io/tenant=true` and a non-empty `krateo.io/tenant-user`) a
+  Role `showback-charges-reader` (get and list on `charges`) and a RoleBinding to the user of the label: a tenant reads the Charges of its own
+  namespace only, never a ClusterRole. The grants Kyverno's background controller needs ship with the chart (`rbac.aggregateToKyverno`).
+
+The service reads the resources with a dynamic client; with more than one replica the controllers run in each (idempotent writes).
+
 ### The Cost showback portal page (`portal`)
 
 A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds 1.8.194 or later, the chart's

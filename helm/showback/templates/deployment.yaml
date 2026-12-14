@@ -64,6 +64,14 @@ spec:
               value: {{ .Values.retention.rawMonths | int | quote }}
             - name: ZERO_PRICE_TENANTS
               value: {{ join "," .Values.rating.zeroPriceTenants | quote }}
+            {{- if .Values.compositionShowback.enabled }}
+            - name: CONTROLLERS_ENABLED
+              value: "true"
+            - name: CONTROLLERS_RESYNC
+              value: {{ .Values.compositionShowback.resync | quote }}
+            - name: SHOWBACK_ORG
+              value: {{ .Values.compositionShowback.org | quote }}
+            {{- end }}
             - name: PORT
               value: "8080"
             - name: AUTH_MODE

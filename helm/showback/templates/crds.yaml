@@ -1,0 +1,370 @@
+{{- if and .Values.compositionShowback.enabled .Values.compositionShowback.crds.install }}
+{{- /*
+The showback.krateo.io/v1alpha1 resources, as templates (not crds/) so a chart upgrade updates the schemas. Kept on uninstall
+(helm.sh/resource-policy: keep): deleting a CRD deletes every object of it, and a Charge or a PriceList is a billing record.
+*/}}
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: meterdefinitions.showback.krateo.io
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+spec:
+  group: showback.krateo.io
+  scope: Cluster
+  names:
+    kind: MeterDefinition
+    listKind: MeterDefinitionList
+    plural: meterdefinitions
+    singular: meterdefinition
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Metric
+          type: string
+          jsonPath: .spec.metric
+        - name: Kind
+          type: string
+          jsonPath: .spec.match.resource.kind
+        - name: Observed
+          type: integer
+          jsonPath: .status.objectsObserved
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: >-
+            What showback meters: the objects of a tenant child that match, and how each becomes a metric with a unit, a class and a
+            quantity. Showback validates it; the child reader of the usage collector consumes it and writes the status counts.
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [metric, unit, match, quantity]
+              properties:
+                metric:
+                  type: string
+                  pattern: '^[a-z][a-z0-9_.-]*$'
+                unit:
+                  type: string
+                  minLength: 1
+                match:
+                  type: object
+                  required: [resource]
+                  properties:
+                    resource:
+                      type: object
+                      required: [group, kind]
+                      properties:
+                        group:
+                          type: string
+                          description: The API group; "" is the core group.
+                        kind:
+                          type: string
+                          minLength: 1
+                    blueprints:
+                      type: array
+                      description: Blueprints whose compositions own the object; empty or absent is any blueprint.
+                      items:
+                        type: string
+                        minLength: 1
+                    where:
+                      type: array
+                      description: Equality conditions on dotted field paths.
+                      items:
+                        type: object
+                        required: [path, equals]
+                        properties:
+                          path:
+                            type: string
+                            pattern: '^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$'
+                          equals:
+                            type: string
+                class:
+                  type: object
+                  description: The class a price is chosen by, from the first of `from` that yields a value, else `default`. Absent is class "".
+                  required: [default]
+                  properties:
+                    from:
+                      type: array
+                      items:
+                        type: object
+                        required: [path]
+                        properties:
+                          path:
+                            type: string
+                            pattern: '^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$'
+                          map:
+                            type: object
+                            additionalProperties:
+                              type: string
+                    default:
+                      type: string
+                quantity:
+                  type: object
+                  description: A constant `value`, or a `path` read from the object with an optional factor, offset and mutation.
+                  properties:
+                    value:
+                      type: number
+                      minimum: 0
+                    path:
+                      type: string
+                      pattern: '^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$'
+                    factor:
+                      type: number
+                    offset:
+                      type: number
+                    mutate:
+                      type: string
+                      enum: [none, ceil, floor, numbool]
+                  x-kubernetes-validations:
+                    - rule: has(self.value) != has(self.path)
+                      message: give exactly one of value and path
+                    - rule: '!has(self.value) || !(has(self.factor) || has(self.offset) || has(self.mutate))'
+                      message: factor, offset and mutate apply to a path, not to a value
+                attributes:
+                  type: object
+                  description: Attributes carried with the resource, not priced.
+                  additionalProperties:
+                    type: object
+                    required: [path]
+                    properties:
+                      path:
+                        type: string
+                        pattern: '^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$'
+            status:
+              type: object
+              properties:
+                childrenWatched:
+                  type: integer
+                objectsObserved:
+                  type: integer
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, status, reason, message, lastTransitionTime]
+                    properties:
+                      type: {type: string}
+                      status: {type: string}
+                      reason: {type: string}
+                      message: {type: string}
+                      observedGeneration: {type: integer, format: int64}
+                      lastTransitionTime: {type: string, format: date-time}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: pricelists.showback.krateo.io
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+spec:
+  group: showback.krateo.io
+  scope: Cluster
+  names:
+    kind: PriceList
+    listKind: PriceListList
+    plural: pricelists
+    singular: pricelist
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Valid from
+          type: string
+          jsonPath: .spec.validFrom
+        - name: Rows
+          type: integer
+          jsonPath: .status.rows
+        - name: Loaded
+          type: boolean
+          jsonPath: .status.loaded
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: >-
+            A price list. A list takes effect at validFrom; for each (blueprint, metric, class) a newer list closes the periods of the
+            earlier ones from its own validFrom. Rating uses the most specific match: blueprint, metric and class; then blueprint and
+            metric; then "*", metric and class; then "*" and metric. Nothing matching is unpriced.
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [validFrom, prices]
+              properties:
+                currency:
+                  type: string
+                  pattern: '^[A-Z]{3}$'
+                  default: USD
+                validFrom:
+                  type: string
+                  format: date-time
+                prices:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required: [blueprint, metric, unitPrice, per]
+                    properties:
+                      blueprint:
+                        type: string
+                        minLength: 1
+                        description: A blueprint name, or "*" for any blueprint.
+                      metric:
+                        type: string
+                        pattern: '^[a-z][a-z0-9_.-]*$'
+                      class:
+                        type: string
+                        description: The class this price is for; absent or "" is the metric's default price.
+                      unitPrice:
+                        type: string
+                        pattern: '^(0|[1-9][0-9]*)(\.[0-9]+)?$'
+                        description: A non-negative decimal, as a string.
+                      per:
+                        type: string
+                        minLength: 1
+                        description: What one unitPrice buys (informative), for example core-hour.
+            status:
+              type: object
+              properties:
+                loaded:
+                  type: boolean
+                rows:
+                  type: integer
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, status, reason, message, lastTransitionTime]
+                    properties:
+                      type: {type: string}
+                      status: {type: string}
+                      reason: {type: string}
+                      message: {type: string}
+                      observedGeneration: {type: integer, format: int64}
+                      lastTransitionTime: {type: string, format: date-time}
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: charges.showback.krateo.io
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+spec:
+  group: showback.krateo.io
+  scope: Namespaced
+  names:
+    kind: Charge
+    listKind: ChargeList
+    plural: charges
+    singular: charge
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Type
+          type: string
+          jsonPath: .spec.type
+        - name: Amount
+          type: string
+          jsonPath: .spec.amount
+        - name: Currency
+          type: string
+          jsonPath: .spec.currency
+        - name: Composition
+          type: string
+          jsonPath: .spec.composition
+        - name: Billed through
+          type: string
+          jsonPath: .status.billedThrough
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: >-
+            A charge on a tenant, created in the tenant namespace by a platform admin. A Recurring charge is its amount per calendar
+            month, prorated by the hour; a OneOff charge is billed once on validFrom. validTo is exclusive: a recurring charge stops
+            at 00:00 UTC of that date. The creator is stamped in the annotation showback.krateo.io/created-by by an admission policy,
+            never typed.
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [description, type, amount, currency, validFrom, reason]
+              properties:
+                composition:
+                  type: string
+                  description: The name of a composition of the tenant; empty or absent charges the whole tenant.
+                description:
+                  type: string
+                  minLength: 1
+                type:
+                  type: string
+                  enum: [Recurring, OneOff]
+                amount:
+                  type: string
+                  pattern: '^(0|[1-9][0-9]*)(\.[0-9]+)?$'
+                  description: A non-negative decimal, as a string.
+                currency:
+                  type: string
+                  pattern: '^[A-Z]{3}$'
+                per:
+                  type: string
+                  enum: [month]
+                validFrom:
+                  type: string
+                  format: date
+                validTo:
+                  type: string
+                  format: date
+                reason:
+                  type: string
+                  minLength: 1
+              x-kubernetes-validations:
+                - rule: self.type != 'Recurring' || has(self.per)
+                  message: a Recurring charge needs per
+                - rule: self.type != 'Recurring' || !has(self.validTo) || self.validTo > self.validFrom
+                  message: validTo must be after validFrom
+            status:
+              type: object
+              properties:
+                billedThrough:
+                  type: string
+                  format: date
+                  description: The UTC date of the newest hour billed.
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required: [type, status, reason, message, lastTransitionTime]
+                    properties:
+                      type: {type: string}
+                      status: {type: string}
+                      reason: {type: string}
+                      message: {type: string}
+                      observedGeneration: {type: integer, format: int64}
+                      lastTransitionTime: {type: string, format: date-time}
+{{- end }}

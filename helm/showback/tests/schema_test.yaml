@@ -35,3 +35,12 @@ tests:
   - it: refuses a zero-price list that is not a list
     set: {rating.zeroPriceTenants: sandbox-test}
     asserts: [{failedTemplate: {}}]
+  - it: refuses an unknown compositionShowback key
+    set: {compositionShowback.bogus: 1}
+    asserts: [{failedTemplate: {}}]
+  - it: refuses an unknown compositionShowback.charges.policies key
+    set: {compositionShowback.charges.policies.bogus: 1}
+    asserts: [{failedTemplate: {}}]
+  - it: refuses a resync that is not a duration
+    set: {compositionShowback.resync: soon}
+    asserts: [{failedTemplate: {}}]

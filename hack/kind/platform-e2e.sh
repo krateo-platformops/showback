@@ -281,4 +281,112 @@ waitFor 60 sh -c "[ \"\$(kubectl auth can-i create flexes.widgets.templates.krat
 k annotate ns tenant-erin showback.e2e/retrigger=1 --overwrite >/dev/null
 waitFor 120 sh -c "[ \"\$(kubectl -n tenant-erin get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n tenant-erin get rolebinding showback-page-reader" && pass "with the grants back, tenant-erin gets its page (so the refusal was the grants)" || fail "tenant-erin: $(page_count tenant-erin)"
 
+step "9. Composition showback: the CRDs, the controllers, the Charge policies"
+helm upgrade showback "$S/showback" -n $NS -f "$S/values.yaml" --set-string priceList.load.revision=2 \
+  --set compositionShowback.enabled=true --set compositionShowback.charges.policies.enabled=true --wait --timeout 10m >"$S/up3.log" 2>&1 \
+  && pass "helm upgrade with compositionShowback and its Charge policies on" || { cat "$S/up3.log"; abort "upgrade with compositionShowback"; }
+for c in meterdefinitions pricelists charges; do k wait --for=condition=established "crd/$c.showback.krateo.io" --timeout=60s >/dev/null && pass "CRD $c established" || fail "CRD $c"; done
+expect "$(k get crd charges.showback.krateo.io -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}')" keep "the CRDs are kept on uninstall"
+# Kyverno maps the kinds it matches when its controllers start: restart them now that the CRDs exist.
+k -n kyverno rollout restart deploy/kyverno-admission-controller deploy/kyverno-background-controller >/dev/null
+for d in kyverno-admission-controller kyverno-background-controller; do k -n kyverno rollout status "deployment/$d" --timeout=300s >/dev/null; done
+for p in mutatingpolicy/showback-charge-created-by validatingpolicy/showback-charge-admin-only generatingpolicy/showback-tenant-charges; do
+  waitFor 180 sh -c "kubectl get $p -o jsonpath='{.status.conditionStatus.ready}' | grep -qx true" \
+    && pass "$p ready" || fail "$p not ready: $(k get $p -o jsonpath='{.status.conditionStatus}')"
+done
+k -n $NS rollout status deploy/showback --timeout=300s >/dev/null && pass "showback runs its controllers"
+contains "$(k -n $NS logs deploy/showback 2>&1)" "showback controllers running" "the controllers started"
+
+# The tenant reads its own Charges and nothing else.
+waitFor 120 sh -c "kubectl -n alice get rolebinding showback-charges-reader"
+expect "$(k auth can-i list charges.showback.krateo.io -n alice --as alice 2>/dev/null)" yes "alice lists Charges in her own namespace"
+expect "$(k auth can-i get charges.showback.krateo.io -n alice --as alice 2>/dev/null)" yes "alice gets a Charge in her own namespace"
+expect "$(k auth can-i list charges.showback.krateo.io -n tenant-bob --as alice 2>/dev/null)" no "alice does not list bob's Charges"
+for v in create update patch delete; do expect "$(k auth can-i $v charges.showback.krateo.io -n alice --as alice 2>/dev/null)" no "alice cannot $v a Charge"; done
+expect "$(k get clusterrolebindings,clusterroles -o name | grep -c showback-charges-reader)" 0 "never a ClusterRole for the tenant read"
+
+# Who writes a Charge: admins only. ops-user has the RBAC of an admin but is not in an admin group: the policy refuses it.
+k create clusterrolebinding e2e-ops --clusterrole=showback-admin --user=ops-user >/dev/null
+YESTERDAY=$(date -u -d yesterday +%F)
+charge() { cat <<EOF2
+apiVersion: showback.krateo.io/v1alpha1
+kind: Charge
+metadata:
+  name: $2
+  namespace: $1
+  annotations: {showback.krateo.io/created-by: forged}
+spec:
+  description: E2E support fee
+  type: Recurring
+  amount: "744"
+  currency: USD
+  per: month
+  validFrom: "$YESTERDAY"
+  reason: e2e
+EOF2
+}
+out=$(charge alice support | k apply --as ops-user -f - 2>&1); contains "$out" "Only platform admins" "a non-admin with RBAC is refused by the policy"
+out=$(charge alice support | k apply --as alice -f - 2>&1); contains "$out" "forbidden" "a tenant is refused (RBAC)"
+out=$(charge alice support | k apply --as boss --as-group admins -f - 2>&1) && pass "an admin creates a Charge in a tenant namespace" || fail "admin create: $out"
+expect "$(k -n alice get charge support -o jsonpath='{.metadata.annotations.showback\.krateo\.io/created-by}')" boss "created-by is stamped from the request, over the typed value"
+out=$(k -n alice annotate charge support showback.krateo.io/created-by=other --overwrite --as boss2 --as-group admins 2>&1); contains "$out" "cannot be changed" "created-by cannot be changed after creation"
+k -n alice patch charge support --type=merge -p '{"spec":{"amount":"1488"}}' --as boss2 --as-group admins >/dev/null && pass "another admin edits the amount" || fail "admin edit"
+expect "$(k -n alice get charge support -o jsonpath='{.metadata.annotations.showback\.krateo\.io/created-by}')" boss "the creator is still the first admin"
+out=$(k -n alice delete charge support --as ops-user 2>&1); contains "$out" "Only platform admins" "a non-admin cannot delete a Charge"
+expect "$(k -n alice get charge support -o jsonpath='{.metadata.annotations.showback\.krateo\.io/created-by}')" boss "(still there)"
+
+# The controller bills it: usage rows (source charge) rated at 1 per unit, and the status says how far.
+waitFor 120 sh -c "[ -n \"\$(kubectl -n alice get charge support -o jsonpath='{.status.billedThrough}')\" ]" && pass "the controller billed the Charge (status.billedThrough $(k -n alice get charge support -o jsonpath='{.status.billedThrough}'))" || fail "not billed: $(k -n alice get charge support -o jsonpath='{.status}')"
+expect "$(k -n alice get charge support -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}')" True "Ready"
+[ "$(CH "SELECT count() FROM showback.usage_records FINAL WHERE source = 'charge' AND tenant = 'alice' AND resource_id = 'alice/support'")" -ge 24 ] && pass "at least a day of hourly charge rows for tenant alice" || fail "charge rows: $(CH "SELECT count() FROM showback.usage_records FINAL WHERE source = 'charge'")"
+expect "$(CH "SELECT countIf(rated = 1 AND unit_price = 1 AND blueprint = '_tenant') = count() FROM showback.showback_records FINAL WHERE metric = 'charge' AND tenant = 'alice'")" 1 "charge rows are rated at 1, on the _tenant blueprint"
+# A namespace that is not a tenant is not billed.
+k create ns e2e-notenant >/dev/null
+charge e2e-notenant stray | k apply --as boss --as-group admins -f - >/dev/null
+waitFor 60 sh -c "[ \"\$(kubectl -n e2e-notenant get charge stray -o jsonpath='{.status.conditions[0].reason}')\" = NoTenant ]" && pass "a Charge outside a tenant namespace is not billed (NoTenant)" || fail "stray charge: $(k -n e2e-notenant get charge stray -o jsonpath='{.status}')"
+
+# A tenant namespace is deleted with its Charges (the policy lets the namespace controller delete).
+k create ns tenant-frank >/dev/null; k label ns tenant-frank krateo.io/tenant=true krateo.io/tenant-user=frank >/dev/null
+charge tenant-frank fee | k apply --as boss --as-group admins -f - >/dev/null
+k delete ns tenant-frank --wait=true --timeout=180s >/dev/null && pass "a tenant namespace with a Charge is deleted (the cleanup is not blocked)" || fail "tenant-frank stuck: $(k get ns tenant-frank -o jsonpath='{.status.conditions}')"
+
+# PriceList and MeterDefinition.
+cat <<'EOF2' | k apply --as boss --as-group admins -f - >/dev/null && pass "an admin creates a PriceList" || fail "PriceList create"
+apiVersion: showback.krateo.io/v1alpha1
+kind: PriceList
+metadata: {name: e2e-list}
+spec:
+  validFrom: "2026-01-01T00:00:00Z"
+  prices:
+    - {blueprint: e2e-blueprint, metric: m.one, class: big, unitPrice: "5", per: unit-hour}
+    - {blueprint: "*", metric: m.one, unitPrice: "1.5", per: unit-hour}
+EOF2
+waitFor 60 sh -c "[ \"\$(kubectl get pricelist e2e-list -o jsonpath='{.status.loaded}')\" = true ]" && pass "the PriceList is loaded (status.loaded)" || fail "PriceList: $(k get pricelist e2e-list -o jsonpath='{.status}')"
+expect "$(CH "SELECT arrayStringConcat(arraySort(groupArray(concat(blueprint, ':', metric, ':', class, ':', toString(unit_price)))), ' ') FROM showback.price_list FINAL WHERE price_list_id = 'pricelist/e2e-list'")" "*:m.one::1.5 e2e-blueprint:m.one:big:5" "the rows are in the price table, class included"
+expect "$(k get pricelist e2e-list -o jsonpath='{.status.rows}')" 2 "status.rows"
+out=$(cat <<'EOF2' | k apply --as boss --as-group admins -f - 2>&1
+apiVersion: showback.krateo.io/v1alpha1
+kind: MeterDefinition
+metadata: {name: e2e-bad}
+spec:
+  metric: m.bad
+  unit: x
+  match: {resource: {group: "", kind: ConfigMap}}
+  quantity: {value: 1, path: data.x}
+EOF2
+); contains "$out" "exactly one of value and path" "the API server refuses a quantity with both value and path"
+cat <<'EOF2' | k apply --as boss --as-group admins -f - >/dev/null && pass "an admin creates a MeterDefinition" || fail "MeterDefinition create"
+apiVersion: showback.krateo.io/v1alpha1
+kind: MeterDefinition
+metadata: {name: e2e-meter}
+spec:
+  metric: m.configmaps
+  unit: object
+  match: {resource: {group: "", kind: ConfigMap}, where: [{path: data.tier, equals: gold}]}
+  class: {from: [{path: data.size, map: {S: small}}], default: standard}
+  quantity: {path: data.count, factor: 2, mutate: ceil}
+  attributes: {name: {path: metadata.name}}
+EOF2
+waitFor 60 sh -c "[ \"\$(kubectl get meterdefinition e2e-meter -o jsonpath='{.status.conditions[?(@.type==\"Ready\")].status}')\" = True ]" && pass "the MeterDefinition is Ready" || fail "MeterDefinition: $(k get meterdefinition e2e-meter -o jsonpath='{.status}')"
+
 echo; [ "$FAILS" -gt 0 ] && { echo "$FAILS check(s) failed"; exit 1; }; echo "platform pieces proven on kind"

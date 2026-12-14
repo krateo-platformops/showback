@@ -1,0 +1,121 @@
+{{- if and .Values.compositionShowback.enabled .Values.compositionShowback.charges.policies.enabled }}
+{{- include "showback.chargesKyvernoGate" . }}
+{{- /*
+Who may write a Charge, and who is recorded as having written it. Both are admission policies, so they hold even for a principal that
+RBAC alone would let through (a mis-bound role).
+*/}}
+# Create, update and delete of a Charge: platform admins only. The user's groups come from the admission request, never from the object.
+# DELETE by the controllers that clean up a namespace or garbage-collect is allowed, or deleting a tenant namespace would hang on its Charges.
+# The creator annotation is immutable once set.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: showback-charge-admin-only
+  annotations:
+    policies.kyverno.io/title: Charges are written by platform admins only
+    policies.kyverno.io/description: >-
+      Only platform admins create, update or delete a Charge, and the showback.krateo.io/created-by annotation cannot be changed after
+      creation.
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [showback.krateo.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [charges]
+  variables:
+    - name: admin
+      expression: >-
+        request.userInfo.groups.exists(g, g in {{ include "showback.chargeAdminGroups" . }})
+    - name: cleanup
+      expression: >-
+        request.operation == "DELETE" && request.userInfo.username in [
+          "system:serviceaccount:kube-system:namespace-controller",
+          "system:serviceaccount:kube-system:generic-garbage-collector",
+          "system:kube-controller-manager"]
+  validations:
+    - expression: variables.admin || variables.cleanup
+      messageExpression: >-
+        "Only platform admins may " + request.operation.lowerAscii() + " a Charge; " + request.userInfo.username + " is not one."
+    - expression: >-
+        request.operation != "UPDATE"
+        || object.metadata.?annotations["showback.krateo.io/created-by"].orValue("")
+           == oldObject.metadata.?annotations["showback.krateo.io/created-by"].orValue("")
+      message: The annotation showback.krateo.io/created-by is stamped at creation and cannot be changed.
+---
+# Stamp the creator from the admission request, whatever the object says. Never typed.
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: showback-charge-created-by
+  annotations:
+    policies.kyverno.io/title: Stamp the creator of a Charge
+    policies.kyverno.io/description: >-
+      Sets the annotation showback.krateo.io/created-by on a new Charge to the authenticated user of the request, replacing any value
+      the object carried.
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [showback.krateo.io]
+        apiVersions: ["*"]
+        operations: [CREATE]
+        resources: [charges]
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              annotations: {"showback.krateo.io/created-by": request.userInfo.username}
+            }
+          }
+---
+{{- /*
+The tenant's read access to its own Charges: in every tenant namespace (krateo.io/tenant=true and a non-empty krateo.io/tenant-user label),
+a namespaced Role (get and list on charges) and a RoleBinding to the user of the label. The user is read from the label, never from the
+namespace name; never a ClusterRole. Same shape as the tenant page policy.
+*/}}
+{{- $docs := list }}
+{{- range $d := regexSplit "\n---\n" (include "showback.charges.tenantObjects" (dict "ns" "__NS__" "user" "__USER__" "root" .)) -1 }}
+{{- if trim $d }}{{ $docs = append $docs (fromYaml $d) }}{{ end }}
+{{- end }}
+{{- $json := toJson $docs }}
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: showback-tenant-charges
+  annotations:
+    policies.kyverno.io/title: Tenant read access to its Charges
+    policies.kyverno.io/description: >-
+      Creates in every tenant namespace a Role that lets the tenant's user get and list the Charges of its own namespace, and the
+      RoleBinding for that user.
+spec:
+  evaluation:
+    skipBackgroundRequests: false
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+    objectSelector:
+      matchLabels:
+        krateo.io/tenant: "true"
+  matchConditions:
+    - name: has-tenant
+      expression: 'object.metadata.?labels["krateo.io/tenant-user"].orValue("") != ""'
+  variables:
+    - name: tenant
+      expression: 'string(object.metadata.labels["krateo.io/tenant-user"])'
+    # Injection-safe splice, as in the tenant page policy: the namespace is a DNS label and the user a LABEL value.
+    - name: objects
+      expression: |-
+        json.unmarshal(r"""{{ $json }}""".replace("__NS__", string(object.metadata.name)).replace("__USER__", variables.tenant))
+  generate:
+    - expression: generator.Apply(object.metadata.name, variables.objects)
+{{- end }}
