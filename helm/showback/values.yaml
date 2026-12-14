@@ -54,6 +54,8 @@ auth:
   #     admin: false                     # true: may POST /v1/pricelists and /v1/admin/rerate
   #     # The child reader of composition-level showback needs `ledger-reader` (POST /v1/resources, /v1/observed, /v1/heartbeat,
   #     # GET /v1/resources) next to `host-meter` (compute rows), e.g. sources: [host-meter, cmp-usage-collector, ledger-reader]
+  #     # A source is any name an adapter chooses, but one that looks like a typo of a built-in (gateway, ledger-reader, host-meter, adapter),
+  #     # e.g. `ledger_reader`, is logged as a warning at start ("did you mean ..."); it is not refused.
   writers: []
   # Who may read raw usage (GET /v1/usage/sum): user -> the metrics it may sum ("*" = any).
   # Anyone not listed gets 403 (401 without a valid token). A metric "*" is a right to sum every metric, not to read across tenants.

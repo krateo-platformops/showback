@@ -208,6 +208,8 @@ auth:
   (the rows carry no `source` of their own; showback stamps it).
 - The sources `ledger` (rows derived from the resource ledger) and `charge` (rows of a Charge) are written by showback itself: a writer entry
   that lists them is refused at start (and by the chart's schema), so no HTTP caller can write them.
+- A source in `sources` that is not a built-in name (`gateway`, `ledger-reader`, `host-meter`, `adapter`) but looks like a typo of one (`ledger_reader`,
+  `Ledger-Reader`, `gatewy`) is logged as a warning at start, naming the writer and the likely name. Sources stay open and nothing is refused.
 - A caller not listed is `403` everywhere. An empty `writers` list refuses every write.
 
 `auth.mode` is `enforce` (default) or `off`. `off` switches authentication and authorization off
