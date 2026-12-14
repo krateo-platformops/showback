@@ -325,6 +325,13 @@ spec:
   reason: e2e
 EOF2
 }
+# Kyverno's webhooks answer only once its admission controller has settled after the restart: wait for a dry-run create to be served.
+waitFor 180 sh -c "kubectl apply --dry-run=server --as boss --as-group admins -f - >/dev/null 2>&1 <<'EOF3'
+apiVersion: showback.krateo.io/v1alpha1
+kind: Charge
+metadata: {name: probe, namespace: alice}
+spec: {description: probe, type: OneOff, amount: '1', currency: USD, validFrom: '2026-01-01', reason: probe}
+EOF3" && pass "the Charge admission webhooks answer" || fail "the Charge admission webhooks do not answer"
 out=$(charge alice support | k apply --as ops-user -f - 2>&1); contains "$out" "Only platform admins" "a non-admin with RBAC is refused by the policy"
 out=$(charge alice support | k apply --as alice -f - 2>&1); contains "$out" "forbidden" "a tenant is refused (RBAC)"
 out=$(charge alice support | k apply --as boss --as-group admins -f - 2>&1) && pass "an admin creates a Charge in a tenant namespace" || fail "admin create: $out"
