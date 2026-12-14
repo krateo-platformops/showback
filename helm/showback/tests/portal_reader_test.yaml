@@ -32,11 +32,46 @@ tests:
   - it: the audience is optional, with none set the service gets none (authn issues none), and the principal check can be turned off
     set:
       auth.adminGroups: [platform-admins]
-      auth.jwt: {jwksUrl: "http://authn.example:8080/.well-known/jwks.json", issuer: i, requirePrincipal: ""}
+      auth.jwt: {jwksUrl: "http://authn.krateo-system.svc:8082/.well-known/jwks.json", issuer: i, requirePrincipal: ""}
     template: templates/deployment.yaml
     asserts:
       - notExists: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_AUDIENCE')]"}
       - equal: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_REQUIRE_PRINCIPAL')].value", value: ""}
+  - it: http is accepted for cluster-local Service DNS (.svc, .svc.cluster.local, any case, with a port)
+    template: templates/deployment.yaml
+    set: {auth.adminGroups: [g], auth.jwt: {jwksUrl: "HTTP://Authn.Krateo-System.SVC.Cluster.Local:8082/.well-known/jwks.json", issuer: i}}
+    asserts:
+      - exists: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_JWKS_URL')]"}
+  - it: http://x.svc without a port is accepted
+    template: templates/deployment.yaml
+    set: {auth.adminGroups: [g], auth.jwt: {jwksUrl: "http://authn.krateo-system.svc/jwks", issuer: i}}
+    asserts:
+      - exists: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_JWKS_URL')]"}
+  - it: https is accepted for any host
+    template: templates/deployment.yaml
+    set: {auth.adminGroups: [g], auth.jwt: {jwksUrl: "https://issuer.example.com/jwks", issuer: i}}
+    asserts:
+      - exists: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_JWKS_URL')]"}
+  - it: refuses http for an external host
+    template: templates/deployment.yaml
+    set: {auth.adminGroups: [g], auth.jwt: {jwksUrl: "http://issuer.example.com/jwks", issuer: i}}
+    asserts:
+      - failedTemplate: {}
+  - it: refuses http for a host that only contains .svc
+    template: templates/deployment.yaml
+    set: {auth.adminGroups: [g], auth.jwt: {jwksUrl: "http://evil.svc.example.com/jwks", issuer: i}}
+    asserts:
+      - failedTemplate: {}
+  - it: refuses http when .svc is only in the path or userinfo
+    template: templates/deployment.yaml
+    set: {auth.adminGroups: [g], auth.jwt: {jwksUrl: "http://evil.com/a.svc", issuer: i}}
+    asserts:
+      - failedTemplate: {}
+  - it: an empty JWKS URL with a public key is unchanged
+    template: templates/deployment.yaml
+    set: {auth.adminGroups: [g], auth.jwt: {jwksUrl: "", publicKey: "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", issuer: i}}
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_JWKS_URL')]"}
   - it: a public key instead of a JWKS URL
     set:
       auth.adminGroups: [platform-admins]

@@ -109,6 +109,9 @@ spec:
             {{- if not (and .issuer $.Values.auth.adminGroups (or .jwksUrl .publicKey) (not (and .jwksUrl .publicKey))) }}
             {{- fail "auth.jwt: for reads across tenants give auth.jwt.issuer, auth.adminGroups and exactly one of auth.jwt.jwksUrl and auth.jwt.publicKey (or none of them)" }}
             {{- end }}
+            {{- if and .jwksUrl (not (regexMatch "^https://." .jwksUrl)) (not (regexMatch "(?i)^http://[^/?#@:]+\\.svc(\\.cluster\\.local)?(:[0-9]+)?([/?#]|$)" .jwksUrl)) }}
+            {{- fail "auth.jwt.jwksUrl: use https://, or http:// only for a cluster-local Service host (ending in .svc or .svc.cluster.local)" }}
+            {{- end }}
             - name: AUTH_JWT_ISSUER
               value: {{ .issuer | quote }}
             {{- if .audience }}

@@ -111,7 +111,7 @@ Configuration, with no default that names a cluster (`auth.jwt` and `auth.adminG
 `AUTH_JWT_PUBLIC_KEY` (exactly one), `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE` (optional), `AUTH_JWT_GROUPS_CLAIM` (default `groups`),
 `AUTH_JWT_REQUIRE_PRINCIPAL` (default `human`), `AUTH_JWT_ALGS` (default `["RS256"]`; RS256, RS384, RS512), `AUTH_JWT_JWKS_TTL` (default 5m) and
 `AUTH_ADMIN_GROUPS`; the chart refuses a partial setting). For the platform's authn: the algorithm is RS256 and the header carries a `kid`; the JWKS is
-at `/.well-known/jwks.json` on authn's service port (in-cluster http is accepted: `auth.jwt.jwksUrl` is a value you set); `issuer` is `krateo.io`
+at `/.well-known/jwks.json` on authn's service port (`auth.jwt.jwksUrl` is a value you set; http is accepted only for a cluster-local Service host, e.g. `http://authn.krateo-system.svc:8082/.well-known/jwks.json`); `issuer` is `krateo.io`
 (set it in your values, it is not a default in the code); the groups claim is `groups`, an array of strings.
 
 - **Audience is optional.** authn issues tokens with no `aud`. With `auth.jwt.audience` empty (authn's case) the claim is not checked at all; when set,
@@ -123,7 +123,7 @@ at `/.well-known/jwks.json` on authn's service port (in-cluster http is accepted
 - **Delegation.** A token with an `act` claim (an agent acting on a user's behalf) is refused (`403`) for reads across tenants, whatever its principal and
   groups: delegation does not carry admin-wide cost reads.
 
-A JWKS is fetched over http(s), cached, refetched for an unknown key id at most every 30 seconds, and the last good set keeps verifying through an
+A JWKS URL must be `https://`, or `http://` only when its hostname ends in `.svc` or `.svc.cluster.local` (case-insensitive, exact suffix: `evil.svc.example.com` is refused, the port is free); the chart refuses anything else at render and the service refuses to start. The JWKS is fetched, cached, refetched for an unknown key id at most every 30 seconds, and the last good set keeps verifying through an
 outage of the key endpoint. The JWT is the requester's, and valid at snowplow until it expires: showback never logs it (nor anything derived from it,
 the subject included), stores it or puts any part of it in an error or a response.
 

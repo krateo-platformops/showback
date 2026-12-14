@@ -68,6 +68,8 @@ auth:
   adminGroups: []
   jwt:
     # Where the verification key comes from: exactly one of jwksUrl (the issuer's JWKS) and publicKey (a PEM RSA public key).
+    # jwksUrl must be https://, or http:// only for a cluster-local Service host (the hostname ends in .svc or .svc.cluster.local); the chart
+    # and the service both refuse anything else.
     jwksUrl: ""
     publicKey: ""
     # The `iss` claim, exactly (authn's is "krateo.io": set it here, there is no default).
