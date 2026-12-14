@@ -5,12 +5,12 @@
 ### BREAKING (reads across tenants need an admin's JWT)
 
 - A read that names no tenant now needs the signed-in user's JWT (issued by the platform's authn, forwarded by snowplow on an `exportJwt` stage),
-  verified against the issuer's key, whose groups include one of `auth.adminGroups`: `GET /v1/showback`, `GET /v1/feeds`, `GET /v1/unattributed`
+  verified against the issuer's key, that is a person's (`principal` is `human`, no `act` claim) and whose groups include one of `auth.adminGroups`: `GET /v1/showback`, `GET /v1/feeds`, `GET /v1/unattributed`
   without `tenant`, and `GET /v1/pricelists` (always across tenants). `401` without a token or with one that does not verify (signature, algorithm,
-  issuer, audience, expiry); `403` for a valid token of anyone else, snowplow's own identity among them. A read that names exactly one tenant needs
+  issuer, audience, expiry); `403` for a valid token of anyone else, authn's own `service` token (what snowplow's background calls carry) and tokens with no principal or with `act` among them. A read that names exactly one tenant needs
   no token, as before; `tenant` given twice is `400`. The token is never logged or echoed. Anyone calling these without a tenant and without a
   token must send an admin's JWT or name the tenant.
-- New values: `auth.adminGroups` and `auth.jwt` (`jwksUrl` or `publicKey`, `issuer`, `audience`, `groupsClaim`, `algorithms`, `jwksTTL`), none naming a
+- New values: `auth.adminGroups` and `auth.jwt` (`jwksUrl` or `publicKey`, `issuer`, optional `audience` (authn issues none), `groupsClaim`, `requirePrincipal`, `algorithms`, `jwksTTL`), none naming a
   cluster; the chart refuses a partial setting. The platform RESTActions (`showback-platform` and the new admin page) forward the requester's JWT
   (`exportJwt: true`) through `showback-endpoint`; the guard policy refuses `exportJwt` outside `tenantView.namespace`.
 

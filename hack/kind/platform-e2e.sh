@@ -106,8 +106,7 @@ auth:
   readers: [{user: "system:serviceaccount:$NS:trial-reaper", metrics: [llm_cost_usd]}]
   adminGroups: [platform-admins]
   jwt:
-    issuer: https://issuer.test
-    audience: showback-test
+    issuer: krateo.io
     publicKey: |
 $(sed 's/^/      /' "$S/jwt.pub")
 networkPolicy:
@@ -501,9 +500,10 @@ out=$(nocred $NS "$SNOW" -o /dev/null -w '%{http_code}' "$SBU/v1/showback?tenant
 b64u() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 mkjwt() { local h p sig; h=$(printf '{"alg":"RS256","typ":"JWT"}' | b64u); p=$(printf '%s' "$1" | b64u); sig=$(printf '%s.%s' "$h" "$p" | openssl dgst -sha256 -sign "$S/jwt.key" | b64u); printf '%s.%s.%s' "$h" "$p" "$sig"; }
 NOW=$(date +%s)
-J_ADMIN=$(mkjwt "$(jq -nc --argjson e $((NOW+3600)) '{iss:"https://issuer.test",aud:["showback-test"],sub:"alice-admin",groups:["platform-admins"],exp:$e}')")
-J_USER=$(mkjwt "$(jq -nc --argjson e $((NOW+3600)) '{iss:"https://issuer.test",aud:["showback-test"],sub:"bob",groups:["staff"],exp:$e}')")
-J_OLD=$(mkjwt "$(jq -nc --argjson e $((NOW-3600)) '{iss:"https://issuer.test",aud:["showback-test"],sub:"alice-admin",groups:["platform-admins"],exp:$e}')")
+J_ADMIN=$(mkjwt "$(jq -nc --argjson e $((NOW+3600)) '{iss:"krateo.io",principal:"human",sub:"alice-admin",groups:["platform-admins"],exp:$e}')")
+J_SVC=$(mkjwt "$(jq -nc --argjson e $((NOW+3600)) '{iss:"krateo.io",principal:"service",sub:"authn",groups:["platform-admins"],exp:$e}')")
+J_USER=$(mkjwt "$(jq -nc --argjson e $((NOW+3600)) '{iss:"krateo.io",principal:"human",sub:"bob",groups:["staff"],exp:$e}')")
+J_OLD=$(mkjwt "$(jq -nc --argjson e $((NOW-3600)) '{iss:"krateo.io",principal:"human",sub:"alice-admin",groups:["platform-admins"],exp:$e}')")
 expect "$(k -n krateo-showback get secret showback-endpoint -o jsonpath='{.data}' | jq -r 'keys | join(",")')" server-url "the endpoint Secret holds only the server URL (no credential anywhere)"
 expect "$(k -n krateo-showback get serviceaccounts,secrets -o name | grep -c 'portal-reader\|endpoint-reader')" 0 "no reader ServiceAccount and no token Secret"
 for ra in showback-platform showback-composition-platform; do
@@ -514,6 +514,7 @@ for ra in showback-platform showback-composition-platform; do
     code() { nocred $NS "$SNOW" -o /dev/null -w '%{http_code}' "$@" "$SBU$rp"; }
     expect "$(code -H "Authorization: Bearer $J_ADMIN")" 200 "$ra with an admin's JWT: ${rp%%\?*} -> 200"
     expect "$(code -H "Authorization: Bearer $J_USER")" 403 "$ra with a non-admin's JWT: ${rp%%\?*} -> 403"
+    expect "$(code -H "Authorization: Bearer $J_SVC")" 403 "$ra with authn's own service token (admin groups, principal service): ${rp%%\?*} -> 403"
     expect "$(code -H "Authorization: Bearer $J_OLD")" 401 "$ra with an expired admin JWT: ${rp%%\?*} -> 401"
     expect "$(code -H "Authorization: Bearer ${J_ADMIN%?}x")" 401 "$ra with a corrupted signature: ${rp%%\?*} -> 401"
     expect "$(code)" 401 "$ra without a token (a background call): ${rp%%\?*} -> 401"

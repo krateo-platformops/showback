@@ -477,6 +477,10 @@
             "jwksTTL": {
               "type": "string",
               "pattern": "^[0-9]+(s|m|h)$"
+            },
+            "requirePrincipal": {
+              "type": "string",
+              "pattern": "^[a-z]*$"
             }
           }
         }

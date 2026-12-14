@@ -105,14 +105,18 @@ spec:
             - name: AUTH_READERS
               value: {{ .Values.auth.readers | default list | toJson | quote }}
             {{- with .Values.auth.jwt }}
-            {{- if or .jwksUrl .publicKey .issuer .audience $.Values.auth.adminGroups }}
-            {{- if not (and .issuer .audience $.Values.auth.adminGroups (or .jwksUrl .publicKey) (not (and .jwksUrl .publicKey))) }}
-            {{- fail "auth.jwt: for reads across tenants give auth.jwt.issuer, auth.jwt.audience, auth.adminGroups and exactly one of auth.jwt.jwksUrl and auth.jwt.publicKey (or none of them)" }}
+            {{- if or .jwksUrl .publicKey .issuer $.Values.auth.adminGroups }}
+            {{- if not (and .issuer $.Values.auth.adminGroups (or .jwksUrl .publicKey) (not (and .jwksUrl .publicKey))) }}
+            {{- fail "auth.jwt: for reads across tenants give auth.jwt.issuer, auth.adminGroups and exactly one of auth.jwt.jwksUrl and auth.jwt.publicKey (or none of them)" }}
             {{- end }}
             - name: AUTH_JWT_ISSUER
               value: {{ .issuer | quote }}
+            {{- if .audience }}
             - name: AUTH_JWT_AUDIENCE
               value: {{ .audience | quote }}
+            {{- end }}
+            - name: AUTH_JWT_REQUIRE_PRINCIPAL
+              value: {{ .requirePrincipal | quote }}
             - name: AUTH_JWT_GROUPS_CLAIM
               value: {{ .groupsClaim | quote }}
             - name: AUTH_JWT_ALGS

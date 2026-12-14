@@ -55,7 +55,7 @@ func mint(t *testing.T, key *rsa.PrivateKey, kid, alg string, claims map[string]
 var now0 = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 
 func good(extra map[string]any) map[string]any {
-	c := map[string]any{"iss": "https://issuer.test", "aud": []string{"showback"}, "sub": "alice", "groups": []string{"staff", "platform-admins"},
+	c := map[string]any{"iss": "https://issuer.test", "aud": []string{"showback"}, "sub": "alice", "groups": []string{"staff", "platform-admins"}, "principal": "human",
 		"exp": now0.Add(time.Hour).Unix(), "iat": now0.Unix()}
 	for k, v := range extra {
 		if v == nil {
@@ -71,13 +71,89 @@ func verifier(t *testing.T, key *rsa.PrivateKey) *Authenticator {
 	t.Helper()
 	der, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
 	v, err := NewJWTVerifier(JWTConfig{PublicKeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
-		Issuer: "https://issuer.test", Audience: "showback", GroupsClaim: "groups", Now: func() time.Time { return now0 }})
+		Issuer: "https://issuer.test", Audience: "showback", RequirePrincipal: "human", GroupsClaim: "groups", Now: func() time.Time { return now0 }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	a, _ := New(ModeOff, "x", nil, nil, 0)
 	a.SetAdminJWT(v, []string{"platform-admins"})
 	return a
+}
+
+// verifierWith is verifier with the audience and principal settings of the test.
+func verifierWith(t *testing.T, key *rsa.PrivateKey, audience, principal string) *Authenticator {
+	t.Helper()
+	der, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	v, err := NewJWTVerifier(JWTConfig{PublicKeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
+		Issuer: "https://issuer.test", Audience: audience, RequirePrincipal: principal, GroupsClaim: "groups", Now: func() time.Time { return now0 }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := New(ModeOff, "x", nil, nil, 0)
+	a.SetAdminJWT(v, []string{"platform-admins"})
+	return a
+}
+
+// authn issues no audience: with none configured the claim is not checked (present, absent or anything); when configured it is required.
+func TestAudienceIsOptional(t *testing.T) {
+	key := testKey(t)
+	ctx := context.Background()
+	none := verifierWith(t, key, "", "human")
+	for name, aud := range map[string]any{"absent": nil, "other": []string{"whatever"}, "string": "x"} {
+		if _, err := none.VerifyAdmin(ctx, mint(t, key, "", "RS256", good(map[string]any{"aud": aud}))); err != nil {
+			t.Errorf("no audience configured, aud %s: %v", name, err)
+		}
+	}
+	set := verifierWith(t, key, "showback", "human")
+	if _, err := set.VerifyAdmin(ctx, mint(t, key, "", "RS256", good(nil))); err != nil {
+		t.Errorf("audience configured and matching: %v", err)
+	}
+	for name, aud := range map[string]any{"absent": nil, "other": []string{"x"}} {
+		if _, err := set.VerifyAdmin(ctx, mint(t, key, "", "RS256", good(map[string]any{"aud": aud}))); !errors.Is(err, ErrInvalidJWT) {
+			t.Errorf("audience configured, aud %s: %v", name, err)
+		}
+	}
+}
+
+// Only a person's sign-in reads across tenants: the principal must be the required one and no act (delegation) may be present, whatever the groups.
+func TestPrincipalAndDelegation(t *testing.T) {
+	key := testKey(t)
+	ctx := context.Background()
+	a := verifierWith(t, key, "", "human")
+	cases := []struct {
+		name string
+		mod  map[string]any
+		want error
+	}{
+		{"human admin", nil, nil},
+		{"human non-admin", map[string]any{"groups": []string{"staff"}}, ErrForbidden},
+		{"service with admin groups (authn's own token, snowplow's background calls)", map[string]any{"principal": "service"}, ErrForbidden},
+		{"agent with admin groups", map[string]any{"principal": "agent"}, ErrForbidden},
+		{"controller with admin groups", map[string]any{"principal": "controller"}, ErrForbidden},
+		{"principal absent (authn before 0.39.0)", map[string]any{"principal": nil}, ErrForbidden},
+		{"principal empty", map[string]any{"principal": ""}, ErrForbidden},
+		{"human acting on a user's behalf (act)", map[string]any{"act": map[string]any{"sub": "agent-1"}}, ErrForbidden},
+		{"act empty object", map[string]any{"act": map[string]any{}}, ErrForbidden},
+	}
+	for _, c := range cases {
+		_, err := a.VerifyAdmin(ctx, mint(t, key, "", "RS256", good(c.mod)))
+		if !errors.Is(err, c.want) || (c.want == nil && err != nil) {
+			t.Errorf("%s: got %v, want %v", c.name, err, c.want)
+		}
+	}
+	// With the check off (requirePrincipal empty) a service or an absent principal passes, but delegation is still refused.
+	off := verifierWith(t, key, "", "")
+	if _, err := off.VerifyAdmin(ctx, mint(t, key, "", "RS256", good(map[string]any{"principal": nil}))); err != nil {
+		t.Errorf("principal check off: %v", err)
+	}
+	if _, err := off.VerifyAdmin(ctx, mint(t, key, "", "RS256", good(map[string]any{"act": map[string]any{"sub": "x"}}))); !errors.Is(err, ErrForbidden) {
+		t.Errorf("act is refused whatever the principal check: %v", err)
+	}
+	// The principal is read only after the signature: a forged principal is a bad signature.
+	other := testKey(t)
+	if _, err := a.VerifyAdmin(ctx, mint(t, other, "", "RS256", good(nil))); !errors.Is(err, ErrInvalidJWT) {
+		t.Errorf("forged: %v", err)
+	}
 }
 
 func TestVerifyAdmin(t *testing.T) {
@@ -148,11 +224,15 @@ func TestNewJWTVerifierValidates(t *testing.T) {
 	if _, err := NewJWTVerifier(ok); err != nil {
 		t.Fatal(err)
 	}
+	noAud := ok
+	noAud.Audience = ""
+	if _, err := NewJWTVerifier(noAud); err != nil {
+		t.Fatalf("the audience is optional: %v", err)
+	}
 	for name, mod := range map[string]func(*JWTConfig){
 		"no key source":   func(c *JWTConfig) { c.JWKSURL = "" },
 		"two key sources": func(c *JWTConfig) { c.PublicKeyPEM = "x" },
 		"no issuer":       func(c *JWTConfig) { c.Issuer = "" },
-		"no audience":     func(c *JWTConfig) { c.Audience = "" },
 		"no groups claim": func(c *JWTConfig) { c.GroupsClaim = "" },
 		"alg none":        func(c *JWTConfig) { c.Algs = []string{"none"} },
 		"alg HS256":       func(c *JWTConfig) { c.Algs = []string{"HS256"} },

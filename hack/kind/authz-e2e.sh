@@ -16,10 +16,11 @@
 # window counts once and unpriced usage counts.
 #
 # Reads across tenants (no tenant named: /v1/showback, /v1/pricelists, /v1/feeds, /v1/unattributed) need the signed-in user's JWT,
-# verified against a key set (a test JWKS served in the cluster: the keys are generated here, never a real issuer's): 200 for
-# a valid token whose groups include an admin group, 403 for a valid token of anyone else (snowplow's own service identity among
-# them), 401 without a token or with one that is wrongly signed, for another issuer or audience, expired, alg none or HS256, or
-# a ServiceAccount token. A read that names exactly one tenant needs no token; two tenants are a 400.
+# verified against a key set (a test JWKS served in the cluster: the keys are generated here, never a real issuer's), with the
+# shape of authn's tokens (no aud, claim groups, claim principal): 200 for a person's token (principal human) whose groups include
+# an admin group; 403 for a valid token of anyone else, for principal service with admin groups (authn's own token to snowplow),
+# a token with no principal, and a token with an act claim; 401 without a token or with one that is wrongly signed, for another
+# issuer, expired, alg none or HS256, or a ServiceAccount token. A read that names exactly one tenant needs no token; two tenants are a 400.
 #
 # Proves: no token / garbage / a token for another audience -> 401; a mapped ServiceAccount
 # writes its own source (202, rows land) and not another (403, nothing stored), also for a
@@ -127,7 +128,7 @@ spec:
       image: busybox:1.37
       command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
       volumeMounts: [{name: www, mountPath: /www}]
-  volumes: [{name: www, configMap: {name: jwks}}]
+  volumes: [{name: www, configMap: {name: jwks, items: [{key: jwks.json, path: .well-known/jwks.json}]}}]
 ---
 apiVersion: v1
 kind: Service
@@ -138,7 +139,7 @@ spec:
 YAML
 CHART=$(mktemp -d)
 cp -r "$ROOT/helm/showback" "$CHART/" && sed -i.bak 's/CHART_VERSION/0.0.0-e2e/g' "$CHART/showback/Chart.yaml" "$CHART/showback/values.yaml"
-render() { helm template sb "$CHART/showback" -n $NS --set auth.jwt.jwksUrl="http://jwks.$NS.svc:8080/jwks.json" --set auth.jwt.issuer=https://issuer.test --set auth.jwt.audience=showback-test --set-json 'auth.adminGroups=["platform-admins"]' --set clickhouse.address=clickhouse.$NS.svc:9000 --set-json "auth.writers=$WRITERS" --set-json "auth.readers=$READERS" \
+render() { helm template sb "$CHART/showback" -n $NS --set auth.jwt.jwksUrl="http://jwks.$NS.svc:8080/.well-known/jwks.json" --set auth.jwt.issuer=krateo.io --set-json 'auth.adminGroups=["platform-admins"]' --set clickhouse.address=clickhouse.$NS.svc:9000 --set-json "auth.writers=$WRITERS" --set-json "auth.readers=$READERS" \
   --set clickhouse.username=showback_app --set clickhouse.password="$APP_PW" "$@"; }
 render --show-only templates/serviceaccount.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/auth-delegator.yaml | k apply -f - >/dev/null && pass "chart's ServiceAccount + auth-delegator binding applied"
@@ -262,13 +263,18 @@ mkjwt() { # mkjwt <claims json> <key file> <alg>: a compact JWT signed with a te
     HS256) printf '%s.%s.%s' "$h" "$p" "$(printf secret | b64u)" ;;
     *) sig=$(printf '%s.%s' "$h" "$p" | openssl dgst -sha256 -sign "$2" | b64u); printf '%s.%s.%s' "$h" "$p" "$sig" ;;
   esac; }
-claims() { jq -nc --arg sub "$1" --argjson groups "$2" --arg iss "${3:-https://issuer.test}" --arg aud "${4:-showback-test}" --argjson exp "${5:-$((NOW + 3600))}" '{iss:$iss,aud:[$aud],sub:$sub,groups:$groups,exp:$exp,iat:$exp}'; }
+claims() { # claims <sub> <groups json> [iss] [principal|-] [exp] [act json]: authn's shape (no aud); principal "-" omits it
+  jq -nc --arg sub "$1" --argjson groups "$2" --arg iss "${3:-krateo.io}" --arg pr "${4:-human}" --argjson exp "${5:-$((NOW + 3600))}" --argjson act "${6:-null}" \
+    '{iss:$iss,sub:$sub,groups:$groups,exp:$exp,iat:$exp} + (if $pr == "-" then {} else {principal:$pr} end) + (if $act == null then {} else {act:$act} end)'; }
 J_ADMIN=$(mkjwt "$(claims alice '["staff","platform-admins"]')" "$WORK/jwt.key" RS256)
 J_USER=$(mkjwt "$(claims bob '["staff"]')" "$WORK/jwt.key" RS256)
 J_SNOWPLOW=$(mkjwt "$(claims system:serviceaccount:krateo-system:snowplow '["system:serviceaccounts"]')" "$WORK/jwt.key" RS256)
 J_ISS=$(mkjwt "$(claims alice '["platform-admins"]' https://elsewhere.test)" "$WORK/jwt.key" RS256)
-J_AUD=$(mkjwt "$(claims alice '["platform-admins"]' https://issuer.test other-audience)" "$WORK/jwt.key" RS256)
-J_EXP=$(mkjwt "$(claims alice '["platform-admins"]' https://issuer.test showback-test $((NOW - 3600)))" "$WORK/jwt.key" RS256)
+J_SVC=$(mkjwt "$(claims authn '["platform-admins"]' krateo.io service)" "$WORK/jwt.key" RS256)
+J_AGENT=$(mkjwt "$(claims agent-1 '["platform-admins"]' krateo.io agent)" "$WORK/jwt.key" RS256)
+J_NOPR=$(mkjwt "$(claims alice '["platform-admins"]' krateo.io -)" "$WORK/jwt.key" RS256)
+J_ACT=$(mkjwt "$(claims alice '["platform-admins"]' krateo.io human $((NOW + 3600)) '{"sub":"agent-1"}')" "$WORK/jwt.key" RS256)
+J_EXP=$(mkjwt "$(claims alice '["platform-admins"]' krateo.io human $((NOW - 3600)))" "$WORK/jwt.key" RS256)
 J_SIG=$(mkjwt "$(claims alice '["platform-admins"]')" "$WORK/jwt-other.key" RS256)
 J_NONE=$(mkjwt "$(claims alice '["platform-admins"]')" "" none)
 J_HS=$(mkjwt "$(claims alice '["platform-admins"]')" "" HS256)
@@ -284,7 +290,10 @@ for path in /v1/showback "/v1/showback?granularity=monthly" /v1/pricelists /v1/f
   want "a non-admin user's JWT: $path"            "$(cget "$J_USER" "$path" | tail -1)" 403
   want "snowplow's own identity (valid token, no admin group): $path" "$(cget "$J_SNOWPLOW" "$path" | tail -1)" 403
   want "PLANTED CONTROL, another issuer: $path"   "$(cget "$J_ISS" "$path" | tail -1)" 401
-  want "PLANTED CONTROL, another audience: $path" "$(cget "$J_AUD" "$path" | tail -1)" 401
+  want "principal service with admin groups (authn's own token): $path" "$(cget "$J_SVC" "$path" | tail -1)" 403
+  want "principal agent with admin groups: $path"  "$(cget "$J_AGENT" "$path" | tail -1)" 403
+  want "no principal (authn before 0.39.0), admin groups: $path" "$(cget "$J_NOPR" "$path" | tail -1)" 403
+  want "a person's token with an act claim (delegation): $path" "$(cget "$J_ACT" "$path" | tail -1)" 403
   want "PLANTED CONTROL, expired: $path"          "$(cget "$J_EXP" "$path" | tail -1)" 401
   want "PLANTED CONTROL, signed by another key: $path" "$(cget "$J_SIG" "$path" | tail -1)" 401
   want "PLANTED CONTROL, alg none: $path"         "$(cget "$J_NONE" "$path" | tail -1)" 401

@@ -32,13 +32,17 @@ type JWTConfig struct {
 	JWKSURL      string
 	PublicKeyPEM string
 	Issuer       string // the `iss` claim, exactly
-	Audience     string // must be among the `aud` claim
-	GroupsClaim  string // the claim that lists the user's groups (an array of strings, or one string)
-	Algs         []string
-	Leeway       time.Duration // clock skew tolerated on exp and nbf
-	JWKSTTL      time.Duration // how long a fetched key set is trusted
-	HTTP         *http.Client
-	Now          func() time.Time
+	// Audience, when set, must be among the `aud` claim; when empty the claim is not checked (authn issues tokens with no audience).
+	Audience string
+	// RequirePrincipal, when set, is the value the `principal` claim must have for a read across tenants ("human": a person's sign-in; a
+	// token of a service, an agent or a controller, or one from an authn that issues no principal, is refused). Empty: not checked.
+	RequirePrincipal string
+	GroupsClaim      string // the claim that lists the user's groups (an array of strings, or one string)
+	Algs             []string
+	Leeway           time.Duration // clock skew tolerated on exp and nbf
+	JWKSTTL          time.Duration // how long a fetched key set is trusted
+	HTTP             *http.Client
+	Now              func() time.Time
 }
 
 var allowedAlgs = map[string]crypto.Hash{"RS256": crypto.SHA256, "RS384": crypto.SHA384, "RS512": crypto.SHA512}
@@ -57,8 +61,10 @@ type JWTVerifier struct {
 
 // Claims are what the handlers need of a verified token.
 type Claims struct {
-	Subject string
-	Groups  []string
+	Subject   string
+	Groups    []string
+	Principal string // the `principal` claim ("" when absent)
+	Delegated bool   // the token carries an `act` claim: someone acts on the subject's behalf
 }
 
 // NewJWTVerifier validates the configuration and, for a PEM key, parses it.
@@ -68,8 +74,6 @@ func NewJWTVerifier(cfg JWTConfig) (*JWTVerifier, error) {
 		return nil, errors.New("jwt: give exactly one of a JWKS URL and a public key")
 	case cfg.Issuer == "":
 		return nil, errors.New("jwt: the issuer is required")
-	case cfg.Audience == "":
-		return nil, errors.New("jwt: the audience is required")
 	case cfg.GroupsClaim == "":
 		return nil, errors.New("jwt: the groups claim name is required")
 	}
@@ -247,7 +251,7 @@ func (v *JWTVerifier) Verify(ctx context.Context, token string) (Claims, error) 
 	if iss, _ := c["iss"].(string); iss != v.cfg.Issuer {
 		return bad("wrong issuer")
 	}
-	if !audContains(c["aud"], v.cfg.Audience) {
+	if v.cfg.Audience != "" && !audContains(c["aud"], v.cfg.Audience) {
 		return bad("wrong audience")
 	}
 	now := v.cfg.Now()
@@ -262,7 +266,9 @@ func (v *JWTVerifier) Verify(ctx context.Context, token string) (Claims, error) 
 		return bad("not yet valid")
 	}
 	sub, _ := c["sub"].(string)
-	return Claims{Subject: sub, Groups: stringList(c[v.cfg.GroupsClaim])}, nil
+	principal, _ := c["principal"].(string)
+	_, delegated := c["act"]
+	return Claims{Subject: sub, Groups: stringList(c[v.cfg.GroupsClaim]), Principal: principal, Delegated: delegated}, nil
 }
 
 func audContains(aud any, want string) bool {
@@ -322,6 +328,11 @@ func (a *Authenticator) VerifyAdmin(ctx context.Context, token string) (string, 
 	c, err := a.jwt.Verify(ctx, token)
 	if err != nil {
 		return "", err
+	}
+	// A read across tenants is for a person acting for themselves: not a service or an agent (principal), and not anyone acting on a user's
+	// behalf (act), whatever groups the token carries.
+	if c.Delegated || (a.jwt.cfg.RequirePrincipal != "" && c.Principal != a.jwt.cfg.RequirePrincipal) {
+		return c.Subject, ErrForbidden
 	}
 	for _, g := range c.Groups {
 		if _, ok := a.adminGroups[g]; ok {

@@ -271,12 +271,18 @@ func buildAuth(log *slog.Logger) (*auth.Authenticator, error) {
 	return az, nil
 }
 
-// buildJWT reads AUTH_JWT_JWKS_URL or AUTH_JWT_PUBLIC_KEY (one of them), AUTH_JWT_ISSUER, AUTH_JWT_AUDIENCE, AUTH_JWT_GROUPS_CLAIM,
+// buildJWT reads AUTH_JWT_JWKS_URL or AUTH_JWT_PUBLIC_KEY (one of them), AUTH_JWT_ISSUER, AUTH_JWT_AUDIENCE (optional), AUTH_JWT_REQUIRE_PRINCIPAL (default human), AUTH_JWT_GROUPS_CLAIM,
 // AUTH_JWT_ALGS (JSON array, default ["RS256"]), AUTH_JWT_JWKS_TTL and AUTH_ADMIN_GROUPS (JSON array). All unset: nil, no error. Partly set:
 // an error naming what is missing.
 func buildJWT() (*auth.JWTVerifier, []string, error) {
 	cfg := auth.JWTConfig{JWKSURL: os.Getenv("AUTH_JWT_JWKS_URL"), PublicKeyPEM: os.Getenv("AUTH_JWT_PUBLIC_KEY"),
 		Issuer: os.Getenv("AUTH_JWT_ISSUER"), Audience: os.Getenv("AUTH_JWT_AUDIENCE"), GroupsClaim: os.Getenv("AUTH_JWT_GROUPS_CLAIM")}
+	// AUTH_JWT_REQUIRE_PRINCIPAL: unset means "human" (a person's sign-in); set to "" turns the check off.
+	if v, ok := os.LookupEnv("AUTH_JWT_REQUIRE_PRINCIPAL"); ok {
+		cfg.RequirePrincipal = v
+	} else {
+		cfg.RequirePrincipal = "human"
+	}
 	var groups []string
 	if raw := os.Getenv("AUTH_ADMIN_GROUPS"); raw != "" {
 		if err := json.Unmarshal([]byte(raw), &groups); err != nil {

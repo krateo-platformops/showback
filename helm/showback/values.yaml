@@ -62,7 +62,7 @@ auth:
   readers: []
   # Reads across tenants (a read that names no tenant: /v1/showback, /v1/feeds, /v1/unattributed, /v1/pricelists) are answered only for the
   # signed-in user's JWT, issued by the platform's authn and forwarded by snowplow on an `exportJwt` stage. showback verifies it against the
-  # issuer's published key and answers only when the token's groups include one of adminGroups: 401 without a token or with one that does not
+  # issuer's published key and answers only when the token's groups include one of adminGroups and its principal is a person: 401 without a token or with one that does not
   # verify (wrong signature, algorithm, issuer, audience, expired), 403 for a valid token of anyone else. Nothing here names a cluster: with
   # these unset (the default) nobody reads across tenants, and a read that names exactly one tenant still needs no token.
   adminGroups: []
@@ -70,9 +70,15 @@ auth:
     # Where the verification key comes from: exactly one of jwksUrl (the issuer's JWKS) and publicKey (a PEM RSA public key).
     jwksUrl: ""
     publicKey: ""
-    # The `iss` claim, exactly, and the `aud` claim that must contain this value.
+    # The `iss` claim, exactly (authn's is "krateo.io": set it here, there is no default).
     issuer: ""
+    # Optional. When set, the token's `aud` must contain it; when empty `aud` is not checked. authn issues tokens with NO audience, so leave it
+    # empty for authn's tokens; set it for an issuer that does issue one.
     audience: ""
+    # The `principal` claim a token must carry for a read across tenants: "human" is a person's sign-in. "service" (authn's own token to snowplow,
+    # what snowplow's background calls carry), "agent", "controller" and a token with no principal (authn before 0.39.0) are refused. "" turns the
+    # check off. A token with an `act` claim (someone acting on a user's behalf) is refused whatever this says.
+    requirePrincipal: human
     # The claim that lists the user's groups (an array of strings, or one string).
     groupsClaim: groups
     algorithms: [RS256]

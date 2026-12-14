@@ -280,6 +280,9 @@ func TestCrossTenantReadsNeedAnAdminJWT(t *testing.T) {
 	admin := jwt(t, "alice", []string{"staff", "platform-admins"}, nil)
 	user := jwt(t, "bob", []string{"staff"}, nil)
 	snowplow := jwt(t, "system:serviceaccount:krateo-system:snowplow", []string{"system:serviceaccounts"}, nil) // valid, but not an end user
+	service := jwt(t, "authn", []string{"platform-admins"}, map[string]any{"principal": "service"})             // authn's own token to snowplow, even with admin groups
+	noPrincipal := jwt(t, "alice", []string{"platform-admins"}, map[string]any{"principal": nil})               // a token from an authn that issues none
+	delegated := jwt(t, "alice", []string{"platform-admins"}, map[string]any{"act": map[string]any{"sub": "agent-1"}})
 	invalid := map[string]string{
 		"garbage":        "nope",
 		"wrong issuer":   jwt(t, "alice", []string{"platform-admins"}, map[string]any{"iss": "https://elsewhere.test"}),
@@ -297,7 +300,8 @@ func TestCrossTenantReadsNeedAnAdminJWT(t *testing.T) {
 				t.Errorf("%s with %s: %d", p, name, w.Code)
 			}
 		}
-		for name, tok := range map[string]string{"a non-admin user": user, "snowplow's own service identity": snowplow} {
+		for name, tok := range map[string]string{"a non-admin user": user, "snowplow's own service identity": snowplow, "principal service with admin groups": service,
+			"principal absent": noPrincipal, "a delegated token (act)": delegated} {
 			if w := do(mux, "GET", p, tok, ""); w.Code != 403 {
 				t.Errorf("%s as %s: %d", p, name, w.Code)
 			}

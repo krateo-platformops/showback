@@ -38,7 +38,7 @@ func newVerifier(t *testing.T) *auth.JWTVerifier {
 	t.Helper()
 	der, _ := x509.MarshalPKIXPublicKey(&testJWTKey(t).PublicKey)
 	v, err := auth.NewJWTVerifier(auth.JWTConfig{PublicKeyPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})),
-		Issuer: "https://issuer.test", Audience: "showback", GroupsClaim: "groups"})
+		Issuer: "https://issuer.test", Audience: "showback", RequirePrincipal: "human", GroupsClaim: "groups"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func newVerifier(t *testing.T) *auth.JWTVerifier {
 // jwt signs (RS256) a token of the test issuer for sub with groups; mod may change any claim (nil deletes it).
 func jwt(t *testing.T, sub string, groups []string, mod map[string]any) string {
 	t.Helper()
-	c := map[string]any{"iss": "https://issuer.test", "aud": []string{"showback"}, "sub": sub, "groups": groups, "exp": time.Now().Add(time.Hour).Unix()}
+	c := map[string]any{"iss": "https://issuer.test", "aud": []string{"showback"}, "sub": sub, "groups": groups, "principal": "human", "exp": time.Now().Add(time.Hour).Unix()}
 	for k, v := range mod {
 		if v == nil {
 			delete(c, k)
