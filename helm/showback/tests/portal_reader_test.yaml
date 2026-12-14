@@ -1,0 +1,80 @@
+suite: reads across tenants (the signed-in admin's JWT)
+release: {name: t, namespace: krateo-system}
+templates:
+  - templates/deployment.yaml
+  - templates/tenant-view-guard-policy.yaml
+  - templates/tenant-view-namespace-endpoint.yaml
+capabilities:
+  apiVersions: [policies.kyverno.io/v1/GeneratingPolicy, policies.kyverno.io/v1/ValidatingPolicy]
+tests:
+  - it: sets none of the JWT env by default (the default render is unchanged)
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AUTH_ADMIN_GROUPS}
+          any: true
+      - notExists: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_ISSUER')]"}
+  - it: passes the verification settings to the service, none of them defaulted to a cluster
+    set:
+      auth.adminGroups: [platform-admins]
+      auth.jwt: {jwksUrl: "https://issuer.example/jwks", issuer: "https://issuer.example", audience: showback-api, groupsClaim: roles}
+    template: templates/deployment.yaml
+    asserts:
+      - equal: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_ISSUER')].value", value: "https://issuer.example"}
+      - equal: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_AUDIENCE')].value", value: showback-api}
+      - equal: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_GROUPS_CLAIM')].value", value: roles}
+      - equal: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_JWKS_URL')].value", value: "https://issuer.example/jwks"}
+      - equal: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_ALGS')].value", value: '["RS256"]'}
+      - equal: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_REQUIRE_PRINCIPAL')].value", value: human}
+      - equal: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_ADMIN_GROUPS')].value", value: '["platform-admins"]'}
+      - notExists: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_PUBLIC_KEY')]"}
+  - it: the audience is optional, with none set the service gets none (authn issues none), and the principal check can be turned off
+    set:
+      auth.adminGroups: [platform-admins]
+      auth.jwt: {jwksUrl: "http://authn.example:8080/.well-known/jwks.json", issuer: i, requirePrincipal: ""}
+    template: templates/deployment.yaml
+    asserts:
+      - notExists: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_AUDIENCE')]"}
+      - equal: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_REQUIRE_PRINCIPAL')].value", value: ""}
+  - it: a public key instead of a JWKS URL
+    set:
+      auth.adminGroups: [platform-admins]
+      auth.jwt: {publicKey: "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n", issuer: i}
+    template: templates/deployment.yaml
+    asserts:
+      - exists: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_PUBLIC_KEY')]"}
+      - notExists: {path: "spec.template.spec.containers[0].env[?(@.name=='AUTH_JWT_JWKS_URL')]"}
+  - it: refuses a partial configuration
+    asserts:
+      - failedTemplate: {errorPattern: "auth.jwt: for reads across tenants give"}
+    template: templates/deployment.yaml
+    set: {auth.adminGroups: [platform-admins]}
+  - it: refuses a JWKS URL and a public key together
+    template: templates/deployment.yaml
+    set: {auth.adminGroups: [g], auth.jwt: {jwksUrl: "https://x/jwks", publicKey: k, issuer: i, audience: a}}
+    asserts:
+      - failedTemplate: {errorPattern: "exactly one of"}
+  - it: refuses an issuer and audience without admin groups
+    template: templates/deployment.yaml
+    set: {auth.jwt: {jwksUrl: "https://x/jwks", issuer: i}}
+    asserts:
+      - failedTemplate: {errorPattern: "auth.jwt: for reads across tenants give"}
+  - it: the schema refuses an unknown algorithm
+    template: templates/deployment.yaml
+    set: {auth.jwt.algorithms: [none]}
+    asserts:
+      - failedTemplate: {}
+  - it: with tenantView the chart renders only the credential-less endpoint Secret (no ServiceAccount, no token)
+    set: {tenantView.enabled: true}
+    template: templates/tenant-view-namespace-endpoint.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - equal: {path: stringData, value: {server-url: "http://t-showback.krateo-system.svc:8080"}}
+        documentSelector: {path: kind, value: Secret}
+  - it: the guard refuses exportJwt outside the showback namespace
+    set: {tenantView.enabled: true}
+    template: templates/tenant-view-guard-policy.yaml
+    asserts:
+      - matchRegex: {path: "spec.validations[4].expression", pattern: 'object.metadata.namespace == "krateo-showback"\s+\|\| object.spec.\?api.orValue\(\[\]\).all\(s, s.\?exportJwt.orValue\(false\) == false\)'}
+      - matchRegex: {path: "spec.validations[4].message", pattern: 'exportJwt'}

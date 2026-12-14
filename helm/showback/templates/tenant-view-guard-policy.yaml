@@ -41,6 +41,16 @@ spec:
     - name: path
       expression: >-
         {{ include "showback.tenantPath" . }}
+{{- if include "showback.costs.on" . }}
+    # The composition-level pages: the paths of the generated RESTActions showback-tenant-costs and showback-tenant-composition, for this
+    # tenant. Identical to the generating policy's by construction: both include showback.costs.path.
+    - name: costsPaths
+      expression: >-
+        {{ include "showback.costs.pathsCEL" "costs" }}
+    - name: compositionPaths
+      expression: >-
+        {{ include "showback.costs.pathsCEL" "composition" }}
+{{- end }}
   validations:
     - expression: >-
         size(variables.stages) == 0
@@ -60,7 +70,24 @@ spec:
         || variables.tenant == ""
         || (object.metadata.name == "showback-tenant"
             && variables.stages.all(s, s.?path.orValue("") == variables.path))
+{{- if include "showback.costs.on" . }}
+        || (object.metadata.name == "showback-tenant-costs"
+            && variables.stages.all(s, s.?path.orValue("") in variables.costsPaths))
+        || (object.metadata.name == "showback-tenant-composition"
+            && variables.stages.all(s, s.?path.orValue("") in variables.compositionPaths))
+{{- end }}
       messageExpression: >-
+{{- if include "showback.costs.on" . }}
+        "In a tenant namespace only the RESTActions showback-tenant, showback-tenant-costs and showback-tenant-composition may use the "
+        + "showback endpoint, each with its query pinned to tenant " + variables.tenant + "."
+{{- else }}
         "In a tenant namespace only the RESTAction showback-tenant may use the showback "
         + "endpoint, with the query pinned to tenant " + variables.tenant + "."
+{{- end }}
+    - expression: >-
+        object.metadata.namespace == "{{ .Values.tenantView.namespace }}"
+        || object.spec.?api.orValue([]).all(s, s.?exportJwt.orValue(false) == false)
+      message: >-
+        exportJwt (the requester's own token, for reads across tenants) may be used only by RESTActions in
+        {{ .Values.tenantView.namespace }}, which only platform admins can read.
 {{- end }}

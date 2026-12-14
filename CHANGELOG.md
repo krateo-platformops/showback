@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+### BREAKING (reads across tenants need an admin's JWT)
+
+- A read that names no tenant now needs the signed-in user's JWT (issued by the platform's authn, forwarded by snowplow on an `exportJwt` stage),
+  verified against the issuer's key, that is a person's (`principal` is `human`, no `act` claim) and whose groups include one of `auth.adminGroups`: `GET /v1/showback`, `GET /v1/feeds`, `GET /v1/unattributed`
+  without `tenant`, and `GET /v1/pricelists` (always across tenants). `401` without a token or with one that does not verify (signature, algorithm,
+  issuer, audience, expiry); `403` for a valid token of anyone else, authn's own `service` token (what snowplow's background calls carry) and tokens with no principal or with `act` among them. A read that names exactly one tenant needs
+  no token, as before; `tenant` given twice is `400`. The token is never logged or echoed. Anyone calling these without a tenant and without a
+  token must send an admin's JWT or name the tenant.
+- New values: `auth.adminGroups` and `auth.jwt` (`jwksUrl` or `publicKey`, `issuer`, optional `audience` (authn issues none), `groupsClaim`, `requirePrincipal`, `algorithms`, `jwksTTL`), none naming a
+  cluster; the chart refuses a partial setting. The platform RESTActions (`showback-platform` and the new admin page) forward the requester's JWT
+  (`exportJwt: true`) through `showback-endpoint`; the guard policy refuses `exportJwt` outside `tenantView.namespace`.
+
+### Added (composition-level showback: portal pages)
+
+- `portal.composition.enabled` (off by default; the default render is byte-identical): a tenant "Costs" page (month to date, AI credit used against
+  the allowance, data status, the month's compositions with their cost, the child platform composition and a Charges line; a composition opens its
+  items and its external resources, current and ended), generated in every tenant namespace by the GeneratingPolicies `showback-tenant-costs` and `showback-tenant-costs-page`; and an
+  admin "Showback" page with the tabs Tenants, Price list, Meter catalog and Charges and the Add charge form that creates a `Charge`.
+- The guard policy admits the two generated RESTActions `showback-tenant-costs` and `showback-tenant-composition` only against their own tenant-pinned
+  paths (with the pages off the guard is unchanged).
+- API (read, no token, strict parameters, like `GET /v1/showback`): `GET /v1/feeds`, `GET /v1/unattributed`, `GET /v1/composition-items`, and the modes
+  `composition_id=<id>` and `type=composition` of `GET /v1/resources` (current and ended rows; `open=true` is unchanged and still the ledger reader's).
+  `GET /v1/feeds` judges freshness by the checker's limits.
+
 ### Added (composition-level showback: derivation, checker, alerts)
 
 - The derivation loop (`compositionShowback.derive`): hourly usage rows (source `ledger`) from the resource ledger, closed windows only, gated on

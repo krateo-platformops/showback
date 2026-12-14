@@ -1,0 +1,216 @@
+suite: composition-level portal pages
+release: {name: t, namespace: krateo-system}
+templates:
+  - templates/portal/costs-platform.yaml
+  - templates/portal/costs-tenant-generating-policy.yaml
+  - templates/tenant-view-guard-policy.yaml
+  - templates/kyverno-rbac.yaml
+  - templates/portal/page-platform.yaml
+capabilities:
+  apiVersions: [policies.kyverno.io/v1/GeneratingPolicy, policies.kyverno.io/v1/ValidatingPolicy]
+tests:
+  - it: renders none of it by default, and with the portal alone
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/portal/costs-platform.yaml
+      - hasDocuments: {count: 0}
+        template: templates/portal/costs-tenant-generating-policy.yaml
+  - it: the portal alone changes neither the guard nor the Kyverno grants
+    set: {portal.enabled: true, tenantView.enabled: true}
+    asserts:
+      - notMatchRegex: {path: 'spec.validations[3].expression', pattern: 'showback-tenant-costs'}
+        template: templates/tenant-view-guard-policy.yaml
+      - lengthEqual: {path: spec.variables, count: 3}
+        template: templates/tenant-view-guard-policy.yaml
+      - notMatchRegex: {path: 'spec.validations[3].messageExpression', pattern: 'showback-tenant-costs'}
+        template: templates/tenant-view-guard-policy.yaml
+      - lengthEqual: {path: rules, count: 3}
+        template: templates/kyverno-rbac.yaml
+        documentIndex: 0
+  - it: refuses portal.composition.enabled without the portal
+    set: {tenantView.enabled: true, compositionShowback.enabled: true, portal.composition.enabled: true}
+    template: templates/portal/costs-tenant-generating-policy.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "needs portal.enabled"}
+  - it: refuses portal.composition.enabled without tenantView
+    set: {portal.enabled: true, compositionShowback.enabled: true, portal.composition.enabled: true}
+    template: templates/portal/page-platform.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "needs tenantView.enabled"}
+  - it: refuses portal.composition.enabled without compositionShowback
+    set: {portal.enabled: true, tenantView.enabled: true, portal.composition.enabled: true}
+    template: templates/portal/costs-tenant-generating-policy.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "needs compositionShowback.enabled"}
+  - it: the closed schema refuses an unknown key
+    set: {portal.enabled: true, tenantView.enabled: true, compositionShowback.enabled: true, portal.composition.enabled: true, portal.composition.bogus: 1}
+    template: templates/portal/costs-tenant-generating-policy.yaml
+    asserts:
+      - failedTemplate: {}
+  - it: a negative allowance is refused
+    set: {portal.enabled: true, tenantView.enabled: true, compositionShowback.enabled: true, portal.composition.enabled: true, portal.composition.aiCredit.allowances: {trial: -1}}
+    template: templates/portal/costs-tenant-generating-policy.yaml
+    asserts:
+      - failedTemplate: {}
+  - it: the admin page root carries the nav annotations and the page set is in the showback namespace
+    set: &on {portal.enabled: true, tenantView.enabled: true, compositionShowback.enabled: true, portal.composition.enabled: true}
+    template: templates/portal/costs-platform.yaml
+    documentSelector: {path: metadata.name, value: page-showback-admin}
+    asserts:
+      - isKind: {of: Flex}
+      - equal: {path: metadata.namespace, value: krateo-showback}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-path"]', value: /showback-admin}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-label"]', value: Showback}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-group"]', value: Administration}
+      - equal: {path: 'metadata.annotations["krateo.io/nav-order"]', value: "37"}
+  - it: the admin tabs are the four the page promises
+    set: *on
+    template: templates/portal/costs-platform.yaml
+    documentSelector: {path: metadata.name, value: sba-tabs}
+    asserts:
+      - isKind: {of: Tabs}
+      - equal: {path: "spec.widgetData.items[0].label", value: Tenants}
+      - equal: {path: "spec.widgetData.items[1].label", value: Price list}
+      - equal: {path: "spec.widgetData.items[2].label", value: Meter catalog}
+      - equal: {path: "spec.widgetData.items[3].label", value: Charges}
+  - it: the Add charge form posts a Charge and overrides only metadata and spec
+    set: *on
+    template: templates/portal/costs-platform.yaml
+    documentSelector: {path: metadata.name, value: sba-add-charge}
+    asserts:
+      - isKind: {of: Form}
+      - equal: {path: "spec.widgetData.actions.rest[0].type", value: rest}
+      - equal: {path: "spec.widgetData.actions.rest[0].resourceRefId", value: charge-to-post}
+      - equal: {path: "spec.widgetData.actions.rest[0].payloadToOverride[0].name", value: metadata}
+      - equal: {path: "spec.widgetData.actions.rest[0].payloadToOverride[1].name", value: spec}
+      - lengthEqual: {path: "spec.widgetData.actions.rest[0].payloadToOverride", count: 2}
+      - equal: {path: "spec.resourcesRefsTemplate[0].template.resource", value: charges}
+      - equal: {path: "spec.resourcesRefsTemplate[0].template.verb", value: POST}
+      - equal: {path: "spec.resourcesRefsTemplate[0].template.apiVersion", value: showback.krateo.io/v1alpha1}
+      - notMatchRegex: {path: "spec.widgetData.actions.rest[0].payloadToOverride[1].value", pattern: created-by}
+  - it: the platform RESTAction is read-only and reads the resources as the signed-in person
+    set: *on
+    template: templates/portal/costs-platform.yaml
+    documentSelector: {path: metadata.name, value: showback-composition-platform}
+    asserts:
+      - isKind: {of: RESTAction}
+      - equal: {path: metadata.namespace, value: krateo-showback}
+      - lengthEqual: {path: spec.api, count: 7}
+      - equal: {path: "spec.api[1].path", value: /v1/feeds}
+      - equal: {path: "spec.api[3].path", value: /apis/showback.krateo.io/v1alpha1/pricelists}
+      - isNull: {path: "spec.api[3].endpointRef"}
+      - isNull: {path: "spec.api[5].endpointRef"}
+  - it: the admin page Role is namespaced, names its widgets and the RESTAction, and is bound to the admin groups
+    set: *on
+    template: templates/portal/costs-platform.yaml
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - equal: {path: metadata.name, value: t-showback-composition-page-reader}
+      - equal: {path: metadata.namespace, value: krateo-showback}
+      - contains:
+          path: rules
+          content: {apiGroups: [templates.krateo.io], resources: [restactions], resourceNames: [showback-composition-platform], verbs: [get]}
+      - contains:
+          path: rules
+          content: {apiGroups: [widgets.templates.krateo.io], resources: [forms], resourceNames: [sba-add-charge], verbs: [get]}
+      - notContains:
+          path: rules
+          content: {apiGroups: [showback.krateo.io], resources: [charges], verbs: [create]}
+  - it: the admin page Role is bound to the admin groups only
+    set: *on
+    template: templates/portal/costs-platform.yaml
+    documentSelector: {path: kind, value: RoleBinding}
+    asserts:
+      - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]}
+  - it: both tenant policies select tenant namespaces, synchronize, and read the user from the label
+    set: *on
+    template: templates/portal/costs-tenant-generating-policy.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: GeneratingPolicy}
+      - equal: {path: metadata.name, value: showback-tenant-costs}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: showback-tenant-costs-page}
+        documentIndex: 1
+      - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {"krateo.io/tenant": "true"}}
+      - equal: {path: spec.evaluation.synchronize.enabled, value: true}
+      - equal: {path: spec.evaluation.skipBackgroundRequests, value: false}
+      - equal: {path: 'spec.variables[0].expression', value: 'string(object.metadata.labels["krateo.io/tenant-user"])'}
+  - it: the RESTAction policy carries the two RESTActions with the tenant pinned in their paths
+    set: *on
+    template: templates/portal/costs-tenant-generating-policy.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'spec.variables[3].expression', pattern: 'replace\("__NS__", string\(object.metadata.name\)\).replace\("__USER__", variables.tenant\).replace\("__ALLOWANCE__", variables.allowance\)'}
+      - matchRegex: {path: 'spec.variables[3].expression', pattern: '/v1/feeds\?tenant=__USER__'}
+      - matchRegex: {path: 'spec.variables[3].expression', pattern: '"kind":"RESTAction"'}
+      - notMatchRegex: {path: 'spec.variables[3].expression', pattern: '"kind":"Flex"|"kind":"Role"'}
+  - it: the page policy carries the widgets and the tenant's own Role and RoleBinding, never a ClusterRole
+    set: *on
+    template: templates/portal/costs-tenant-generating-policy.yaml
+    documentIndex: 1
+    asserts:
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: 'replace\("__NS__", string\(object.metadata.name\)\).replace\("__USER__", variables.tenant\)\)$'}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"name":"showback-costs-reader","namespace":"__NS__"'}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"kind":"RoleBinding".*"subjects":\[\{"apiGroup":"rbac.authorization.k8s.io","kind":"User","name":"__USER__"\}\]'}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: 'ClusterRole|"kind":"RESTAction"'}
+  - it: the allowance comes from the chart's own table by plan, never from the annotation
+    set:
+      <<: *on
+      portal.composition.aiCredit: {defaultPlan: trial, allowances: {trial: 5, standard: 30.5}}
+    template: templates/portal/costs-tenant-generating-policy.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: 'spec.variables[1].expression', value: 'object.metadata.?annotations["llm.krateo.io/plan"].orValue("trial")'}
+      - matchRegex: {path: 'spec.variables[2].expression', pattern: '\{"standard":30.5,"trial":5\}\[\?variables.plan\].hasValue\(\)'}
+  - it: with no allowances the allowance is null
+    set: *on
+    template: templates/portal/costs-tenant-generating-policy.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: 'spec.variables[2].expression', pattern: '^\{\}\[\?variables.plan\].hasValue\(\)'}
+  - it: the guard admits the two generated RESTActions, each only against its own pinned paths
+    set:
+      <<: *on
+    template: templates/tenant-view-guard-policy.yaml
+    asserts:
+      - equal: {path: 'spec.variables[3].name', value: costsPaths}
+      - equal: {path: 'spec.variables[4].name', value: compositionPaths}
+      - matchRegex: {path: 'spec.variables[3].expression', pattern: "'/v1/feeds\\?tenant=__TENANT__'"}
+      - matchRegex: {path: 'spec.variables[3].expression', pattern: "\\.map\\(p, p\\.replace\\('__TENANT__', variables\\.tenant\\)\\)$"}
+      - matchRegex: {path: 'spec.variables[4].expression', pattern: "/v1/composition-items\\?tenant=__TENANT__&composition_id="}
+      - notMatchRegex: {path: 'spec.variables[4].expression', pattern: "/v1/feeds"}
+      - matchRegex: {path: 'spec.validations[3].expression', pattern: 'name == "showback-tenant"\s+&& variables.stages.all\(s, s.\?path.orValue\(""\) == variables.path\)'}
+      - matchRegex: {path: 'spec.validations[3].expression', pattern: 'name == "showback-tenant-costs"\s+&& variables.stages.all\(s, s.\?path.orValue\(""\) in variables.costsPaths\)'}
+      - matchRegex: {path: 'spec.validations[3].expression', pattern: 'name == "showback-tenant-composition"\s+&& variables.stages.all\(s, s.\?path.orValue\(""\) in variables.compositionPaths\)'}
+      - matchRegex: {path: 'spec.validations[3].messageExpression', pattern: 'showback-tenant-costs and showback-tenant-composition'}
+  - it: the guard keeps its other rules with the pages on (showback namespace read-only, literal endpoint name)
+    set: *on
+    template: templates/tenant-view-guard-policy.yaml
+    asserts:
+      - matchRegex: {path: 'spec.validations[0].expression', pattern: 'object.metadata.namespace == "krateo-showback"'}
+      - matchRegex: {path: 'spec.validations[1].expression', pattern: 'contains\("\$\{"\)'}
+      - matchRegex: {path: 'spec.validations[2].expression', pattern: '\["", "GET", "get"\]'}
+  - it: Kyverno's background grant adds exactly the three widget kinds of the tenant page
+    set: *on
+    template: templates/kyverno-rbac.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: "rules[2]", value: {apiGroups: [widgets.templates.krateo.io], resources: [progresses, tags, buttons], verbs: [get, list, watch, create, update, patch, delete]}}
+  - it: the existing platform page is unchanged by the composition pages
+    set: *on
+    template: templates/portal/page-platform.yaml
+    documentSelector: {path: metadata.name, value: page-showback}
+    asserts:
+      - equal: {path: 'metadata.annotations["krateo.io/nav-path"]', value: /showback}
+  - it: the platform RESTAction forwards the requester's JWT (exportJwt) to showback, the resource tabs read as the person
+    set: *on
+    template: templates/portal/costs-platform.yaml
+    documentSelector: {path: metadata.name, value: showback-composition-platform}
+    asserts:
+      - equal: {path: "spec.api[0].exportJwt", value: true}
+      - equal: {path: "spec.api[0].endpointRef", value: {name: showback-endpoint, namespace: krateo-showback}}
+      - equal: {path: "spec.api[1].exportJwt", value: true}
+      - equal: {path: "spec.api[1].endpointRef", value: {name: showback-endpoint, namespace: krateo-showback}}
+      - equal: {path: "spec.api[2].exportJwt", value: true}
+      - equal: {path: "spec.api[2].endpointRef", value: {name: showback-endpoint, namespace: krateo-showback}}

@@ -91,6 +91,10 @@ jobs:
         run: |
           python -m pip install pyyaml jsonschema
           python -I hack/portal/test-portal.py
+      - name: Composition-level portal pages validate against the real widget CRDs
+        # The tenant Costs page and the admin Showback page (and the guard's allow-list of the tenant RESTActions, string for string), rendered
+        # and resolved over recorded-shape input against the frontend-crds at the floor; planted undeclared fields must fail.
+        run: python -I hack/portal/test-composition.py
       - name: Optional pieces refuse and rename as designed
         run: |
           set -euo pipefail
@@ -133,6 +137,18 @@ jobs:
           for bad in 'compositionShowback.bogus=1' 'compositionShowback.resync=soon' 'compositionShowback.admin.groups={*}' 'compositionShowback.admin.groups={system:authenticated}'; do
             if helm template t $c --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
           done
+          # the composition-level portal pages: off by default (byte-identical render with the portal on), refused without what they read
+          base=(--set tenantView.enabled=true --set portal.enabled=true --set compositionShowback.enabled=true "${kv[@]}")
+          helm template t $c -n krateo-system "${base[@]}" > "$RUNNER_TEMP/pages-off.yaml"
+          if grep -qE 'showback-tenant-costs|page-showback-admin' "$RUNNER_TEMP/pages-off.yaml"; then echo "::error::the composition pages rendered by default"; exit 1; fi
+          out=$(helm template t $c -n krateo-system "${base[@]}" --set portal.composition.enabled=true)
+          grep -q 'name: showback-tenant-costs' <<<"$out"
+          grep -q 'name: page-showback-admin' <<<"$out"
+          grep -q 'showback-tenant-composition' <<<"$out"
+          for bad in 'portal.composition.bogus=1' 'portal.composition.aiCredit.allowances.trial=-1' 'portal.composition.nav.tenant.path=Costs'; do
+            if helm template t $c -n krateo-system "${base[@]}" --set portal.composition.enabled=true --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
+          done
+          if helm template t $c "${kv[@]}" --set tenantView.enabled=true --set portal.enabled=true --set portal.composition.enabled=true >/dev/null 2>&1; then echo "::error::composition pages rendered without compositionShowback"; exit 1; fi
 
   # The release pipeline's smoke test, run on every PR without pushing, so it is proven
   # before any tag rather than for the first time on a release.

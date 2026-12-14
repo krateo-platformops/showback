@@ -36,8 +36,8 @@ clickhouse:
 
 # Write authorization. Write endpoints (POST /v1/usage, POST /v1/pricelists,
 # POST /v1/admin/rerate) need `Authorization: Bearer <ServiceAccount token>`,
-# validated with a Kubernetes TokenReview for the audience below. Read
-# endpoints are not covered yet.
+# validated with a Kubernetes TokenReview for the audience below. A read that
+# names no tenant needs the signed-in admin's JWT (auth.jwt, auth.adminGroups).
 auth:
   # enforce: authenticate and authorize every write (default).
   # off: NO authentication, any pod that reaches the Service can write any
@@ -56,10 +56,34 @@ auth:
   #     # GET /v1/resources) next to `host-meter` (compute rows), e.g. sources: [host-meter, cmp-usage-collector, ledger-reader]
   writers: []
   # Who may read raw usage (GET /v1/usage/sum): user -> the metrics it may sum ("*" = any).
-  # Anyone not listed gets 403 (401 without a valid token). The other reads are not covered.
+  # Anyone not listed gets 403 (401 without a valid token). A metric "*" is a right to sum every metric, not to read across tenants.
   #   - user: system:serviceaccount:<namespace>:<serviceaccount>
   #     metrics: [llm_cost_usd]
   readers: []
+  # Reads across tenants (a read that names no tenant: /v1/showback, /v1/feeds, /v1/unattributed, /v1/pricelists) are answered only for the
+  # signed-in user's JWT, issued by the platform's authn and forwarded by snowplow on an `exportJwt` stage. showback verifies it against the
+  # issuer's published key and answers only when the token's groups include one of adminGroups and its principal is a person: 401 without a token or with one that does not
+  # verify (wrong signature, algorithm, issuer, audience, expired), 403 for a valid token of anyone else. Nothing here names a cluster: with
+  # these unset (the default) nobody reads across tenants, and a read that names exactly one tenant still needs no token.
+  adminGroups: []
+  jwt:
+    # Where the verification key comes from: exactly one of jwksUrl (the issuer's JWKS) and publicKey (a PEM RSA public key).
+    jwksUrl: ""
+    publicKey: ""
+    # The `iss` claim, exactly (authn's is "krateo.io": set it here, there is no default).
+    issuer: ""
+    # Optional. When set, the token's `aud` must contain it; when empty `aud` is not checked. authn issues tokens with NO audience, so leave it
+    # empty for authn's tokens; set it for an issuer that does issue one.
+    audience: ""
+    # The `principal` claim a token must carry for a read across tenants: "human" is a person's sign-in. "service" (authn's own token to snowplow,
+    # what snowplow's background calls carry), "agent", "controller" and a token with no principal (authn before 0.39.0) are refused. "" turns the
+    # check off. A token with an `act` claim (someone acting on a user's behalf) is refused whatever this says.
+    requirePrincipal: human
+    # The claim that lists the user's groups (an array of strings, or one string).
+    groupsClaim: groups
+    algorithms: [RS256]
+    # How long a fetched key set is trusted (an unknown key id refetches it, at most every 30 seconds).
+    jwksTTL: 5m
 
 # Retention of the RAW tables (usage_records, showback_records), counted from a row's window start.
 # The daily rollups (showback_daily, showback_daily_by_tag) are never expired.
@@ -92,8 +116,8 @@ affinity: {}
 # chart renders exactly the objects it rendered before they existed.
 # ---------------------------------------------------------------------------------------------
 
-# Who may open a connection to the showback API. showback has no authentication on its reads, and
-# a tenant namespace allows all egress, so without this any tenant pod could read every tenant's
+# Who may open a connection to the showback API. A read that names one tenant needs no token, and
+# a tenant namespace allows all egress, so without this any tenant pod could read any tenant's
 # costs. Needs a CNI that enforces NetworkPolicy (inert otherwise).
 # Each peer is admitted by namespace AND pod label, both narrow: a tenant pod carrying a listed
 # label is still refused, because it does not run in the listed namespace.
@@ -201,6 +225,38 @@ portal:
     namespaces: []
     # DEPRECATED with `namespaces`: namespace -> user, for a listed namespace whose label cannot be read (helm template, or not created yet).
     users: {}
+  # The composition-level pages (OFF by default: with it off the chart renders exactly what it rendered before):
+  #  - a tenant "Costs" page in every tenant namespace (a Kyverno GeneratingPolicy, like the tenant variant above): month to date,
+  #    AI credit used against the allowance, whether the data is fresh, and the month's compositions with their cost; a click on a
+  #    composition opens its items and its resources (current and ended) on the same page;
+  #  - an admin "Showback" page with the tabs Tenants, Price list, Meter catalog and Charges, and the form that creates a Charge.
+  # Needs portal.enabled, tenantView.enabled and compositionShowback.enabled (the resources the admin page lists), and the Kyverno
+  # kinds tenantView needs. The guard policy then also admits two more generated RESTActions per tenant, each with its paths pinned
+  # to the tenant (showback-tenant-costs, showback-tenant-composition).
+  composition:
+    enabled: false
+    nav:
+      tenant:
+        path: /costs
+        group: Administration
+        label: Costs
+        icon: fa-receipt
+        order: "36"
+      platform:
+        path: /showback-admin
+        group: Administration
+        label: Showback
+        icon: fa-chart-pie
+        order: "37"
+    # The AI credit a tenant may use, for the "used of allowance" line, in USD by plan name. A tenant's plan is the annotation
+    # llm.krateo.io/plan of its namespace, else defaultPlan. A plan with no entry (or an empty defaultPlan) shows the used amount alone.
+    # The amounts are deploy-time configuration of yours; none ships with the chart.
+    aiCredit:
+      defaultPlan: ""
+      allowances: {}
+    # Blueprints whose compositions are the tenant's own platform (labelled "platform" in the Costs table).
+    platformBlueprints:
+      - selfservice-krateo
 
 # ---------------------------------------------------------------------------------------------
 # Composition-level showback: the showback.krateo.io/v1alpha1 resources (MeterDefinition, PriceList, Charge), the controllers in the

@@ -120,6 +120,9 @@ type Authenticator struct {
 	now      func() time.Time
 	writers  map[string]grant
 	readers  map[string]map[string]struct{}
+	// jwt verifies the signed-in user's JWT for reads across tenants; adminGroups are the groups that may make them.
+	jwt         *JWTVerifier
+	adminGroups map[string]struct{}
 
 	mu    sync.Mutex
 	cache map[string]cacheEntry

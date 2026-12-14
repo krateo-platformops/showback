@@ -70,12 +70,16 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 |---|---|---|
 | `POST` | `/v1/usage` | Ingest UsageRecords (object or array). Idempotent: `recordId` defaults to a deterministic hash of the usage window **and its source** (`source`, org, tenant, blueprint, resource, metric, window start), so two sources never collide on one window. |
 | `POST` | `/v1/pricelists` | Upsert price periods; closes overlapping open periods, reloads the dictionary. |
-| `GET` | `/v1/pricelists` | List price periods. |
-| `GET` | `/v1/showback` | Query rollups. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). |
+| `GET` | `/v1/pricelists` | List price periods. Needs a reader token (see [Read authorization](#read-authorization-breaking-since-the-composition-level-pages)). |
+| `GET` | `/v1/showback` | Query rollups; name one `tenant` or send a reader token. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). |
 | `POST` | `/v1/admin/rerate` | Recompute a window (`from`, `to` required). |
 | `POST` | `/v1/admin/remeter` | Re-derive the ledger windows of a range (`from`, `to` required), then re-rate it. Admin writers only. See [Derivation](#derivation-and-the-checker). |
 | `POST` | `/v1/resources` | Post resource-ledger revisions (`{"revisions": [...]}`), source `ledger-reader`. See [Composition-level showback](#composition-level-showback). |
 | `GET` | `/v1/resources?tenant=<t>&open=true` | The open ledger rows of a tenant (`{"items": [...]}`), readable by the `ledger-reader` writer. |
+| `GET` | `/v1/resources?tenant=<t>&composition_id=<id>` | Page read: one composition's own resource and every resource it owns, current **and ended** (newest revision of each). `type=composition` instead of `composition_id` lists the tenant's compositions. `tenant` is required, once. No token, `tenant` required (see Read authorization). |
+| `GET` | `/v1/composition-items?tenant=<t>&composition_id=<id>&from&to` | Page read: what one composition amounted to over `[from, to)` (RFC3339 or `YYYY-MM-DD`, at most 400 days): per `(metric, class)` the quantity, `unitPrice`, `cost` and a `status` (`priced`, `unpriced` with `cost: null`, or `showback_only`). Read from the deduplicated rated records. |
+| `GET` | `/v1/feeds[?tenant=<t>]` | Page read: the freshness of every feed of the tenant (every tenant when none is named, with a reader token): `stale`, the failure `class` (`unreachable`, `unauthorized`, `forbidden_kind`, `no_credential`, `never_observed` or `silent`), `lastObservedAt`, `ageSeconds`, `limitSeconds`. Judged by the checker's limits (`CHECKER_STALE_*`, `CHECKER_NEVER_AFTER`), so the page and the alert agree. |
+| `GET` | `/v1/unattributed?from&to[&tenant=<t>]` | Page read: the lines of the unattributed view over the closed windows of `[from, to)` (RFC3339, at most 7 days) where what a feed observed and what was attributed differ by more than float noise. |
 | `POST` | `/v1/observed` | Post observed denominators (`{"rows": [...]}`), source `ledger-reader`. |
 | `POST` | `/v1/heartbeat` | Report a feed's state for a tenant, source `ledger-reader`; only `ok` advances the watermark. |
 | `GET` | `/healthz`, `/readyz` | Probes. |
@@ -85,11 +89,55 @@ Snowplow widgets consume `GET /v1/showback` through a `RESTAction`
 
 Write endpoints (`POST /v1/usage`, `POST /v1/pricelists`, `POST /v1/admin/rerate`, `POST /v1/resources`, `POST /v1/observed`, `POST /v1/heartbeat`, and the read `GET /v1/resources`) require a
 ServiceAccount token and a matching writer entry: see [Write authorization](#write-authorization).
-Read endpoints (`GET /v1/showback`, `GET /v1/pricelists`) have no authentication yet, and the
-engine filters only by the parameters a query names. Whoever
-can reach the API, or call a RESTAction pointing at it, sees what that query returns: pin
-`tenant` (and `org`) in the RESTAction for each audience, and restrict who can reach the
-Service.
+### Read authorization (breaking since the composition-level pages)
+
+A read that names **exactly one tenant** (`tenant=<name>`, given once) needs no token, as before: the guard policy pins a tenant's own RESTAction to
+its tenant, and `networkPolicy.ingress` restricts who can open a connection. A read that names **no tenant** (`tenant` absent or empty) reads every
+tenant, and now needs the **signed-in user's JWT**, the one the platform's authn issued, as `Authorization: Bearer`. showback verifies its signature
+against the issuer's published key and answers only when the token is a **person's** (`principal` is `human`, no `act` claim) and its groups include one of
+`auth.adminGroups`. This covers `GET /v1/showback`,
+`GET /v1/feeds`, `GET /v1/unattributed` and `GET /v1/pricelists` (the price list belongs to no tenant, so it is always a read across tenants).
+Without a token, or with one that does not verify (wrong signature, an algorithm that is not allowed, never `none`; another issuer or audience;
+expired or not yet valid), the answer is `401`; with a valid token of a user in no admin group, or that is not a person's (below), it is `403`; `tenant` given twice is `400`, with or
+without a token. `GET /v1/composition-items` and the composition modes of `GET /v1/resources` always require `tenant`;
+`GET /v1/resources?...&open=true` is the `ledger-reader` writer's alone; `GET /v1/usage/sum` is unchanged. `auth.mode=off` (tests only) checks nothing.
+With `auth.adminGroups` and `auth.jwt` unset (the default) nobody reads across tenants.
+
+**Breaking** for anyone calling `GET /v1/showback`, `/v1/feeds`, `/v1/unattributed` or `/v1/pricelists` without a tenant and without a token: send an
+admin's JWT, or name the tenant. A ServiceAccount token is not accepted for a read across tenants. The sample RESTAction in `examples/` reads
+across tenants and needs `exportJwt: true` for that reason.
+
+Configuration, with no default that names a cluster (`auth.jwt` and `auth.adminGroups` in the chart; the service reads `AUTH_JWT_JWKS_URL` or
+`AUTH_JWT_PUBLIC_KEY` (exactly one), `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE` (optional), `AUTH_JWT_GROUPS_CLAIM` (default `groups`),
+`AUTH_JWT_REQUIRE_PRINCIPAL` (default `human`), `AUTH_JWT_ALGS` (default `["RS256"]`; RS256, RS384, RS512), `AUTH_JWT_JWKS_TTL` (default 5m) and
+`AUTH_ADMIN_GROUPS`; the chart refuses a partial setting). For the platform's authn: the algorithm is RS256 and the header carries a `kid`; the JWKS is
+at `/.well-known/jwks.json` on authn's service port (in-cluster http is accepted: `auth.jwt.jwksUrl` is a value you set); `issuer` is `krateo.io`
+(set it in your values, it is not a default in the code); the groups claim is `groups`, an array of strings.
+
+- **Audience is optional.** authn issues tokens with no `aud`. With `auth.jwt.audience` empty (authn's case) the claim is not checked at all; when set,
+  the token must carry it, and a token without it or with another is refused.
+- **Principal.** authn's `principal` claim is `human` for a person's sign-in, `service` for authn's own token to snowplow (exactly what snowplow's
+  background calls, a prewarm for instance, carry), and `agent`, `controller` or `service` for ServiceAccount logins; it is absent on tokens from authn
+  before 0.39.0. A read across tenants requires `principal == auth.jwt.requirePrincipal` (default `human`) **and** an admin group: a `service` token with
+  admin groups, a token with no principal, and an agent are `403`. `requirePrincipal: ""` turns the check off.
+- **Delegation.** A token with an `act` claim (an agent acting on a user's behalf) is refused (`403`) for reads across tenants, whatever its principal and
+  groups: delegation does not carry admin-wide cost reads.
+
+A JWKS is fetched over http(s), cached, refetched for an unknown key id at most every 30 seconds, and the last good set keeps verifying through an
+outage of the key endpoint. The JWT is the requester's, and valid at snowplow until it expires: showback never logs it (nor anything derived from it,
+the subject included), stores it or puts any part of it in an error or a response.
+
+**The platform pages.** The RESTActions in `tenantView.namespace` (`showback-platform` and the admin page's) have `exportJwt: true` on their showback
+stages and call showback through `showback-endpoint`, an Endpoint Secret that holds only the server URL: snowplow then forwards the requester's own
+authn JWT, unchanged. A call snowplow makes in the background (a prewarm) carries snowplow's own identity or no token, and is refused: that identity
+is in no admin group (`403` or `401`), and snowplow keeps its good cached answer. The response is fetched with the requester's token, but cached
+and gated by snowplow's RBAC on the RESTAction, which only platform admins can read. The guard policy refuses `exportJwt` in any RESTAction outside
+`tenantView.namespace`. Nothing else is rendered for this: no ServiceAccount, no token Secret.
+
+The page reads (`GET /v1/feeds`, `GET /v1/unattributed`, `GET /v1/composition-items` and the composition modes of `GET /v1/resources`) have strict
+parameters (nothing unknown, each given once, so a second `tenant` can never be smuggled in behind the pinned one). A tenant's page reaches them only
+through a RESTAction in its own namespace that the guard policy pins to its tenant
+([The composition-level pages](#the-composition-level-pages-portalcomposition)).
 
 ### Reserved blueprint names
 
@@ -486,3 +534,36 @@ A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds
 - `portal.tenant.namespaces` and `portal.tenant.users` are DEPRECATED and kept only as an explicit override: a listed namespace
   is rendered by Helm (the same objects, the user read from its label at install or given in `users`; the render fails when it
   cannot tell who the user is) and the policy skips it, for a namespace whose label cannot be read. Leave them empty.
+
+### The composition-level pages (`portal.composition`)
+
+A fifth block, off by default (with it off the chart renders exactly what it rendered before: the default render is byte-identical). It needs
+`portal.enabled`, `tenantView.enabled` and `compositionShowback.enabled` (the admin page lists the resources that block installs) and Kyverno, and the
+frontend-crds floor of the chart (the widgets used are all declared there).
+
+- **Tenant "Costs" page** (sidebar `/costs`, generated in every tenant namespace by two GeneratingPolicies, `showback-tenant-costs` (the two RESTActions) and `showback-tenant-costs-page` (the widgets and a namespaced
+  Role and RoleBinding `showback-costs-reader` for that tenant's user only; two, so no policy expression outgrows the existing page policy): month to date, the AI credit used against the allowance (a bar), a data
+  status chip (up to date, or out of date with the failure class of the feed, or "no data reported yet"), and a table of the month's compositions with
+  their blueprint, state and cost, including the tenant's child platform composition (`portal.composition.platformBlueprints`), then the tenant-wide
+  **Charges** line, the AI usage and anything attributed to no composition, so the lines add up to the total. A click on a composition opens, on the same
+  route (`/costs?composition=<id>`), its **items** (metric, class, quantity, unit price, cost; a line nobody priced reads "No price set", never zero) and
+  its **external resources**, current and ended (an end that was inferred, not observed, reads "estimated"). The month picker covers the last twelve months.
+- **AI credit.** The "used" amount is the sum of the tenant's `_gateway` / `llm_cost_usd` quantity over the month (read through `GET /v1/showback`:
+  the portal's endpoint carries no credential, and `GET /v1/usage/sum` needs one; the quantity is the same raw sum). The allowance is
+  `portal.composition.aiCredit.allowances[<plan>]` in USD, where the plan is the annotation `llm.krateo.io/plan` of the tenant namespace, else
+  `aiCredit.defaultPlan`; a plan with no entry shows the used amount alone. The amounts are yours: none ships with the chart, and only a number
+  from that table is ever written into the generated RESTAction. The bar is the calendar month, whatever the plan's own window.
+- **Admin "Showback" page** (sidebar `/showback-admin`, in `tenantView.namespace`, readable by `portal.admin.groups` through a namespaced Role):
+  tabs **Tenants** (month total, AI credit used, a data chip with the failure class and the stale feeds, an unattributed chip counting the lines of the
+  last day), **Price list** (the `PriceList` resources), **Meter catalog** (the `MeterDefinition` resources with `childrenWatched`, `objectsObserved`
+  and Ready) and **Charges** (the `Charge` resources of every tenant namespace, with their creator and `billedThrough`), and the **Add charge** form,
+  which creates a `Charge` in the chosen tenant namespace. The resource tabs and the form run **as the signed-in person**: they are read and created
+  with that person's own RBAC (`compositionShowback.admin.groups` hold it) and the Charge admission policies, so a non-admin sees the page chrome and
+  is refused. The creator is never typed: Kyverno stamps it from the request (`compositionShowback.charges.policies.enabled`).
+- **Isolation.** The tenant page reads showback through two generated RESTActions, `showback-tenant-costs` and `showback-tenant-composition`, in the
+  tenant's namespace. The guard policy admits each of them only with every stage's `path` equal to one of an allow-list of paths with the tenant
+  spliced in from the namespace label, the tenant first and once, every request extra `@uri`-encoded or matched against a fixed pattern. The
+  generating policy and the guard include the same template (`showback.costs.path`), so the two cannot drift; the existing `showback-tenant` rule is
+  unchanged. A tenant can therefore read only its own rows, feeds and ledger, and never another tenant's, through the page or by writing its own RESTAction.
+- Kyverno's background controller also needs the widget kinds `progresses`, `tags` and `buttons` (added to the aggregated ClusterRole when this
+  block is on). The deprecated `portal.tenant.namespaces` override does not cover these pages.

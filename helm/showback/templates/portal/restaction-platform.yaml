@@ -4,7 +4,11 @@
 {{- /*
 The platform-wide cost view. It lives in the showback namespace (tenantView.namespace), which is the one place the guard
 policy lets a RESTAction reach the showback endpoint other than the generated per-tenant one, and only read-only (GET).
-So it is allowed by design, not by an exception: the guard is untouched. Snowplow resolves the endpoint with its own
+So it is allowed by design, not by an exception. It reads showback across tenants, which showback answers only for the
+signed-in user's JWT with an admin group (auth.adminGroups): its stages are `exportJwt: true`, so snowplow forwards the requester's own authn
+JWT as the bearer, through showback-endpoint (an Endpoint Secret that holds only the server URL). The response is fetched for the requester,
+and what a requester may see is decided by RBAC on this RESTAction (the Role in rbac.yaml, admins only) and by showback, which refuses a
+token whose groups include no admin group. The guard policy refuses exportJwt in any namespace other than this one.
 ServiceAccount; who may read the RESTAction is decided by the Role in rbac.yaml (platform admins only).
 
 Request extras (the page's query parameters): month (YYYY-MM, default this month, turned into from/to here; "*" = no month filter), tenant,
@@ -26,6 +30,7 @@ spec:
       verb: GET
       continueOnError: true
       errorKey: showbackError
+      exportJwt: true
       endpointRef:
         name: showback-endpoint
         namespace: {{ $ns }}
@@ -41,6 +46,7 @@ spec:
       verb: GET
       continueOnError: true
       errorKey: overviewError
+      exportJwt: true
       endpointRef:
         name: showback-endpoint
         namespace: {{ $ns }}
@@ -49,6 +55,7 @@ spec:
       verb: GET
       continueOnError: true
       errorKey: pricesError
+      exportJwt: true
       endpointRef:
         name: showback-endpoint
         namespace: {{ $ns }}

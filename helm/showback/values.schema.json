@@ -33,6 +33,31 @@
           "minimum": 1
         }
       }
+    },
+    "navEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^/[a-z0-9/-]*$"
+        },
+        "group": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "icon": {
+          "type": "string"
+        },
+        "order": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        }
+      }
     }
   },
   "properties": {
@@ -408,6 +433,56 @@
               }
             }
           }
+        },
+        "adminGroups": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "jwt": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "jwksUrl": {
+              "type": "string",
+              "pattern": "^(https?://.+)?$"
+            },
+            "publicKey": {
+              "type": "string"
+            },
+            "issuer": {
+              "type": "string"
+            },
+            "audience": {
+              "type": "string"
+            },
+            "groupsClaim": {
+              "type": "string",
+              "minLength": 1
+            },
+            "algorithms": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "RS256",
+                  "RS384",
+                  "RS512"
+                ]
+              }
+            },
+            "jwksTTL": {
+              "type": "string",
+              "pattern": "^[0-9]+(s|m|h)$"
+            },
+            "requirePrincipal": {
+              "type": "string",
+              "pattern": "^[a-z]*$"
+            }
+          }
         }
       }
     },
@@ -630,6 +705,56 @@
               "additionalProperties": {
                 "type": "string",
                 "minLength": 1
+              }
+            }
+          }
+        },
+        "composition": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "nav": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "tenant": {
+                  "$ref": "#/$defs/navEntry"
+                },
+                "platform": {
+                  "$ref": "#/$defs/navEntry"
+                }
+              }
+            },
+            "aiCredit": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "defaultPlan": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]*$",
+                  "maxLength": 63
+                },
+                "allowances": {
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z0-9._-]+$",
+                    "maxLength": 63
+                  },
+                  "additionalProperties": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "platformBlueprints": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]+$"
               }
             }
           }

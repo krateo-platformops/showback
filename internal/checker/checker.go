@@ -77,6 +77,41 @@ func failureClass(f store.FeedState) string {
 	return f.Status
 }
 
+// Freshness is the freshness verdict of one feed of one tenant.
+type Freshness struct {
+	Stale bool
+	// Class is why the feed is not advancing (the last failure status, or "silent"); "" when the feed is fresh.
+	Class string
+	// Age is the time since the last heartbeat ok (since first seen, for a feed that never completed a snapshot).
+	Age time.Duration
+	// Limit is the age past which the feed is stale.
+	Limit time.Duration
+}
+
+// WithDefaults returns cfg with every unset field at its default (the limits of CheckFreshness).
+func (c Config) WithDefaults() Config {
+	c.defaults()
+	return c
+}
+
+// Evaluate judges one feed state against cfg (which must come from WithDefaults or have been used by a Check). A feed with no
+// heartbeat ok yet is stale NeverAfter after it first reported; one that stopped is stale StaleAfter[feed] after its last heartbeat ok.
+func Evaluate(f store.FeedState, now time.Time, cfg Config) Freshness {
+	var r Freshness
+	if f.Never() {
+		r.Age, r.Limit = now.Sub(f.FirstSeenAt), cfg.NeverAfter
+	} else {
+		r.Age, r.Limit = now.Sub(f.LastObservedAt), cfg.StaleAfter[f.Feed]
+		if r.Limit <= 0 {
+			r.Limit = cfg.NeverAfter
+		}
+	}
+	if r.Age > r.Limit {
+		r.Stale, r.Class = true, failureClass(f)
+	}
+	return r
+}
+
 // CheckFreshness logs showback.feed.stale for every feed that has not completed a snapshot within its limit, and returns how many.
 // A feed with no heartbeat ok yet is stale NeverAfter after it first reported (or was first expected); one that stopped is stale
 // StaleAfter[feed] after its last heartbeat ok. The line carries the failure class the reader last reported.
@@ -89,23 +124,14 @@ func CheckFreshness(ctx context.Context, src Source, cfg Config) (int, error) {
 	now := cfg.Now().UTC()
 	n := 0
 	for _, f := range states {
-		var age time.Duration
-		var limit time.Duration
-		if f.Never() {
-			age, limit = now.Sub(f.FirstSeenAt), cfg.NeverAfter
-		} else {
-			age, limit = now.Sub(f.LastObservedAt), cfg.StaleAfter[f.Feed]
-			if limit <= 0 {
-				limit = cfg.NeverAfter
-			}
-		}
-		if age <= limit {
+		v := Evaluate(f, now, cfg)
+		if !v.Stale {
 			continue
 		}
 		n++
 		cfg.Log.Warn(MarkerStale,
-			slog.String("feed", f.Feed), slog.String("tenant", f.Tenant), slog.String("class", failureClass(f)),
-			slog.Bool("never_observed", f.Never()), slog.Int64("age_seconds", int64(age.Seconds())), slog.Int64("limit_seconds", int64(limit.Seconds())),
+			slog.String("feed", f.Feed), slog.String("tenant", f.Tenant), slog.String("class", v.Class),
+			slog.Bool("never_observed", f.Never()), slog.Int64("age_seconds", int64(v.Age.Seconds())), slog.Int64("limit_seconds", int64(v.Limit.Seconds())),
 			slog.Time("last_observed_at", f.LastObservedAt), slog.String("detail", f.Detail))
 	}
 	return n, nil

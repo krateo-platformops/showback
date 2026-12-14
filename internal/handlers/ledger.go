@@ -77,8 +77,66 @@ func (h *handler) ingestResources(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"ingested": len(body.Revisions)})
 }
 
-// GET /v1/resources?tenant=<t>&open=true: the newest revision of every resource of the tenant that has not ended.
+// GET /v1/resources has two modes, told apart by their parameters:
+//
+//	?tenant=<t>&open=true                       the open rows of the tenant; the ledger-reader writer only (what a reader diffs against).
+//	?tenant=<t>&composition_id=<id>             one composition's own resource and the resources it owns, current and ended.
+//	?tenant=<t>&type=composition                every composition of the tenant, current and ended (the names the Costs page shows).
+//
+// The second and third are page reads: like GET /v1/showback they carry no credential, the tenant is required (exactly once) and a
+// tenant page's RESTAction is pinned to its own tenant by the guard policy.
 func (h *handler) openResources(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Has("open") {
+		h.openRows(w, r)
+		return
+	}
+	for k := range q {
+		switch k {
+		case "tenant", "composition_id", "type":
+		default:
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("unknown parameter %q", k))
+			return
+		}
+	}
+	tenant, err := one(q, "tenant", true)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	comp, err := one(q, "composition_id", false)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	typ, err := one(q, "type", false)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	var rows []store.ResourceRevision
+	switch {
+	case comp != "" && typ == "":
+		rows, err = h.st.CompositionResources(r.Context(), tenant, comp)
+	case comp == "" && typ == store.TypeComposition:
+		rows, err = h.st.Compositions(r.Context(), tenant)
+	default:
+		writeErr(w, http.StatusBadRequest, errors.New("give open=true (ledger reader), composition_id=<id>, or type=composition"))
+		return
+	}
+	if err != nil {
+		h.log.Error("resources read failed", slog.Any("err", err))
+		writeErr(w, http.StatusInternalServerError, errors.New("resources read failed"))
+		return
+	}
+	if rows == nil {
+		rows = []store.ResourceRevision{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": rows})
+}
+
+// openRows is GET /v1/resources?tenant=<t>&open=true: the newest revision of every resource of the tenant that has not ended.
+func (h *handler) openRows(w http.ResponseWriter, r *http.Request) {
 	if !h.requireLedgerReader(w, r) {
 		return
 	}

@@ -1,0 +1,54 @@
+{{/*
+The composition-level pages: what the tenant RESTActions read, in ONE place, so the generating policy (which writes them) and the guard
+policy (which only admits exactly these) can never differ. Every path is a jq template snowplow evaluates at /call, with the literal
+__TENANT__ where the tenant goes. The tenant comes first and only once; every request extra is @uri-encoded or matched against a
+fixed pattern, so none can add a tenant parameter. No single quote and no backslash may appear (the guard carries them as CEL strings).
+*/}}
+
+{{/* The month of the page (a malformed or missing one is this month) as $m, and its first and next first day as $r. */}}
+{{- define "showback.costs.monthPrelude" -}}
+def nxt($m): ($m[0:4] | tonumber) as $y | ($m[5:7] | tonumber) as $n | (if $n == 12 then [$y + 1, 1] else [$y, $n + 1] end) | (.[0] | tostring) + "-" + (if .[1] < 10 then "0" else "" end) + (.[1] | tostring) + "-01"; ((.month // "") | tostring | if test("^[0-9]{4}-(0[1-9]|1[0-2])$") then . else (now | strftime("%Y-%m")) end) as $m | [($m + "-01"), nxt($m)] as $r |
+{{- end }}
+
+{{/* Call: include "showback.costs.path" "rows|byComposition|compositions|feeds|items|resources" */}}
+{{- define "showback.costs.path" -}}
+{{- if eq . "rows" -}}
+${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/showback?tenant=__TENANT__&granularity=monthly&from=" + $r[0] + "&to=" + $r[1] }
+{{- else if eq . "byComposition" -}}
+${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/showback?tenant=__TENANT__&granularity=monthly&from=" + $r[0] + "&to=" + $r[1] + "&tagKey=composition_id" }
+{{- else if eq . "compositions" -}}
+/v1/resources?tenant=__TENANT__&type=composition
+{{- else if eq . "feeds" -}}
+/v1/feeds?tenant=__TENANT__
+{{- else if eq . "items" -}}
+${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/composition-items?tenant=__TENANT__&composition_id=" + ((.composition // "") | tostring | @uri) + "&from=" + $r[0] + "&to=" + $r[1] }
+{{- else if eq . "resources" -}}
+${ "/v1/resources?tenant=__TENANT__&composition_id=" + ((.composition // "") | tostring | @uri) }
+{{- else -}}
+{{- fail (printf "showback.costs.path: unknown path %q" .) -}}
+{{- end -}}
+{{- end }}
+
+{{/* A CEL list literal of the paths of one RESTAction (costs | composition), with the tenant spliced in: the guard's allow-list. */}}
+{{- define "showback.costs.pathsCEL" -}}
+{{- $names := ternary (list "rows" "byComposition" "compositions" "feeds") (list "items" "resources" "compositions") (eq . "costs") -}}
+[{{ range $i, $n := $names }}{{ if $i }}, {{ end }}'{{ include "showback.costs.path" $n }}'{{ end }}].map(p, p.replace('__TENANT__', variables.tenant))
+{{- end }}
+
+{{/* The portal.composition gate: what the pages read must exist. */}}
+{{- define "showback.costs.gate" -}}
+{{- if not .Values.portal.enabled -}}
+{{- fail "portal.composition.enabled needs portal.enabled" -}}
+{{- end -}}
+{{- if not .Values.tenantView.enabled -}}
+{{- fail "portal.composition.enabled needs tenantView.enabled: the pages read showback through the showback endpoint Secret and the guard policy" -}}
+{{- end -}}
+{{- if not .Values.compositionShowback.enabled -}}
+{{- fail "portal.composition.enabled needs compositionShowback.enabled: the admin page lists the MeterDefinition, PriceList and Charge resources, and the tenant page reads the composition ledger" -}}
+{{- end -}}
+{{- end }}
+
+{{/* True ("true") when the composition pages are on. */}}
+{{- define "showback.costs.on" -}}
+{{- if .Values.portal.composition.enabled -}}true{{- end -}}
+{{- end }}

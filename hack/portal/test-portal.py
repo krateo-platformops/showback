@@ -93,7 +93,7 @@ check(not any(r["resources"] and ("*" in r["resources"] or "secrets" in r["resou
 ra = next(d for d in on if d["kind"] == "RESTAction" and d["metadata"]["name"] == "showback-platform")
 api = {s["name"]: s for s in ra["spec"]["api"]}
 check(ra["metadata"]["namespace"] == NS, "the platform RESTAction is in the showback namespace (what the guard policy allows by design)")
-check(all(s.get("verb") == "GET" and s["endpointRef"] == {"name": "showback-endpoint", "namespace": NS} for s in ra["spec"]["api"]), "every stage is a GET through the showback endpoint of that namespace")
+check(all(s.get("verb") == "GET" and s["endpointRef"] == {"name": "showback-endpoint", "namespace": NS} and s.get("exportJwt") is True for s in ra["spec"]["api"]), "every stage is a GET through the showback endpoint and forwards the requester's JWT (a read that names no tenant needs the signed-in admin's token)")
 check(api["prices"]["path"] == "/v1/pricelists" and api["overview"]["path"].startswith("/v1/showback?"), "price list and overview paths")
 p = L.jq(api["showback"]["path"], {"month": "2026-12", "tenant": "acme", "metric": "cpu hours"})
 check(p == "/v1/showback?granularity=daily&from=2026-12-01&to=2027-01-01&tenant=acme&blueprint=&metric=cpu%20hours", f"December: month becomes from/to across the year end, extras are encoded ({p})")
@@ -263,7 +263,8 @@ EXPECT = [
     "size(variables.stages) == 0 || variables.tenant == \"\" || (object.metadata.name == \"showback-tenant\" && variables.stages.all(s, s.?path.orValue(\"\") == variables.path))",
 ]
 got = [" ".join(v["expression"].split()) for v in guard["spec"]["validations"]]
-check(got == EXPECT, "the guard's four validation rules are exactly the 0.6.0 ones")
+check(got[:4] == EXPECT, "the guard's first four validation rules are exactly the 0.6.0 ones")
+check(len(got) == 5 and got[4] == 'object.metadata.namespace == "krateo-showback" || object.spec.?api.orValue([]).all(s, s.?exportJwt.orValue(false) == false)', "the fifth keeps exportJwt to the showback namespace")
 check(" ".join(guard_vars["stages"].split()) == 'object.spec.?api.orValue([]).filter(s, s.?endpointRef.namespace.orValue("") == "krateo-showback")', "the guard still selects stages by the showback endpoint namespace")
 bad = list(EXPECT); bad[3] = bad[3].replace("== variables.path", "!= \"\"")
 check(got != bad, "PLANTED CONTROL: a weakened fourth rule is not what the chart renders")

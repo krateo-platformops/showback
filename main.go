@@ -93,8 +93,26 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The checker's limits also judge the freshness the portal pages show, so the page and the alert agree.
+	cc := checker.Config{Log: log, StaleAfter: map[string]time.Duration{}}
+	{
+		var err error
+		for env, feed := range map[string]string{"CHECKER_STALE_COMPUTE": store.FeedCompute, "CHECKER_STALE_EXTERNAL": store.FeedExternal, "CHECKER_STALE_LLM": store.FeedLLM} {
+			if err == nil {
+				cc.StaleAfter[feed], err = envDuration(env, 0)
+			}
+		}
+		if err == nil {
+			cc.NeverAfter, err = envDuration("CHECKER_NEVER_AFTER", 0)
+		}
+		if err != nil {
+			log.Error("checker settings", slog.Any("err", err))
+			os.Exit(1)
+		}
+	}
+
 	mux := http.NewServeMux()
-	handlers.Routes(mux, st, log, az)
+	handlers.Routes(mux, st, log, az, handlers.WithFreshness(cc))
 
 	srv := &http.Server{
 		Addr:              ":" + envStr("PORT", "8080"),
@@ -155,20 +173,6 @@ func main() {
 		go derive.Run(ctx, st, dc)
 	}
 	if envBool("CHECKER_ENABLED", false) {
-		cc := checker.Config{Log: log, StaleAfter: map[string]time.Duration{}}
-		var err error
-		for env, feed := range map[string]string{"CHECKER_STALE_COMPUTE": store.FeedCompute, "CHECKER_STALE_EXTERNAL": store.FeedExternal, "CHECKER_STALE_LLM": store.FeedLLM} {
-			if err == nil {
-				cc.StaleAfter[feed], err = envDuration(env, 0)
-			}
-		}
-		if err == nil {
-			cc.NeverAfter, err = envDuration("CHECKER_NEVER_AFTER", 0)
-		}
-		if err != nil {
-			log.Error("checker settings", slog.Any("err", err))
-			os.Exit(1)
-		}
 		go checker.Run(ctx, st, cc)
 	}
 
@@ -257,5 +261,55 @@ func buildAuth(log *slog.Logger) (*auth.Authenticator, error) {
 	if err := az.SetReaders(readers); err != nil {
 		return nil, err
 	}
+	// Reads across tenants: the signed-in user's JWT, verified against authn's key. Nothing has a default that names a cluster; unset
+	// (all of AUTH_JWT_*, AUTH_ADMIN_GROUPS), nobody may read across tenants.
+	if v, groups, err := buildJWT(); err != nil {
+		return nil, err
+	} else if v != nil {
+		az.SetAdminJWT(v, groups)
+	}
 	return az, nil
+}
+
+// buildJWT reads AUTH_JWT_JWKS_URL or AUTH_JWT_PUBLIC_KEY (one of them), AUTH_JWT_ISSUER, AUTH_JWT_AUDIENCE (optional), AUTH_JWT_REQUIRE_PRINCIPAL (default human), AUTH_JWT_GROUPS_CLAIM,
+// AUTH_JWT_ALGS (JSON array, default ["RS256"]), AUTH_JWT_JWKS_TTL and AUTH_ADMIN_GROUPS (JSON array). All unset: nil, no error. Partly set:
+// an error naming what is missing.
+func buildJWT() (*auth.JWTVerifier, []string, error) {
+	cfg := auth.JWTConfig{JWKSURL: os.Getenv("AUTH_JWT_JWKS_URL"), PublicKeyPEM: os.Getenv("AUTH_JWT_PUBLIC_KEY"),
+		Issuer: os.Getenv("AUTH_JWT_ISSUER"), Audience: os.Getenv("AUTH_JWT_AUDIENCE"), GroupsClaim: os.Getenv("AUTH_JWT_GROUPS_CLAIM")}
+	// AUTH_JWT_REQUIRE_PRINCIPAL: unset means "human" (a person's sign-in); set to "" turns the check off.
+	if v, ok := os.LookupEnv("AUTH_JWT_REQUIRE_PRINCIPAL"); ok {
+		cfg.RequirePrincipal = v
+	} else {
+		cfg.RequirePrincipal = "human"
+	}
+	var groups []string
+	if raw := os.Getenv("AUTH_ADMIN_GROUPS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &groups); err != nil {
+			return nil, nil, fmt.Errorf("AUTH_ADMIN_GROUPS: %w", err)
+		}
+	}
+	if raw := os.Getenv("AUTH_JWT_ALGS"); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &cfg.Algs); err != nil {
+			return nil, nil, fmt.Errorf("AUTH_JWT_ALGS: %w", err)
+		}
+	}
+	if raw := os.Getenv("AUTH_JWT_JWKS_TTL"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return nil, nil, fmt.Errorf("AUTH_JWT_JWKS_TTL: %w", err)
+		}
+		cfg.JWKSTTL = d
+	}
+	if cfg.JWKSURL == "" && cfg.PublicKeyPEM == "" && cfg.Issuer == "" && cfg.Audience == "" && cfg.GroupsClaim == "" && len(groups) == 0 {
+		return nil, nil, nil
+	}
+	if len(groups) == 0 {
+		return nil, nil, errors.New("AUTH_ADMIN_GROUPS: no admin group listed")
+	}
+	v, err := auth.NewJWTVerifier(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	return v, groups, nil
 }
