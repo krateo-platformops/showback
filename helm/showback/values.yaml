@@ -201,3 +201,31 @@ portal:
     namespaces: []
     # DEPRECATED with `namespaces`: namespace -> user, for a listed namespace whose label cannot be read (helm template, or not created yet).
     users: {}
+
+# ---------------------------------------------------------------------------------------------
+# Composition-level showback: the showback.krateo.io/v1alpha1 resources (MeterDefinition, PriceList, Charge), the controllers in the
+# service that reconcile them, and the RBAC and admission policies around them. OFF by default: with these defaults the chart renders
+# exactly the objects it rendered before.
+# ---------------------------------------------------------------------------------------------
+compositionShowback:
+  enabled: false
+  # Organization stamped on the rows a Charge produces.
+  org: default
+  # How often every resource is reconciled again; Charges are billed hour by hour, so this is also how late a closed hour reaches the
+  # usage table.
+  resync: 10m
+  crds:
+    # Install the three CRDs with the chart (as templates, so an upgrade updates them; kept on uninstall). false: you install them.
+    install: true
+  admin:
+    # Groups that create, change and delete MeterDefinitions, PriceLists and Charges (a ClusterRole and ClusterRoleBinding, never a
+    # tenant), and that the Charge admission policy lets through. system:masters is always allowed by the policy. [] binds nobody.
+    groups:
+      - admins
+  charges:
+    # Kyverno policies on Charges (policies.kyverno.io/v1 ValidatingPolicy, MutatingPolicy and GeneratingPolicy must be served, or the
+    # render fails): only admins write a Charge, the creator is stamped from the request into showback.krateo.io/created-by (never
+    # typed), and every tenant namespace (labels krateo.io/tenant=true and krateo.io/tenant-user) gets a Role + RoleBinding that let its
+    # user get and list the Charges of that namespace only. Without them RBAC alone governs who writes a Charge.
+    policies:
+      enabled: false

@@ -18,7 +18,11 @@ import (
 	"syscall"
 	"time"
 
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
+
 	"github.com/krateo-platformops/showback/internal/auth"
+	"github.com/krateo-platformops/showback/internal/controllers"
 	"github.com/krateo-platformops/showback/internal/handlers"
 	"github.com/krateo-platformops/showback/internal/store"
 )
@@ -98,6 +102,32 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
+
+	// The showback.krateo.io controllers (PriceList, Charge, MeterDefinition): off unless the chart enables them, because they need the
+	// CRDs and the grants the chart ships with them.
+	if envBool("CONTROLLERS_ENABLED", false) {
+		rc, err := rest.InClusterConfig()
+		if err != nil {
+			log.Error("controllers need an in-cluster configuration", slog.Any("err", err))
+			os.Exit(1)
+		}
+		dyn, err := dynamic.NewForConfig(rc)
+		if err != nil {
+			log.Error("controllers: dynamic client", slog.Any("err", err))
+			os.Exit(1)
+		}
+		resync, err := time.ParseDuration(envStr("CONTROLLERS_RESYNC", "10m"))
+		if err != nil {
+			log.Error("CONTROLLERS_RESYNC must be a duration", slog.Any("err", err))
+			os.Exit(1)
+		}
+		mgr := controllers.New(dyn, st, controllers.Config{Org: envStr("SHOWBACK_ORG", store.DefaultOrg), Resync: resync, Log: log})
+		go func() {
+			if err := mgr.Run(ctx); err != nil {
+				log.Error("controllers stopped", slog.Any("err", err))
+			}
+		}()
+	}
 
 	log.Info("showback listening", slog.String("addr", srv.Addr), slog.String("database", cfg.Database))
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {

@@ -512,3 +512,67 @@ func TestMigrate017_PreCompositionEstate(t *testing.T) {
 		t.Errorf("second run changed tables:\n%s\n%s", u1, u2)
 	}
 }
+
+// Closing keeps history: the period ends at the given instant, windows before it keep their price, windows after it are unpriced, and a
+// period that starts later than the instant is not touched.
+func TestClosePeriodsAndPriceList(t *testing.T) {
+	st := testStore(t, "close")
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	future := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	mk := func(id, metric string, vf time.Time) PriceEntry {
+		return PriceEntry{PriceListID: id, Blueprint: "b", Metric: metric, Unit: "u", UnitPrice: 2, Currency: "USD", ValidFrom: vf}
+	}
+	if err := st.UpsertPrices(ctx, []PriceEntry{mk("l1", "m.a", from), mk("l1", "m.b", from), mk("l1", "m.c", future), mk("l2", "m.d", from)}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	// One named period, then the rest of a list by id.
+	if err := st.ClosePeriods(ctx, []PriceEntry{mk("l1", "m.a", from)}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClosePriceList(ctx, "l1", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ClosePriceList(ctx, "nobody", at); err != nil {
+		t.Fatal(err)
+	}
+	list, err := st.ListPrices(ctx)
+	if err != nil || len(list) != 4 {
+		t.Fatalf("%v %+v", err, list)
+	}
+	for _, p := range list {
+		closed := p.ValidTo != nil
+		switch p.Metric {
+		case "m.a", "m.b":
+			if !closed || !p.ValidTo.Equal(at) || p.UnitPrice != 2 {
+				t.Errorf("%s should end at %v: %+v", p.Metric, at, p)
+			}
+		case "m.c":
+			if closed {
+				t.Errorf("a period that starts later is not touched: %+v", p)
+			}
+		case "m.d":
+			if closed {
+				t.Errorf("another list is not touched: %+v", p)
+			}
+		}
+	}
+	rate := func(id, metric string, ws time.Time) string {
+		r := UsageRecord{RecordID: id, Org: "o", Tenant: "t", Blueprint: "b", ResourceID: id, Metric: metric, Quantity: 1, Unit: "u", WindowStart: ws, WindowEnd: ws.Add(time.Hour)}
+		_ = r.Validate()
+		if err := st.InsertUsage(ctx, []UsageRecord{r}); err != nil {
+			t.Fatal(err)
+		}
+		return rated(t, st, id)
+	}
+	if got := rate("x1", "m.a", at.Add(-time.Hour)); got != "rated|l1|2|2|USD" {
+		t.Errorf("before the close: %s", got)
+	}
+	if got := rate("x2", "m.a", at.Add(time.Hour)); got != "unpriced||0|NULL|" {
+		t.Errorf("after the close: %s", got)
+	}
+}

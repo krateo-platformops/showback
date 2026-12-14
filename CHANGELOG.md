@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added (composition-level showback: the showback.krateo.io resources)
+
+- `compositionShowback.enabled` (new values block, off by default; the default render is unchanged): installs the CRDs `MeterDefinition` and
+  `PriceList` (cluster) and `Charge` (namespaced), runs their controllers in the service, and grants it the RBAC they need.
+  `PriceList` is loaded into the price table (a newer list closes the periods of earlier ones per `(blueprint, metric, class)`, status
+  `loaded`/`rows`/`Ready`); `Charge` is billed hour by hour (Recurring: the amount per calendar month prorated by the hour; OneOff: once) into usage
+  rows of source `charge` with status `billedThrough`; `MeterDefinition` is validated (the collector consumes it and owns its status counts).
+- `compositionShowback.charges.policies.enabled` (needs Kyverno): admins-only writes of a Charge, the creator stamped into
+  `showback.krateo.io/created-by` from the request, and a namespaced read Role per tenant namespace. `compositionShowback.admin.groups` binds the
+  admin ClusterRole.
+- Env: `CONTROLLERS_ENABLED`, `CONTROLLERS_RESYNC`, `SHOWBACK_ORG`.
+
 ### Added (composition-level showback: schema and API)
 
 - Usage records gain the optional fields `composition_id`, `blueprint_version` and `class` (new columns on `usage_records` and `showback_records`, copied

@@ -143,6 +143,73 @@
         }
       }
     },
+    "compositionShowback": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "org": {
+          "type": "string",
+          "minLength": 1
+        },
+        "resync": {
+          "type": "string",
+          "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$",
+          "description": "Go duration."
+        },
+        "crds": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "install": {
+              "type": "boolean"
+            }
+          }
+        },
+        "admin": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "groups": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "not": {
+                  "anyOf": [
+                    {
+                      "pattern": "^system:"
+                    },
+                    {
+                      "const": "*"
+                    }
+                  ]
+                }
+              },
+              "description": "Platform admin groups. system:* groups and * are refused (the policy already admits system:masters)."
+            }
+          }
+        },
+        "charges": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "policies": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "migrate": {
       "type": "boolean"
     },

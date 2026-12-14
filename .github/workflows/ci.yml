@@ -115,6 +115,24 @@ jobs:
           for bad in 'retention.rawMonths=-1' 'retention.rawMonths=1.5' 'retention.rawMonths=abc' 'retention.bogus=1'; do
             if helm template t $c --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
           done
+      - name: Composition showback rendering and refusals
+        run: |
+          set -euo pipefail
+          c=helm/showback
+          kv=(--api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy --api-versions policies.kyverno.io/v1/MutatingPolicy)
+          # off by default: not one CRD, no controller switch
+          if helm template t $c | grep -qE 'showback.krateo.io|CONTROLLERS_ENABLED'; then echo "::error::composition showback rendered by default"; exit 1; fi
+          out=$(helm template t $c -n krateo-system --set compositionShowback.enabled=true --set compositionShowback.charges.policies.enabled=true "${kv[@]}")
+          [ "$(echo "$out" | grep -c '^kind: CustomResourceDefinition')" = 3 ]
+          echo "$out" | grep -q 'name: showback-charge-admin-only'
+          echo "$out" | grep -q 'name: showback-charge-created-by'
+          echo "$out" | grep -q 'name: showback-tenant-charges'
+          echo "$out" | grep -A1 'name: CONTROLLERS_ENABLED' | grep -q 'value: "true"'
+          # the Charge policies fail closed without Kyverno
+          if helm template t $c --set compositionShowback.enabled=true --set compositionShowback.charges.policies.enabled=true >/dev/null 2>&1; then echo "::error::Charge policies rendered without Kyverno"; exit 1; fi
+          for bad in 'compositionShowback.bogus=1' 'compositionShowback.resync=soon' 'compositionShowback.admin.groups={*}' 'compositionShowback.admin.groups={system:authenticated}'; do
+            if helm template t $c --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
+          done
 
   # The release pipeline's smoke test, run on every PR without pushing, so it is proven
   # before any tag rather than for the first time on a release.

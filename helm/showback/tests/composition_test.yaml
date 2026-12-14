@@ -1,0 +1,217 @@
+suite: composition-level showback
+release: {name: t, namespace: krateo-system}
+templates: [templates/*.yaml]
+tests:
+  - it: renders none of it by default
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/crds.yaml
+      - hasDocuments: {count: 0}
+        template: templates/composition-rbac.yaml
+      - hasDocuments: {count: 0}
+        template: templates/charges-policies.yaml
+      - hasDocuments: {count: 0}
+        template: templates/charges-kyverno-rbac.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: CONTROLLERS_ENABLED, value: "true"}
+        template: templates/deployment.yaml
+
+  - it: installs the three CRDs, kept on uninstall, with the status subresource
+    set: {compositionShowback.enabled: true}
+    template: templates/crds.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - equal: {path: metadata.name, value: meterdefinitions.showback.krateo.io}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: pricelists.showback.krateo.io}
+        documentIndex: 1
+      - equal: {path: metadata.name, value: charges.showback.krateo.io}
+        documentIndex: 2
+      - equal: {path: spec.scope, value: Cluster}
+        documentIndex: 0
+      - equal: {path: spec.scope, value: Cluster}
+        documentIndex: 1
+      - equal: {path: spec.scope, value: Namespaced}
+        documentIndex: 2
+      - equal: {path: 'metadata.annotations["helm.sh/resource-policy"]', value: keep}
+        documentIndex: 2
+      - equal: {path: 'spec.versions[0].name', value: v1alpha1}
+        documentIndex: 1
+      - equal: {path: 'spec.versions[0].subresources', value: {status: {}}}
+        documentIndex: 2
+
+  - it: the MeterDefinition schema is the contract's
+    set: {compositionShowback.enabled: true}
+    template: templates/crds.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.required', value: [metric, unit, match, quantity]}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.metric.pattern', value: '^[a-z][a-z0-9_.-]*$'}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.class.required', value: [default]}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.quantity.properties.mutate.enum', value: [none, ceil, floor, numbool]}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.match.properties.where.items.required', value: [path, equals]}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.match.properties.resource.required', value: [group, kind]}
+      - isNotNull: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.status.properties.childrenWatched'}
+      - isNotNull: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.status.properties.objectsObserved'}
+
+  - it: the PriceList schema is the contract's
+    set: {compositionShowback.enabled: true}
+    template: templates/crds.yaml
+    documentIndex: 1
+    asserts:
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.required', value: [validFrom, prices]}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.prices.items.required', value: [blueprint, metric, unitPrice, per]}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.prices.items.properties.unitPrice.type', value: string}
+      - isNotNull: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.prices.items.properties.class'}
+      - isNotNull: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.status.properties.loaded'}
+      - isNotNull: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.status.properties.rows'}
+
+  - it: the Charge schema is the contract's
+    set: {compositionShowback.enabled: true}
+    template: templates/crds.yaml
+    documentIndex: 2
+    asserts:
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.required', value: [description, type, amount, currency, validFrom, reason]}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.type.enum', value: [Recurring, OneOff]}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.per.enum', value: [month]}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.validFrom.format', value: date}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.validTo.format', value: date}
+      - equal: {path: 'spec.versions[0].schema.openAPIV3Schema.properties.status.properties.billedThrough.format', value: date}
+
+  - it: crds.install=false leaves the CRDs to the installer
+    set: {compositionShowback.enabled: true, compositionShowback.crds.install: false}
+    template: templates/crds.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: turns the controllers on in the service
+    set: {compositionShowback.enabled: true, compositionShowback.org: acme-org, compositionShowback.resync: 5m}
+    template: templates/deployment.yaml
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: CONTROLLERS_ENABLED, value: "true"}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: CONTROLLERS_RESYNC, value: 5m}}
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: SHOWBACK_ORG, value: acme-org}}
+
+  - it: grants the service what the controllers read and write, and admins the resources, never a tenant
+    set: {compositionShowback.enabled: true}
+    template: templates/composition-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 4}
+      - equal: {path: metadata.name, value: t-showback-controllers}
+        documentIndex: 0
+      - contains:
+          path: rules
+          content: {apiGroups: [showback.krateo.io], resources: [meterdefinitions, pricelists, charges], verbs: [get, list, watch]}
+        documentIndex: 0
+      - contains:
+          path: rules
+          content: {apiGroups: [showback.krateo.io], resources: [meterdefinitions/status, pricelists/status, charges/status], verbs: [get, patch, update]}
+        documentIndex: 0
+      - contains:
+          path: rules
+          content: {apiGroups: [""], resources: [namespaces], verbs: [get]}
+        documentIndex: 0
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: t-showback, namespace: krateo-system}]}
+        documentIndex: 1
+      - equal: {path: metadata.name, value: t-showback-admin}
+        documentIndex: 2
+      - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]}
+        documentIndex: 3
+
+  - it: binds no admin group when the list is empty
+    set: {compositionShowback.enabled: true, compositionShowback.admin.groups: []}
+    template: templates/composition-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+
+  - it: refuses a system group or a wildcard as an admin group
+    set: {compositionShowback.enabled: true, compositionShowback.admin.groups: ["system:authenticated"]}
+    template: templates/composition-rbac.yaml
+    asserts: [{failedTemplate: {}}]
+  - it: refuses a wildcard admin group
+    set: {compositionShowback.enabled: true, compositionShowback.admin.groups: ["*"]}
+    template: templates/composition-rbac.yaml
+    asserts: [{failedTemplate: {}}]
+
+  - it: the Charge policies fail closed without Kyverno
+    set: {compositionShowback.enabled: true, compositionShowback.charges.policies.enabled: true}
+    template: templates/charges-policies.yaml
+    asserts: [{failedTemplate: {}}]
+
+  - it: validating policy, mutating policy and the tenant read policy
+    set: {compositionShowback.enabled: true, compositionShowback.charges.policies.enabled: true, compositionShowback.admin.groups: [admins, finops]}
+    capabilities:
+      apiVersions:
+        - policies.kyverno.io/v1/ValidatingPolicy
+        - policies.kyverno.io/v1/MutatingPolicy
+        - policies.kyverno.io/v1/GeneratingPolicy
+    template: templates/charges-policies.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - isKind: {of: ValidatingPolicy}
+        documentIndex: 0
+      - equal: {path: spec.validationActions, value: [Deny]}
+        documentIndex: 0
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value: [{apiGroups: [showback.krateo.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [charges]}]
+        documentIndex: 0
+      - matchRegex: {path: 'spec.variables[0].expression', pattern: 'g in \["admins","finops","system:masters"\]'}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: 'namespace-controller'}
+        documentIndex: 0
+      - isKind: {of: MutatingPolicy}
+        documentIndex: 1
+      - equal: {path: 'spec.matchConstraints.resourceRules[0].operations', value: [CREATE]}
+        documentIndex: 1
+      - matchRegex: {path: 'spec.mutations[0].applyConfiguration.expression', pattern: 'showback.krateo.io/created-by": request.userInfo.username'}
+        documentIndex: 1
+      - isKind: {of: GeneratingPolicy}
+        documentIndex: 2
+      - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {krateo.io/tenant: "true"}}
+        documentIndex: 2
+      # The tenant's read access: get and list on charges, in its own namespace, to the user of the label, never a ClusterRole.
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"verbs":\["get","list"\]'}
+        documentIndex: 2
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"kind":"Role"'}
+        documentIndex: 2
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: 'ClusterRole'}
+        documentIndex: 2
+
+  - it: ships the grants Kyverno's background controller needs for the tenant Role
+    set: {compositionShowback.enabled: true, compositionShowback.charges.policies.enabled: true}
+    capabilities:
+      apiVersions:
+        - policies.kyverno.io/v1/ValidatingPolicy
+        - policies.kyverno.io/v1/MutatingPolicy
+        - policies.kyverno.io/v1/GeneratingPolicy
+    template: templates/charges-kyverno-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: ClusterRole}
+      - equal: {path: 'metadata.labels["rbac.kyverno.io/aggregate-to-background-controller"]', value: "true"}
+        documentIndex: 0
+      - contains:
+          path: rules
+          content: {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, list, watch, create, update, patch, delete]}
+        documentIndex: 0
+      - equal: {path: 'metadata.labels["rbac.kyverno.io/aggregate-to-reports-controller"]', value: "true"}
+        documentIndex: 1
+      - equal: {path: 'metadata.labels["rbac.kyverno.io/aggregate-to-admission-controller"]', value: "true"}
+        documentIndex: 1
+      - contains:
+          path: rules
+          content: {apiGroups: [showback.krateo.io], resources: [charges], verbs: [get, list, watch]}
+        documentIndex: 1
+
+  - it: ships no Kyverno grant when rbac.aggregateToKyverno is off
+    set: {compositionShowback.enabled: true, compositionShowback.charges.policies.enabled: true, rbac.aggregateToKyverno: false}
+    capabilities:
+      apiVersions:
+        - policies.kyverno.io/v1/ValidatingPolicy
+        - policies.kyverno.io/v1/MutatingPolicy
+        - policies.kyverno.io/v1/GeneratingPolicy
+    template: templates/charges-kyverno-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 0}

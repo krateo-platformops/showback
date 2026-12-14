@@ -1,0 +1,70 @@
+{{- if .Values.compositionShowback.enabled }}
+{{- /*
+What the showback controllers need on the Kubernetes API, and who administers the resources. Cluster-scoped because the resources are
+(MeterDefinition, PriceList) or live in every tenant namespace (Charge). Tenants are never bound here: their read access to their own
+Charges is a namespaced Role (charges-tenant-policy.yaml).
+*/}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "showback.fullname" . }}-controllers
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [showback.krateo.io]
+    resources: [meterdefinitions, pricelists, charges]
+    verbs: [get, list, watch]
+  - apiGroups: [showback.krateo.io]
+    resources: [meterdefinitions/status, pricelists/status, charges/status]
+    verbs: [get, patch, update]
+  # A Charge is billed to the tenant named by the label of its namespace.
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "showback.fullname" . }}-controllers
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "showback.fullname" . }}-controllers
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "showback.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- with .Values.compositionShowback.admin.groups }}
+---
+{{- /* Platform admins: the only principals that create, change or delete the resources. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "showback.fullname" $ }}-admin
+  labels:
+    {{- include "showback.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [showback.krateo.io]
+    resources: [meterdefinitions, pricelists, charges]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "showback.fullname" $ }}-admin
+  labels:
+    {{- include "showback.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "showback.fullname" $ }}-admin
+subjects:
+  {{- range . }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+  {{- end }}
+{{- end }}
+{{- end }}

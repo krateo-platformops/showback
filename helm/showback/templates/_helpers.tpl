@@ -224,3 +224,56 @@ def r6: ((. * 1000000 | round) / 1000000);
 def days($m): [ (.showback.items // [])[] | . + { day: dlabel($m; .period) } ] | sort_by(.period);
 def agg: [ (.showback.items // [])[] ] | group_by([.period[0:7], .tenant, .blueprint, .metric, .currency]) | map({ period: (.[0].period[0:7] + "-01T00:00:00Z"), org: .[0].org, tenant: .[0].tenant, blueprint: .[0].blueprint, metric: .[0].metric, currency: .[0].currency, quantity: (map(.quantity) | add | r6), cost: (map(.cost) | add | r6) }) | sort_by([ (if (.blueprint == "_gateway" and .metric == "llm_cost_usd") then 0 else 1 end), .tenant, .blueprint, .metric, .period ]);
 {{- end }}
+
+{{/*
+Fail unless Kyverno serves the policy kinds the Charge policies use. Never skips silently.
+*/}}
+{{- define "showback.chargesKyvernoGate" -}}
+{{- range $k := list "ValidatingPolicy" "MutatingPolicy" "GeneratingPolicy" -}}
+{{- if not ($.Capabilities.APIVersions.Has (printf "policies.kyverno.io/v1/%s" $k)) -}}
+{{- fail (printf "compositionShowback.charges.policies.enabled needs Kyverno serving policies.kyverno.io/v1 %s: install Kyverno first, or with helm template pass --api-versions policies.kyverno.io/v1/ValidatingPolicy --api-versions policies.kyverno.io/v1/MutatingPolicy --api-versions policies.kyverno.io/v1/GeneratingPolicy" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
+The groups that administer Charges, as a CEL list literal: compositionShowback.admin.groups plus system:masters (cluster admins).
+*/}}
+{{- define "showback.chargeAdminGroups" -}}
+{{- $g := concat (.Values.compositionShowback.admin.groups | default list) (list "system:masters") | uniq -}}
+{{- toJson $g -}}
+{{- end }}
+
+{{/*
+The objects of the tenant's read access to its Charges for ONE tenant namespace (placeholders __NS__ and __USER__ in the policy).
+Call: include "showback.charges.tenantObjects" (dict "ns" <namespace> "user" <user> "root" $)
+*/}}
+{{- define "showback.charges.tenantObjects" -}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: showback-charges-reader
+  namespace: {{ .ns }}
+  labels:
+    {{- include "showback.labels" .root | nindent 4 }}
+rules:
+  - apiGroups: ["showback.krateo.io"]
+    resources: ["charges"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: showback-charges-reader
+  namespace: {{ .ns }}
+  labels:
+    {{- include "showback.labels" .root | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: showback-charges-reader
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: {{ .user | quote }}
+{{- end }}
