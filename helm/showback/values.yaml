@@ -37,7 +37,7 @@ clickhouse:
 # Write authorization. Write endpoints (POST /v1/usage, POST /v1/pricelists,
 # POST /v1/admin/rerate) need `Authorization: Bearer <ServiceAccount token>`,
 # validated with a Kubernetes TokenReview for the audience below. A read that
-# names no tenant needs a reader of every metric (auth.readers, metrics "*").
+# names no tenant needs the signed-in admin's JWT (auth.jwt, auth.adminGroups).
 auth:
   # enforce: authenticate and authorize every write (default).
   # off: NO authentication, any pod that reaches the Service can write any
@@ -56,11 +56,28 @@ auth:
   #     # GET /v1/resources) next to `host-meter` (compute rows), e.g. sources: [host-meter, cmp-usage-collector, ledger-reader]
   writers: []
   # Who may read raw usage (GET /v1/usage/sum): user -> the metrics it may sum ("*" = any).
-  # Anyone not listed gets 403 (401 without a valid token). A metric "*" also lets the user read across tenants (a read that names no tenant:
-  # /v1/showback, /v1/feeds, /v1/unattributed, /v1/pricelists); with tenantView the chart adds its own portal reader that way.
+  # Anyone not listed gets 403 (401 without a valid token). A metric "*" is a right to sum every metric, not to read across tenants.
   #   - user: system:serviceaccount:<namespace>:<serviceaccount>
   #     metrics: [llm_cost_usd]
   readers: []
+  # Reads across tenants (a read that names no tenant: /v1/showback, /v1/feeds, /v1/unattributed, /v1/pricelists) are answered only for the
+  # signed-in user's JWT, issued by the platform's authn and forwarded by snowplow on an `exportJwt` stage. showback verifies it against the
+  # issuer's published key and answers only when the token's groups include one of adminGroups: 401 without a token or with one that does not
+  # verify (wrong signature, algorithm, issuer, audience, expired), 403 for a valid token of anyone else. Nothing here names a cluster: with
+  # these unset (the default) nobody reads across tenants, and a read that names exactly one tenant still needs no token.
+  adminGroups: []
+  jwt:
+    # Where the verification key comes from: exactly one of jwksUrl (the issuer's JWKS) and publicKey (a PEM RSA public key).
+    jwksUrl: ""
+    publicKey: ""
+    # The `iss` claim, exactly, and the `aud` claim that must contain this value.
+    issuer: ""
+    audience: ""
+    # The claim that lists the user's groups (an array of strings, or one string).
+    groupsClaim: groups
+    algorithms: [RS256]
+    # How long a fetched key set is trusted (an unknown key id refetches it, at most every 30 seconds).
+    jwksTTL: 5m
 
 # Retention of the RAW tables (usage_records, showback_records), counted from a row's window start.
 # The daily rollups (showback_daily, showback_daily_by_tag) are never expired.

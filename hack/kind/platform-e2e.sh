@@ -97,15 +97,23 @@ cat >"$S/pricelist.json" <<'JSON'
 ]
 JSON
 k -n $NS create configmap e2e-pricelist --from-file=pricelist.json="$S/pricelist.json" >/dev/null
+# A test signing key, generated here: showback verifies the requester's JWT against its public half (auth.jwt.publicKey). Never a real issuer's key.
+openssl genrsa -out "$S/jwt.key" 2048 2>/dev/null; openssl rsa -in "$S/jwt.key" -pubout -out "$S/jwt.pub" 2>/dev/null
 cat >"$S/values.yaml" <<YAML
 image: {repository: ${IMAGE%%:*}, tag: "${IMAGE##*:}", pullPolicy: IfNotPresent}
 clickhouse: {address: clickhouse.$NS.svc:9000}
 auth:
   readers: [{user: "system:serviceaccount:$NS:trial-reaper", metrics: [llm_cost_usd]}]
+  adminGroups: [platform-admins]
+  jwt:
+    issuer: https://issuer.test
+    audience: showback-test
+    publicKey: |
+$(sed 's/^/      /' "$S/jwt.pub")
 networkPolicy:
   ingress:
     enabled: true
-    extraPeers: [{namespace: extra-ns, podLabels: {app: extra}}, {namespace: krateo-showback, podLabels: {app: e2e-portal}}]
+    extraPeers: [{namespace: extra-ns, podLabels: {app: extra}}]
 tenantView: {enabled: true}
 portal: {enabled: true}
 priceList:
@@ -400,7 +408,7 @@ waitFor 60 sh -c "[ \"\$(kubectl get meterdefinition e2e-meter -o jsonpath='{.st
 step "10. The composition-level portal pages (portal.composition) through the guard and the API"
 # No snowplow runs here (only its RESTAction CRD): what snowplow does at /call is done by hand, the same way, from pods in the network
 # position snowplow has. The path of a stage is the jq text of the RESTAction evaluated over the page's query extras; a credential-less
-# stage reads through showback-endpoint (no Authorization header), a platform one through showback-endpoint-reader (the Secret's token).
+# stage reads through showback-endpoint (no Authorization header), a platform one forwards the requester's JWT (exportJwt) through the same Endpoint.
 for p in generatingpolicy/showback-tenant-costs generatingpolicy/showback-tenant-costs-page; do
   waitFor 180 sh -c "kubectl get $p -o jsonpath='{.status.conditionStatus.ready}' | grep -qx true" \
     && pass "$p ready" || fail "$p not ready: $(k get $p -o jsonpath='{.status.conditionStatus}')"
@@ -439,10 +447,28 @@ deny alice showback-tenant-composition "$ROWS_ALICE"
 deny alice showback-tenant-costs "$(sed -n 1p <<<"$COMP_ALICE")"
 deny alice my-costs "$ROWS_ALICE"
 deny alice showback-tenant-costs "$ROWS_ALICE" POST
-deny alice showback-tenant-costs "$ROWS_ALICE" GET showback-endpoint-reader
-deny tenant-bob showback-tenant "/v1/feeds?tenant=bob" GET showback-endpoint-reader
-allow krateo-showback platform-reads '/v1/showback?granularity=monthly' GET showback-endpoint-reader
-k -n krateo-showback delete restaction platform-reads >/dev/null 2>&1
+# exportJwt (the requester's own token) is for the showback namespace only
+probe_jwt() { cat <<EOF2
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata: {name: $2, namespace: $1}
+spec:
+  api:
+    - name: showback
+      verb: GET
+      exportJwt: true
+      endpointRef: {name: showback-endpoint, namespace: krateo-showback}
+      path: '$3'
+EOF2
+}
+if probe_jwt krateo-showback jwt-probe '/v1/showback?granularity=monthly' | k apply --dry-run=server -o json -f - 2>/dev/null | jq -e '.spec.api[0].exportJwt == true' >/dev/null; then
+  out=$(probe_jwt alice my-jwt "$ROWS_ALICE" | k apply -f - 2>&1); contains "$out" "denied" "exportJwt in a tenant namespace is denied"
+  out=$(probe_jwt krateo-system jwt-elsewhere '/v1/showback?granularity=monthly' | k apply -f - 2>&1); contains "$out" "denied" "exportJwt in krateo-system is denied"
+  probe_jwt krateo-showback platform-reads '/v1/showback?granularity=monthly' | k apply -f - >/dev/null && pass "exportJwt in the showback namespace is allowed" || fail "exportJwt refused in the showback namespace"
+  k -n krateo-showback delete restaction platform-reads >/dev/null 2>&1
+else
+  fail "the RESTAction CRD at the pinned snowplow ref drops exportJwt: the guard cannot be exercised"
+fi
 # put the generated RESTActions back exactly as generated
 k -n alice delete restaction showback-tenant-costs showback-tenant-composition >/dev/null
 waitFor 120 sh -c "kubectl -n alice get restaction showback-tenant-costs showback-tenant-composition" && pass "alice's RESTActions regenerated after the probes" || fail "not regenerated"
@@ -471,28 +497,30 @@ for pth in '/v1/showback?granularity=monthly' /v1/feeds /v1/pricelists '/v1/unat
 done
 out=$(nocred $NS "$SNOW" -o /dev/null -w '%{http_code}' "$SBU/v1/showback?tenant=alice&tenant=bob"); expect "$out" 400 "two tenants: 400"
 
-# The platform RESTActions read through the credentialed endpoint: a pod (restricted Pod Security: that namespace enforces it) that mounts its Secret (the token is used by curl, never printed).
-withcred() { # withcred <url>: body, then the status, read with the portal reader's token (mounted from its Secret, never printed)
-  local p="wc-$RANDOM" ovr script
-  script='curl -sS --max-time 10 -w "\n%{http_code}" -H "Authorization: Bearer $(cat /var/run/reader/token)" "$0"; true'
-  ovr=$(jq -nc --arg p "$p" --arg sc "$script" --arg u "$1" '{metadata:{labels:{app:"e2e-portal"}},spec:{securityContext:{runAsNonRoot:true,runAsUser:100,seccompProfile:{type:"RuntimeDefault"}},containers:[{name:$p,image:"curlimages/curl:8.11.1",command:["sh","-c",$sc,$u],securityContext:{allowPrivilegeEscalation:false,capabilities:{drop:["ALL"]}},volumeMounts:[{name:"rd",mountPath:"/var/run/reader",readOnly:true}]}],volumes:[{name:"rd",secret:{secretName:"showback-endpoint-reader"}}]}}')
-  k -n krateo-showback run "$p" --restart=Never --image=curlimages/curl:8.11.1 --overrides="$ovr" --override-type=strategic >/dev/null
-  k -n krateo-showback wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$p" --timeout=180s >/dev/null
-  k -n krateo-showback logs "$p"; k -n krateo-showback delete pod "$p" --wait=false >/dev/null; }
-waitFor 120 sh -c "[ -n \"\$(kubectl -n krateo-showback get secret showback-endpoint-reader -o jsonpath='{.data.token}')\" ]" && pass "the control plane filled the portal reader's token into its Secret" || fail "no token in showback-endpoint-reader"
-expect "$(k -n krateo-showback get secret showback-endpoint-reader -o jsonpath='{.type}')" kubernetes.io/service-account-token "the reader Secret is a service-account-token Secret (nothing materialized by the chart)"
-expect "$(k -n krateo-showback get secret showback-endpoint -o jsonpath='{.data}' | jq -r 'keys | join(",")')" server-url "the tenant endpoint Secret still carries no credential"
+# The platform RESTActions forward the requester's JWT: a pod standing in for snowplow sends one (signed with the test key above).
+b64u() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+mkjwt() { local h p sig; h=$(printf '{"alg":"RS256","typ":"JWT"}' | b64u); p=$(printf '%s' "$1" | b64u); sig=$(printf '%s.%s' "$h" "$p" | openssl dgst -sha256 -sign "$S/jwt.key" | b64u); printf '%s.%s.%s' "$h" "$p" "$sig"; }
+NOW=$(date +%s)
+J_ADMIN=$(mkjwt "$(jq -nc --argjson e $((NOW+3600)) '{iss:"https://issuer.test",aud:["showback-test"],sub:"alice-admin",groups:["platform-admins"],exp:$e}')")
+J_USER=$(mkjwt "$(jq -nc --argjson e $((NOW+3600)) '{iss:"https://issuer.test",aud:["showback-test"],sub:"bob",groups:["staff"],exp:$e}')")
+J_OLD=$(mkjwt "$(jq -nc --argjson e $((NOW-3600)) '{iss:"https://issuer.test",aud:["showback-test"],sub:"alice-admin",groups:["platform-admins"],exp:$e}')")
+expect "$(k -n krateo-showback get secret showback-endpoint -o jsonpath='{.data}' | jq -r 'keys | join(",")')" server-url "the endpoint Secret holds only the server URL (no credential anywhere)"
+expect "$(k -n krateo-showback get serviceaccounts,secrets -o name | grep -c 'portal-reader\|endpoint-reader')" 0 "no reader ServiceAccount and no token Secret"
 for ra in showback-platform showback-composition-platform; do
   while IFS= read -r pth; do
     [ -n "$pth" ] || continue
     case "$pth" in /v1/*|'${'*) ;; *) continue;; esac
     rp=$(render_path "$pth" '{"month":"2026-12"}')
-    out=$(withcred "$SBU$rp"); expect "${out##*$'\n'}" 200 "$ra with the credential: ${rp%%\?*} -> 200"
-    out=$(nocred $NS "$SNOW" -o /dev/null -w '%{http_code}' "$SBU$rp")
-    if grep -Eq 'tenant=[^&]' <<<"$rp"; then pass "$ra: ${rp%%\?*} names a tenant, so it needs no credential ($out)"; else expect "$out" 401 "$ra without the credential: ${rp%%\?*} -> 401"; fi
-  done <<<"$(k -n krateo-showback get restaction $ra -o json | jq -r '.spec.api[] | select(.endpointRef != null) | .path')"
+    code() { nocred $NS "$SNOW" -o /dev/null -w '%{http_code}' "$@" "$SBU$rp"; }
+    expect "$(code -H "Authorization: Bearer $J_ADMIN")" 200 "$ra with an admin's JWT: ${rp%%\?*} -> 200"
+    expect "$(code -H "Authorization: Bearer $J_USER")" 403 "$ra with a non-admin's JWT: ${rp%%\?*} -> 403"
+    expect "$(code -H "Authorization: Bearer $J_OLD")" 401 "$ra with an expired admin JWT: ${rp%%\?*} -> 401"
+    expect "$(code -H "Authorization: Bearer ${J_ADMIN%?}x")" 401 "$ra with a corrupted signature: ${rp%%\?*} -> 401"
+    expect "$(code)" 401 "$ra without a token (a background call): ${rp%%\?*} -> 401"
+  done <<<"$(k -n krateo-showback get restaction $ra -o json | jq -r '.spec.api[] | select(.exportJwt == true) | .path')"
 done
-expect "$(k -n krateo-showback get restaction showback-composition-platform -o json | jq -r '[.spec.api[] | select(.endpointRef != null) | .endpointRef.name] | unique | join(",")')" showback-endpoint-reader "the platform page reads showback through the credentialed endpoint only"
+expect "$(k -n krateo-showback get restaction showback-composition-platform -o json | jq -r '[.spec.api[] | select(.exportJwt == true) | .endpointRef.name] | unique | join(",")')" showback-endpoint "the platform page's showback stages forward the JWT through showback-endpoint"
+expect "$(k -n krateo-showback get restaction showback-platform -o json | jq '[.spec.api[] | select(.exportJwt == true)] | length')" 3 "showback-platform: three stages forward the JWT"
 # The resource tabs read the Kubernetes API as the person: an admin sees them, a tenant does not.
 for r in pricelists meterdefinitions charges; do
   expect "$(k get $r.showback.krateo.io --as boss --as-group admins -o name >/dev/null 2>&1 && echo yes || echo no)" yes "the admin tab reads $r as an admin"

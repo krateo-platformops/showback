@@ -85,8 +85,9 @@ spec:
         + "endpoint, with the query pinned to tenant " + variables.tenant + "."
 {{- end }}
     - expression: >-
-        variables.stages.all(s, object.metadata.namespace == "{{ .Values.tenantView.namespace }}" || s.endpointRef.name == "showback-endpoint")
+        object.metadata.namespace == "{{ .Values.tenantView.namespace }}"
+        || object.spec.?api.orValue([]).all(s, s.?exportJwt.orValue(false) == false)
       message: >-
-        Only RESTActions in {{ .Values.tenantView.namespace }} may use the credentialed endpoint showback-endpoint-reader (reads across tenants);
-        a tenant namespace uses showback-endpoint.
+        exportJwt (the requester's own token, for reads across tenants) may be used only by RESTActions in
+        {{ .Values.tenantView.namespace }}, which only platform admins can read.
 {{- end }}

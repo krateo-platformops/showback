@@ -93,25 +93,32 @@ ServiceAccount token and a matching writer entry: see [Write authorization](#wri
 
 A read that names **exactly one tenant** (`tenant=<name>`, given once) needs no token, as before: the guard policy pins a tenant's own RESTAction to
 its tenant, and `networkPolicy.ingress` restricts who can open a connection. A read that names **no tenant** (`tenant` absent or empty) reads every
-tenant, and now needs a token (`Authorization: Bearer <ServiceAccount token>`, audience `showback`) whose user is a **reader of every metric**, an
-`auth.readers` entry with `metrics: ["*"]`. This covers `GET /v1/showback`, `GET /v1/feeds`, `GET /v1/unattributed` and `GET /v1/pricelists` (the
-price list belongs to no tenant, so it is always a read across tenants). Without a token the answer is `401` and says how to read without one;
-with a valid token of a user that is not such a reader (a metric-limited reader, a writer, anyone else) it is `403`; `tenant` given twice is `400`,
-with or without a token. `GET /v1/composition-items` and the composition modes of `GET /v1/resources` always require `tenant`;
+tenant, and now needs the **signed-in user's JWT**, the one the platform's authn issued, as `Authorization: Bearer`. showback verifies its signature
+against the issuer's published key and answers only when the token's groups include one of `auth.adminGroups`. This covers `GET /v1/showback`,
+`GET /v1/feeds`, `GET /v1/unattributed` and `GET /v1/pricelists` (the price list belongs to no tenant, so it is always a read across tenants).
+Without a token, or with one that does not verify (wrong signature, an algorithm that is not allowed, never `none`; another issuer or audience;
+expired or not yet valid), the answer is `401`; with a valid token of a user in no admin group it is `403`; `tenant` given twice is `400`, with or
+without a token. `GET /v1/composition-items` and the composition modes of `GET /v1/resources` always require `tenant`;
 `GET /v1/resources?...&open=true` is the `ledger-reader` writer's alone; `GET /v1/usage/sum` is unchanged. `auth.mode=off` (tests only) checks nothing.
+With `auth.adminGroups` and `auth.jwt` unset (the default) nobody reads across tenants.
 
-**Breaking** for anyone calling `GET /v1/showback`, `/v1/feeds`, `/v1/unattributed` or `/v1/pricelists` without a tenant and without a token: add
-a reader (`auth.readers: [{user: "system:serviceaccount:<ns>:<sa>", metrics: ["*"]}]`) and send its token, or name the tenant. The sample
-RESTAction in `examples/` reads across tenants and needs a credentialed Endpoint for that reason.
+**Breaking** for anyone calling `GET /v1/showback`, `/v1/feeds`, `/v1/unattributed` or `/v1/pricelists` without a tenant and without a token: send an
+admin's JWT, or name the tenant. A ServiceAccount token is not accepted for a read across tenants. The sample RESTAction in `examples/` reads
+across tenants and needs `exportJwt: true` for that reason.
 
-**The portal reader.** With `tenantView.enabled` the chart adds the reader the platform's own RESTActions (the platform pages, in
-`tenantView.namespace`) use: a ServiceAccount `<fullname>-portal-reader` there, listed in `AUTH_READERS` with every metric, and a
-`kubernetes.io/service-account-token` Secret `showback-endpoint-reader` (annotated with that ServiceAccount, plus `server-url`) which is a
-snowplow Endpoint with a bearer `token`. The control plane writes the token into the Secret: it is never in values, in a template or in a Helm
-release, and it does not leave the cluster. Such a long-lived token carries the API server's audience, not `showback`, so showback also reviews it
-for that audience, **only** for the portal reader's user (`AUTH_API_AUDIENCE_USERS`); any other ServiceAccount token of that audience is
-refused. The per-tenant RESTActions keep using `showback-endpoint` (no credential: they name one tenant), and the guard policy refuses
-`showback-endpoint-reader` in any RESTAction outside `tenantView.namespace`.
+Configuration, with no default that names a cluster (`auth.jwt` and `auth.adminGroups` in the chart; the service reads `AUTH_JWT_JWKS_URL` or
+`AUTH_JWT_PUBLIC_KEY` (exactly one), `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE`, `AUTH_JWT_GROUPS_CLAIM` (default `groups`), `AUTH_JWT_ALGS` (default
+`["RS256"]`; RS256, RS384, RS512), `AUTH_JWT_JWKS_TTL` (default 5m) and `AUTH_ADMIN_GROUPS`; the chart refuses a partial setting). A JWKS is
+fetched over http(s), cached, refetched for an unknown key id at most every 30 seconds, and the last good set keeps verifying through an outage of
+the key endpoint. The JWT is the requester's, and valid at snowplow until it expires: showback never logs it, stores it or puts any part of it in
+an error or a response.
+
+**The platform pages.** The RESTActions in `tenantView.namespace` (`showback-platform` and the admin page's) have `exportJwt: true` on their showback
+stages and call showback through `showback-endpoint`, an Endpoint Secret that holds only the server URL: snowplow then forwards the requester's own
+authn JWT, unchanged. A call snowplow makes in the background (a prewarm) carries snowplow's own identity or no token, and is refused: that identity
+is in no admin group (`403` or `401`), and snowplow keeps its good cached answer. The response is fetched with the requester's token, but cached
+and gated by snowplow's RBAC on the RESTAction, which only platform admins can read. The guard policy refuses `exportJwt` in any RESTAction outside
+`tenantView.namespace`. Nothing else is rendered for this: no ServiceAccount, no token Secret.
 
 The page reads (`GET /v1/feeds`, `GET /v1/unattributed`, `GET /v1/composition-items` and the composition modes of `GET /v1/resources`) have strict
 parameters (nothing unknown, each given once, so a second `tenant` can never be smuggled in behind the pinned one). A tenant's page reaches them only

@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"io"
 	"log/slog"
 	"net/http"
@@ -144,6 +145,7 @@ func server(t *testing.T, mode auth.Mode, rv auth.Reviewer) (*http.ServeMux, *fa
 	}); err != nil {
 		t.Fatal(err)
 	}
+	a.SetAdminJWT(newVerifier(t), []string{"platform-admins"})
 	fb := &fakeBackend{}
 	mux := http.NewServeMux()
 	Routes(mux, fb, slog.New(slog.NewTextHandler(io.Discard, nil)), a)
@@ -268,40 +270,50 @@ func TestAdminEndpoints(t *testing.T) {
 	}
 }
 
-// A read that names no tenant reads every tenant (the price list belongs to none): it needs a reader of every metric. A read that names
-// exactly one tenant needs no token (the tenant RESTAction guard pins it). Probes and the sum are unchanged.
-func TestCrossTenantReadsNeedAReaderToken(t *testing.T) {
+// A read that names no tenant reads every tenant (the price list belongs to none): it needs the signed-in user's JWT, verified against the
+// issuer's key, with an admin group. A read that names exactly one tenant needs no token (the tenant RESTAction guard pins it).
+func TestCrossTenantReadsNeedAnAdminJWT(t *testing.T) {
 	const rng = "from=2026-12-14T00:00:00Z&to=2026-12-15T00:00:00Z"
 	cross := []string{"/v1/showback", "/v1/showback?granularity=monthly", "/v1/showback?tenant=", "/v1/pricelists", "/v1/feeds", "/v1/unattributed?" + rng, "/v1/unattributed?tenant=&" + rng}
 	pinned := []string{"/v1/showback?tenant=acme", "/v1/showback?tenant=acme&tagKey=composition_id", "/v1/feeds?tenant=acme", "/v1/unattributed?tenant=acme&" + rng}
 	mux, fb := server(t, auth.ModeEnforce, tokens)
+	admin := jwt(t, "alice", []string{"staff", "platform-admins"}, nil)
+	user := jwt(t, "bob", []string{"staff"}, nil)
+	snowplow := jwt(t, "system:serviceaccount:krateo-system:snowplow", []string{"system:serviceaccounts"}, nil) // valid, but not an end user
+	invalid := map[string]string{
+		"garbage":        "nope",
+		"wrong issuer":   jwt(t, "alice", []string{"platform-admins"}, map[string]any{"iss": "https://elsewhere.test"}),
+		"wrong audience": jwt(t, "alice", []string{"platform-admins"}, map[string]any{"aud": []string{"other"}}),
+		"expired":        jwt(t, "alice", []string{"platform-admins"}, map[string]any{"exp": time.Now().Add(-time.Hour).Unix()}),
+		"alg none":       "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0." + b64(`{"iss":"https://issuer.test","aud":"showback","exp":9999999999,"groups":["platform-admins"]}`) + ".",
+		"a service-account token (TokenReview audience, not a JWT of the issuer)": "tc",
+	}
 	for _, p := range cross {
 		if w := do(mux, "GET", p, "", ""); w.Code != 401 || !strings.Contains(w.Body.String(), "name exactly one tenant") || w.Header().Get("WWW-Authenticate") == "" {
 			t.Errorf("%s without a token: %d %s", p, w.Code, w.Body)
 		}
-		for _, tok := range []string{"garbage", "tu"} { // an invalid token, and a valid one of nobody
-			want := 401
-			if tok == "tu" {
-				want = 403
-			}
-			if w := do(mux, "GET", p, tok, ""); w.Code != want {
-				t.Errorf("%s with token %s: %d", p, tok, w.Code)
+		for name, tok := range invalid {
+			if w := do(mux, "GET", p, tok, ""); w.Code != 401 {
+				t.Errorf("%s with %s: %d", p, name, w.Code)
 			}
 		}
-		// Valid tokens that are not a reader of every metric: a metric-limited reader, a writer, an admin.
-		for _, tok := range []string{"treaper", "tc", "tr", "tlr"} {
+		for name, tok := range map[string]string{"a non-admin user": user, "snowplow's own service identity": snowplow} {
 			if w := do(mux, "GET", p, tok, ""); w.Code != 403 {
-				t.Errorf("%s as %s: %d", p, tok, w.Code)
+				t.Errorf("%s as %s: %d", p, name, w.Code)
 			}
 		}
-		if w := do(mux, "GET", p, "tanalyst", ""); w.Code != 200 {
-			t.Errorf("%s as the all-metrics reader: %d %s", p, w.Code, w.Body)
+		if w := do(mux, "GET", p, admin, ""); w.Code != 200 {
+			t.Errorf("%s as an admin: %d %s", p, w.Code, w.Body)
 		}
 	}
 	n := len(fb.asked)
 	for _, p := range pinned {
 		if w := do(mux, "GET", p, "", ""); w.Code != 200 {
 			t.Errorf("%s without a token, one tenant: %d %s", p, w.Code, w.Body)
+		}
+		// a token is neither needed nor looked at when one tenant is named
+		if w := do(mux, "GET", p, "nope", ""); w.Code != 200 {
+			t.Errorf("%s with a junk token, one tenant: %d", p, w.Code)
 		}
 	}
 	if len(fb.asked) == n {
@@ -310,9 +322,9 @@ func TestCrossTenantReadsNeedAReaderToken(t *testing.T) {
 	// Two tenants are never one: refused before any store call, with or without a token.
 	n = len(fb.asked)
 	for _, p := range []string{"/v1/showback?tenant=acme&tenant=globex", "/v1/feeds?tenant=acme&tenant=globex", "/v1/unattributed?tenant=acme&tenant=globex&" + rng} {
-		for _, tok := range []string{"", "tanalyst"} {
+		for _, tok := range []string{"", admin} {
 			if w := do(mux, "GET", p, tok, ""); w.Code != 400 {
-				t.Errorf("%s (token %q): %d", p, tok, w.Code)
+				t.Errorf("%s: %d", p, w.Code)
 			}
 		}
 	}
@@ -324,16 +336,69 @@ func TestCrossTenantReadsNeedAReaderToken(t *testing.T) {
 			t.Errorf("GET %s without a token: %d", p, w.Code)
 		}
 	}
-	// PLANTED CONTROL: in mode off (tests only) nothing is checked, so the refusals above are the auth, not the route.
+	// A JWT is not a writer's token: the TokenReview paths do not accept it.
+	if w := do(mux, "POST", "/v1/usage", admin, usage("cmp-usage-collector")); w.Code != 401 {
+		t.Errorf("an admin JWT on a write: %d", w.Code)
+	}
+	// PLANTED CONTROLS. Mode off (tests only) checks nothing; and with no JWT verification configured nobody reads across tenants, admin token or not.
 	off, _ := server(t, auth.ModeOff, nil)
 	for _, p := range cross {
 		if w := do(off, "GET", p, "", ""); w.Code != 200 {
 			t.Errorf("mode off %s: %d", p, w.Code)
 		}
 	}
-	// And the token alone is not enough where a tenant is named in the composition reads: those already need one.
-	if w := do(mux, "GET", "/v1/resources?type=composition", "tanalyst", ""); w.Code != 400 {
+	a2, _ := auth.New(auth.ModeEnforce, "showback", tokens, nil, 0)
+	mux2 := http.NewServeMux()
+	Routes(mux2, &fakeBackend{}, slog.New(slog.NewTextHandler(io.Discard, nil)), a2)
+	if w := do(mux2, "GET", "/v1/showback", admin, ""); w.Code != 401 {
+		t.Errorf("no verification configured: %d", w.Code)
+	}
+	if w := do(mux2, "GET", "/v1/showback?tenant=acme", "", ""); w.Code != 200 {
+		t.Errorf("one tenant still reads: %d", w.Code)
+	}
+	if w := do(mux, "GET", "/v1/resources?type=composition", admin, ""); w.Code != 400 {
 		t.Errorf("composition list names a tenant: %d", w.Code)
+	}
+}
+
+func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+
+// The user's JWT is valid at snowplow until it expires: no log line and no response of a refused request carries it, nor any part of it.
+func TestRefusedReadsNeverLogOrEchoTheToken(t *testing.T) {
+	a, err := auth.New(auth.ModeEnforce, "showback", tokens, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.SetAdminJWT(newVerifier(t), []string{"platform-admins"})
+	var logs bytes.Buffer
+	mux := http.NewServeMux()
+	Routes(mux, &fakeBackend{}, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), a)
+	toks := []string{
+		jwt(t, "bob", []string{"staff"}, nil), // 403
+		jwt(t, "alice", []string{"platform-admins"}, map[string]any{"exp": time.Now().Add(-time.Hour).Unix()}), // 401, expired
+		jwt(t, "alice", []string{"platform-admins"}, map[string]any{"iss": "https://elsewhere.test"}),          // 401
+		jwt(t, "alice", []string{"platform-admins"}, nil) + "x",                                                // 401, bad signature
+	}
+	for _, tok := range toks {
+		for _, p := range []string{"/v1/showback", "/v1/feeds", "/v1/pricelists"} {
+			w := do(mux, "GET", p, tok, "")
+			if w.Code != 401 && w.Code != 403 {
+				t.Fatalf("%s: %d", p, w.Code)
+			}
+			for _, seg := range strings.Split(tok, ".") {
+				if len(seg) > 8 && (strings.Contains(w.Body.String(), seg) || strings.Contains(w.Header().Get("WWW-Authenticate"), seg)) {
+					t.Errorf("the response carries token material: %s", w.Body)
+				}
+			}
+		}
+		for _, seg := range strings.Split(tok, ".") {
+			if len(seg) > 8 && strings.Contains(logs.String(), seg) {
+				t.Errorf("a log line carries token material (%.12s...)", seg)
+			}
+		}
+	}
+	if !strings.Contains(logs.String(), "cross-tenant read") {
+		t.Error("the refusals are not logged at all (this test would prove nothing)")
 	}
 }
 

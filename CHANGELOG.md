@@ -2,16 +2,17 @@
 
 ## Unreleased
 
-### BREAKING (reads across tenants need a reader token)
+### BREAKING (reads across tenants need an admin's JWT)
 
-- A read that names no tenant now needs a token whose user is a reader of every metric (`auth.readers` with `metrics: ["*"]`): `GET /v1/showback`,
-  `GET /v1/feeds`, `GET /v1/unattributed` without `tenant`, and `GET /v1/pricelists` (always across tenants). Without a token: `401` with a message
-  saying how to read without one; a valid token of any other user: `403`. A read that names exactly one tenant needs no token, as before; `tenant`
-  given twice is `400`. Anyone calling `GET /v1/showback` or `GET /v1/pricelists` without a tenant and without a token must add a reader or name the tenant.
-- With `tenantView.enabled` the chart adds the portal reader: a ServiceAccount in `tenantView.namespace`, listed as a reader of every metric, and a
-  `kubernetes.io/service-account-token` Secret `showback-endpoint-reader` the platform RESTActions (`showback-platform` and the new admin page) read
-  through. The token is written by the control plane and never in values or a release; showback reviews it for the API server's audience for that
-  one user only (`AUTH_API_AUDIENCE_USERS`). The guard policy refuses the reader endpoint outside `tenantView.namespace`.
+- A read that names no tenant now needs the signed-in user's JWT (issued by the platform's authn, forwarded by snowplow on an `exportJwt` stage),
+  verified against the issuer's key, whose groups include one of `auth.adminGroups`: `GET /v1/showback`, `GET /v1/feeds`, `GET /v1/unattributed`
+  without `tenant`, and `GET /v1/pricelists` (always across tenants). `401` without a token or with one that does not verify (signature, algorithm,
+  issuer, audience, expiry); `403` for a valid token of anyone else, snowplow's own identity among them. A read that names exactly one tenant needs
+  no token, as before; `tenant` given twice is `400`. The token is never logged or echoed. Anyone calling these without a tenant and without a
+  token must send an admin's JWT or name the tenant.
+- New values: `auth.adminGroups` and `auth.jwt` (`jwksUrl` or `publicKey`, `issuer`, `audience`, `groupsClaim`, `algorithms`, `jwksTTL`), none naming a
+  cluster; the chart refuses a partial setting. The platform RESTActions (`showback-platform` and the new admin page) forward the requester's JWT
+  (`exportJwt: true`) through `showback-endpoint`; the guard policy refuses `exportJwt` outside `tenantView.namespace`.
 
 ### Added (composition-level showback: portal pages)
 

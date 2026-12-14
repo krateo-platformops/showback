@@ -23,6 +23,12 @@ pick(.month // "") as $m
     errors: [ .overviewError, .feedsError, .unattributedError, .pricelistsError, .metersError, .chargesError, .namespacesError ] | map(select(. != null)) }
 {{- end }}
 
+{{/*
+The three showback stages below are `exportJwt: true`: snowplow forwards the requester's own authn JWT as the bearer, and showback answers a read
+across tenants only for a token whose groups include an admin group (auth.adminGroups). Their endpoint is showback-endpoint, a Secret that holds
+only the server URL. This RESTAction lives only in the showback namespace and RBAC on it (admins) gates who may open the page; the guard policy
+refuses exportJwt elsewhere.
+*/}}
 {{- define "showback.costs.adminRESTAction" -}}
 {{- $ns := .Values.tenantView.namespace -}}
 apiVersion: templates.krateo.io/v1
@@ -38,8 +44,9 @@ spec:
       verb: GET
       continueOnError: true
       errorKey: overviewError
+      exportJwt: true
       endpointRef:
-        name: showback-endpoint-reader
+        name: showback-endpoint
         namespace: {{ $ns }}
       path: >-
         ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/showback?granularity=monthly&from=" + $r[0] + "&to=" + $r[1] }
@@ -47,16 +54,18 @@ spec:
       verb: GET
       continueOnError: true
       errorKey: feedsError
+      exportJwt: true
       endpointRef:
-        name: showback-endpoint-reader
+        name: showback-endpoint
         namespace: {{ $ns }}
       path: /v1/feeds
     - name: unattributed
       verb: GET
       continueOnError: true
       errorKey: unattributedError
+      exportJwt: true
       endpointRef:
-        name: showback-endpoint-reader
+        name: showback-endpoint
         namespace: {{ $ns }}
       path: >-
         ${ "/v1/unattributed?from=" + ((now - 86400) | strftime("%Y-%m-%dT%H:%M:%SZ")) + "&to=" + (now | strftime("%Y-%m-%dT%H:%M:%SZ")) }

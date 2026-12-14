@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
+	"github.com/krateo-platformops/showback/internal/auth"
 	"github.com/krateo-platformops/showback/internal/checker"
 )
 
@@ -43,32 +45,47 @@ func one(q url.Values, k string, required bool) (string, error) {
 	return v, nil
 }
 
-// crossTenantRead gates a read that names no tenant (every tenant, or no tenant at all, as the price list): it needs a token whose user is
-// a reader of every metric (auth.readers with "*"). A read that names exactly one tenant needs none: the tenant RESTAction guard pins it.
-// When it returns false the response is already written: 401 without a token, 403 for another user.
+// crossTenantRead gates a read that names no tenant (every tenant, or no tenant at all, as the price list): it needs the signed-in user's
+// JWT (issued by the platform's authn, forwarded by snowplow on an exportJwt stage), verified against authn's key, whose groups include a
+// configured admin group (auth.adminGroups). A read that names exactly one tenant needs no token: the tenant RESTAction guard pins it.
+// When it returns false the response is already written: 401 without a token or with one that does not verify, 403 for a valid token of a
+// user that is not an admin (snowplow's own service identity among them). The token is never logged, stored or echoed.
 func (h *handler) crossTenantRead(w http.ResponseWriter, r *http.Request) bool {
-	if h.auth == nil || !h.auth.Enforcing() {
-		if h.auth == nil {
-			writeErr(w, http.StatusServiceUnavailable, errors.New("authentication is not configured"))
-			return false
-		}
+	if h.auth == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("authentication is not configured"))
+		return false
+	}
+	if !h.auth.Enforcing() {
 		return true
 	}
-	if _, ok := bearerToken(r); !ok {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeErr(w, http.StatusUnauthorized, errors.New("a read across tenants needs a reader token (an Authorization Bearer header); to read without one, name exactly one tenant with tenant=NAME"))
-		return false
-	}
-	user, ok := h.authenticate(w, r)
+	token, ok := bearerToken(r)
 	if !ok {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeErr(w, http.StatusUnauthorized, errors.New("a read across tenants needs the signed-in admin's token (an Authorization Bearer header); to read without one, name exactly one tenant with tenant=NAME"))
 		return false
 	}
-	if !h.auth.CanReadAll(user) {
-		h.log.Warn("cross-tenant read denied", slog.String("user", user), slog.String("path", r.URL.Path))
-		writeErr(w, http.StatusForbidden, fmt.Errorf("%s may not read across tenants (it needs an auth.readers entry with metrics \"*\")", user))
-		return false
+	user, err := h.auth.VerifyAdmin(r.Context(), token)
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, auth.ErrForbidden):
+		h.log.Warn("cross-tenant read denied", slog.String("subject", user), slog.String("path", r.URL.Path))
+		writeErr(w, http.StatusForbidden, errors.New("a read across tenants is for platform admins"))
+	default:
+		h.log.Warn("cross-tenant read: token refused", slog.String("path", r.URL.Path), slog.String("reason", refusalReason(err)))
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeErr(w, http.StatusUnauthorized, errors.New("invalid token"))
 	}
-	return true
+	return false
+}
+
+// refusalReason is the short reason of a verification failure (it never contains token material).
+func refusalReason(err error) string {
+	s := err.Error()
+	if i := strings.Index(s, ": "); i >= 0 {
+		return s[i+2:]
+	}
+	return "invalid"
 }
 
 // only refuses any query parameter outside the allowed ones.

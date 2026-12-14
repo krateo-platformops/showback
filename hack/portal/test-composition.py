@@ -123,8 +123,8 @@ check(costs_api["feeds"] == "/v1/feeds?tenant=acme" and costs_api["compositions"
 # the platform's own RESTAction may leave the tenant out, only in the showback namespace
 pra = next(d for d in on if d["kind"] == "RESTAction" and d["metadata"]["name"] == "showback-composition-platform")
 check(pra["metadata"]["namespace"] == NS and all(s["verb"] == "GET" for s in pra["spec"]["api"]), "the platform RESTAction is a read-only GET set in the showback namespace")
-check([s["endpointRef"]["name"] for s in pra["spec"]["api"] if "endpointRef" in s] == ["showback-endpoint-reader"] * 3, "the platform RESTAction reads showback through the credentialed reader endpoint (its reads name no tenant)")
-check(all(s["endpointRef"]["name"] == "showback-endpoint" for r in ras.values() for s in r["spec"]["api"]), "PLANTED CONTROL: no tenant stage uses the reader endpoint (the guard's fifth rule would refuse it)")
+check(all(s.get("exportJwt") is True and s["endpointRef"]["name"] == "showback-endpoint" for s in pra["spec"]["api"] if "endpointRef" in s) and len([s for s in pra["spec"]["api"] if s.get("exportJwt")]) == 3, "the platform RESTAction forwards the requester's JWT on its three showback stages (its reads name no tenant)")
+check(all(s["endpointRef"]["name"] == "showback-endpoint" and "exportJwt" not in s for r in ras.values() for s in r["spec"]["api"]), "PLANTED CONTROL: no tenant stage forwards a JWT (the guard's fifth rule would refuse it)")
 k8s = [s for s in pra["spec"]["api"] if "endpointRef" not in s]
 check(sorted(s["path"].split("?")[0] for s in k8s) == ["/api/v1/namespaces", "/apis/showback.krateo.io/v1alpha1/charges", "/apis/showback.krateo.io/v1alpha1/meterdefinitions", "/apis/showback.krateo.io/v1alpha1/pricelists"], "the resource tabs read the Kubernetes API as the signed-in person (no endpointRef)")
 

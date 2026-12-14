@@ -103,10 +103,33 @@ spec:
             - name: AUTH_CACHE_TTL
               value: {{ .Values.auth.cacheTTL | quote }}
             - name: AUTH_READERS
-              value: {{ include "showback.readers" . | quote }}
-            {{- if .Values.tenantView.enabled }}
-            - name: AUTH_API_AUDIENCE_USERS
-              value: {{ list (include "showback.portalReaderUser" .) | toJson | quote }}
+              value: {{ .Values.auth.readers | default list | toJson | quote }}
+            {{- with .Values.auth.jwt }}
+            {{- if or .jwksUrl .publicKey .issuer .audience $.Values.auth.adminGroups }}
+            {{- if not (and .issuer .audience $.Values.auth.adminGroups (or .jwksUrl .publicKey) (not (and .jwksUrl .publicKey))) }}
+            {{- fail "auth.jwt: for reads across tenants give auth.jwt.issuer, auth.jwt.audience, auth.adminGroups and exactly one of auth.jwt.jwksUrl and auth.jwt.publicKey (or none of them)" }}
+            {{- end }}
+            - name: AUTH_JWT_ISSUER
+              value: {{ .issuer | quote }}
+            - name: AUTH_JWT_AUDIENCE
+              value: {{ .audience | quote }}
+            - name: AUTH_JWT_GROUPS_CLAIM
+              value: {{ .groupsClaim | quote }}
+            - name: AUTH_JWT_ALGS
+              value: {{ .algorithms | toJson | quote }}
+            - name: AUTH_JWT_JWKS_TTL
+              value: {{ .jwksTTL | quote }}
+            {{- if .jwksUrl }}
+            - name: AUTH_JWT_JWKS_URL
+              value: {{ .jwksUrl | quote }}
+            {{- end }}
+            {{- if .publicKey }}
+            - name: AUTH_JWT_PUBLIC_KEY
+              value: {{ .publicKey | quote }}
+            {{- end }}
+            - name: AUTH_ADMIN_GROUPS
+              value: {{ $.Values.auth.adminGroups | toJson | quote }}
+            {{- end }}
             {{- end }}
             - name: AUTH_WRITERS
               value: {{ include "showback.writers" . | quote }}

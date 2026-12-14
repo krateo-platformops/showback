@@ -89,26 +89,6 @@ In-cluster URL of the showback Service.
 {{/*
 Loader names.
 */}}
-{{/*
-The portal reader: the identity the platform's own RESTActions (the ones in tenantView.namespace: the platform pages) read showback with, because a
-read that names no tenant needs a reader of every metric. A ServiceAccount in tenantView.namespace and a service-account-token Secret the control
-plane fills in (tenant-view-reader-endpoint.yaml): the token lives only in that Secret, never in values nor in a release.
-*/}}
-{{- define "showback.portalReaderName" -}}
-{{- printf "%s-portal-reader" (include "showback.fullname" .) | trunc 63 | trimSuffix "-" -}}
-{{- end }}
-{{- define "showback.portalReaderUser" -}}
-{{- printf "system:serviceaccount:%s:%s" .Values.tenantView.namespace (include "showback.portalReaderName" .) -}}
-{{- end }}
-{{/* auth.readers, plus the portal reader (every metric) when tenantView is on. */}}
-{{- define "showback.readers" -}}
-{{- $r := .Values.auth.readers | default list -}}
-{{- if .Values.tenantView.enabled -}}
-{{- $r = append $r (dict "user" (include "showback.portalReaderUser" .) "metrics" (list "*")) -}}
-{{- end -}}
-{{- toJson $r -}}
-{{- end }}
-
 {{- define "showback.loaderName" -}}
 {{- printf "%s-pricelist-loader" (include "showback.fullname" .) | trunc 63 | trimSuffix "-" -}}
 {{- end }}

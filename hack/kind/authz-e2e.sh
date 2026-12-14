@@ -15,10 +15,11 @@
 # exactly: its reader is allowed its metric, denied another, 401 without a token; a re-sent
 # window counts once and unpriced usage counts.
 #
-# Reads across tenants (no tenant named: /v1/showback, /v1/pricelists, /v1/feeds, /v1/unattributed) need a token whose
-# user is a reader of every metric: 401 without one, 403 for a metric-limited reader, a writer or a stranger, 200 for the
-# chart's portal reader, whose credential is a service-account-token Secret mounted into a pod (never read here). A read
-# that names exactly one tenant needs no token; two tenants are a 400.
+# Reads across tenants (no tenant named: /v1/showback, /v1/pricelists, /v1/feeds, /v1/unattributed) need the signed-in user's JWT,
+# verified against a key set (a test JWKS served in the cluster: the keys are generated here, never a real issuer's): 200 for
+# a valid token whose groups include an admin group, 403 for a valid token of anyone else (snowplow's own service identity among
+# them), 401 without a token or with one that is wrongly signed, for another issuer or audience, expired, alg none or HS256, or
+# a ServiceAccount token. A read that names exactly one tenant needs no token; two tenants are a 400.
 #
 # Proves: no token / garbage / a token for another audience -> 401; a mapped ServiceAccount
 # writes its own source (202, rows land) and not another (403, nothing stored), also for a
@@ -106,24 +107,44 @@ spec:
   selector: {app: clickhouse}
   ports: [{port: 9000}]
 YAML
-for sa in collector intruder ops reaper analyst; do k -n $NS create sa $sa >/dev/null; done
+for sa in collector intruder ops reaper; do k -n $NS create sa $sa >/dev/null; done
 P="system:serviceaccount:$NS"
 WRITERS='[{"user":"'$P':collector","sources":["cmp-usage-collector"]},{"user":"'$P':ops","admin":true}]'
-READERS='[{"user":"'$P':reaper","metrics":["llm_cost_usd"]},{"user":"'$P':analyst","metrics":["*"]}]'
+READERS='[{"user":"'$P':reaper","metrics":["llm_cost_usd"]}]'
+# A test signing key (and a second one for the bad-signature arm), generated here and served as a JWKS by a pod: never a real issuer's key.
+openssl genrsa -out "$WORK/jwt.key" 2048 2>/dev/null; openssl genrsa -out "$WORK/jwt-other.key" 2048 2>/dev/null
+b64u() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+JWK_N=$(openssl rsa -in "$WORK/jwt.key" -noout -modulus 2>/dev/null | sed 's/^Modulus=//' | xxd -r -p | b64u)
+printf '{"keys":[{"kty":"RSA","use":"sig","alg":"RS256","kid":"test-1","n":"%s","e":"AQAB"}]}' "$JWK_N" >"$WORK/jwks.json"
+k -n $NS create configmap jwks --from-file=jwks.json="$WORK/jwks.json" >/dev/null
+k -n $NS apply -f - >/dev/null <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata: {name: jwks, labels: {app: jwks}}
+spec:
+  containers:
+    - name: httpd
+      image: busybox:1.37
+      command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
+      volumeMounts: [{name: www, mountPath: /www}]
+  volumes: [{name: www, configMap: {name: jwks}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: jwks}
+spec:
+  selector: {app: jwks}
+  ports: [{port: 8080}]
+YAML
 CHART=$(mktemp -d)
 cp -r "$ROOT/helm/showback" "$CHART/" && sed -i.bak 's/CHART_VERSION/0.0.0-e2e/g' "$CHART/showback/Chart.yaml" "$CHART/showback/values.yaml"
-# tenantView on: the chart then lists its portal reader (every metric) and accepts its ServiceAccount token; only the Deployment env and the
-# reader Secret are applied from this render. The showback namespace is created here.
-KV=(--api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy --set tenantView.enabled=true)
-render() { helm template sb "$CHART/showback" -n $NS "${KV[@]}" --set clickhouse.address=clickhouse.$NS.svc:9000 --set-json "auth.writers=$WRITERS" --set-json "auth.readers=$READERS" \
+render() { helm template sb "$CHART/showback" -n $NS --set auth.jwt.jwksUrl="http://jwks.$NS.svc:8080/jwks.json" --set auth.jwt.issuer=https://issuer.test --set auth.jwt.audience=showback-test --set-json 'auth.adminGroups=["platform-admins"]' --set clickhouse.address=clickhouse.$NS.svc:9000 --set-json "auth.writers=$WRITERS" --set-json "auth.readers=$READERS" \
   --set clickhouse.username=showback_app --set clickhouse.password="$APP_PW" "$@"; }
 render --show-only templates/serviceaccount.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/auth-delegator.yaml | k apply -f - >/dev/null && pass "chart's ServiceAccount + auth-delegator binding applied"
 render --show-only templates/secret.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/deployment.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/service.yaml | k -n $NS apply -f - >/dev/null
-k create ns krateo-showback >/dev/null
-render --show-only templates/tenant-view-reader-endpoint.yaml | k apply -f - >/dev/null && pass "chart's portal reader ServiceAccount + service-account-token Secret applied"
 k -n $NS patch deploy sb-showback --type=json -p '[
  {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"busybox:1.37"},
  {"op":"add","path":"/spec/template/spec/containers/0/command","value":["/opt/showback/showback"]},
@@ -154,8 +175,8 @@ spec:
           - serviceAccountToken: {audience: showback, expirationSeconds: 3600, path: token}
 YAML
 }
-caller collector collector; caller intruder intruder; caller ops ops; caller reaper reaper; caller analyst analyst
-for p in collector intruder ops reaper analyst; do k -n $NS wait --for=condition=Ready pod/$p --timeout=300s >/dev/null || fail "pod $p"; done
+caller collector collector; caller intruder intruder; caller ops ops; caller reaper reaper
+for p in collector intruder ops reaper; do k -n $NS wait --for=condition=Ready pod/$p --timeout=300s >/dev/null || fail "pod $p"; done
 
 URL=http://sb-showback.$NS.svc:8080
 # post <pod> <path> <tokenfile|none|garbage> <body>  -> prints the HTTP code only
@@ -230,57 +251,61 @@ want "no token on the sum"              "$(get reaper "$SUMQ" | tail -1)" 401
 want "a writer is not a reader"         "$(get collector "$SUMQ" $TOK | tail -1)" 403
 want "invalid range is 400"             "$(get reaper "$URL/v1/usage/sum?tenant=sumt&metric=llm_cost_usd&from=$D2&to=$H1" $TOK | tail -1)" 400
 
-step "6. reads: one tenant needs no token, a read across tenants needs a reader of every metric"
-PR=system:serviceaccount:krateo-showback:sb-showback-portal-reader
-k -n $NS get deploy sb-showback -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="AUTH_READERS")].value}' | grep -q "$PR" && pass "the chart lists the portal reader in AUTH_READERS (metrics *)" || fail "AUTH_READERS lacks the portal reader"
-# The portal reader's pod mounts the Secret the control plane fills in: the token is used by curl inside the pod and never printed.
-k -n krateo-showback apply -f - >/dev/null <<'YAML'
-apiVersion: v1
-kind: Pod
-metadata: {name: portal}
-spec:
-  containers:
-    - name: c
-      image: curlimages/curl:8.11.1
-      command: ["sleep", "3600"]
-      volumeMounts: [{name: rd, mountPath: /var/run/reader, readOnly: true}]
-  volumes:
-    - name: rd
-      secret: {secretName: showback-endpoint-reader}
-YAML
-k -n krateo-showback wait --for=condition=Ready pod/portal --timeout=300s >/dev/null || fail "pod portal"
-for _ in $(seq 1 60); do k -n krateo-showback exec portal -- test -s /var/run/reader/token 2>/dev/null && break; sleep 2; done
-k -n krateo-showback exec portal -- test -s /var/run/reader/token && pass "the control plane filled the token into the Secret" || fail "no token in the reader Secret"
-RTOK=/var/run/reader/token
-rget() { # rget <token-file|none> <path>: body and status on the last line, from the portal pod
-  local hdr=""; [ "$1" != none ] && hdr='-H "Authorization: Bearer $(cat '$1')"'
-  k -n krateo-showback exec portal -- sh -c "curl -s -w '\n%{http_code}' $hdr '$URL$2'"; }
+step "6. reads: one tenant needs no token, a read across tenants needs an admin's JWT"
+k -n $NS wait --for=condition=Ready pod/jwks --timeout=120s >/dev/null || fail "pod jwks"
+NOW=$(date +%s)
+mkjwt() { # mkjwt <claims json> <key file> <alg>: a compact JWT signed with a test key (RS256), or crafted (none, HS256)
+  local h p sig
+  h=$(printf '{"alg":"%s","typ":"JWT","kid":"test-1"}' "$3" | b64u); p=$(printf '%s' "$1" | b64u)
+  case "$3" in
+    none) printf '%s.%s.' "$h" "$p" ;;
+    HS256) printf '%s.%s.%s' "$h" "$p" "$(printf secret | b64u)" ;;
+    *) sig=$(printf '%s.%s' "$h" "$p" | openssl dgst -sha256 -sign "$2" | b64u); printf '%s.%s.%s' "$h" "$p" "$sig" ;;
+  esac; }
+claims() { jq -nc --arg sub "$1" --argjson groups "$2" --arg iss "${3:-https://issuer.test}" --arg aud "${4:-showback-test}" --argjson exp "${5:-$((NOW + 3600))}" '{iss:$iss,aud:[$aud],sub:$sub,groups:$groups,exp:$exp,iat:$exp}'; }
+J_ADMIN=$(mkjwt "$(claims alice '["staff","platform-admins"]')" "$WORK/jwt.key" RS256)
+J_USER=$(mkjwt "$(claims bob '["staff"]')" "$WORK/jwt.key" RS256)
+J_SNOWPLOW=$(mkjwt "$(claims system:serviceaccount:krateo-system:snowplow '["system:serviceaccounts"]')" "$WORK/jwt.key" RS256)
+J_ISS=$(mkjwt "$(claims alice '["platform-admins"]' https://elsewhere.test)" "$WORK/jwt.key" RS256)
+J_AUD=$(mkjwt "$(claims alice '["platform-admins"]' https://issuer.test other-audience)" "$WORK/jwt.key" RS256)
+J_EXP=$(mkjwt "$(claims alice '["platform-admins"]' https://issuer.test showback-test $((NOW - 3600)))" "$WORK/jwt.key" RS256)
+J_SIG=$(mkjwt "$(claims alice '["platform-admins"]')" "$WORK/jwt-other.key" RS256)
+J_NONE=$(mkjwt "$(claims alice '["platform-admins"]')" "" none)
+J_HS=$(mkjwt "$(claims alice '["platform-admins"]')" "" HS256)
 RNG="from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z"
+cget() { # cget <token|none> <path>: body, then the status, from the collector pod (the token is a test JWT)
+  local hdr=""; [ "$1" != none ] && hdr="-H 'Authorization: Bearer $1'"
+  k -n $NS exec collector -- sh -c "curl -s -w '\n%{http_code}' $hdr '$URL$2'"; }
 for path in /v1/showback "/v1/showback?granularity=monthly" /v1/pricelists /v1/feeds "/v1/unattributed?$RNG" "/v1/showback?tenant="; do
-  out=$(rget none "$path"); code=${out##*$'\n'}
+  out=$(cget none "$path"); code=${out##*$'\n'}
   want "no token across tenants: $path" "$code" 401
   case "$out" in *"name exactly one tenant"*) pass "...the 401 says how to read without a token";; *) fail "401 body: $out";; esac
-  want "valid token of a metric-limited reader: $path" "$(get reaper "$URL$path" $TOK | tail -1)" 403
-  want "valid token of a writer: $path"        "$(get collector "$URL$path" $TOK | tail -1)" 403
-  want "valid token of a stranger: $path"      "$(get intruder "$URL$path" $TOK | tail -1)" 403
-  want "garbage token: $path"                  "$(k -n $NS exec reaper -- sh -c "curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer nope' '$URL$path'")" 401
-  want "an all-metrics reader (projected token): $path" "$(get analyst "$URL$path" $TOK | tail -1)" 200
-  want "the portal reader (Secret token): $path" "$(rget $RTOK "$path" | tail -1)" 200
+  want "an admin's JWT: $path"                    "$(cget "$J_ADMIN" "$path" | tail -1)" 200
+  want "a non-admin user's JWT: $path"            "$(cget "$J_USER" "$path" | tail -1)" 403
+  want "snowplow's own identity (valid token, no admin group): $path" "$(cget "$J_SNOWPLOW" "$path" | tail -1)" 403
+  want "PLANTED CONTROL, another issuer: $path"   "$(cget "$J_ISS" "$path" | tail -1)" 401
+  want "PLANTED CONTROL, another audience: $path" "$(cget "$J_AUD" "$path" | tail -1)" 401
+  want "PLANTED CONTROL, expired: $path"          "$(cget "$J_EXP" "$path" | tail -1)" 401
+  want "PLANTED CONTROL, signed by another key: $path" "$(cget "$J_SIG" "$path" | tail -1)" 401
+  want "PLANTED CONTROL, alg none: $path"         "$(cget "$J_NONE" "$path" | tail -1)" 401
+  want "PLANTED CONTROL, alg HS256: $path"        "$(cget "$J_HS" "$path" | tail -1)" 401
+  want "garbage: $path"                           "$(cget garbage "$path" | tail -1)" 401
+  want "a ServiceAccount token is not an issuer token: $path" "$(get reaper "$URL$path" $TOK | tail -1)" 401
 done
 for path in "/v1/showback?tenant=acme" "/v1/showback?tenant=acme&tagKey=composition_id" "/v1/feeds?tenant=acme" "/v1/unattributed?tenant=acme&$RNG" "/v1/resources?tenant=acme&type=composition" "/v1/resources?tenant=acme&composition_id=c1" "/v1/composition-items?tenant=acme&composition_id=c1&from=2026-01-01&to=2026-02-01"; do
-  want "one tenant, no token: $path" "$(rget none "$path" | tail -1)" 200
+  want "one tenant, no token: $path" "$(cget none "$path" | tail -1)" 200
 done
 for path in "/v1/showback?tenant=acme&tenant=globex" "/v1/feeds?tenant=acme&tenant=globex" "/v1/unattributed?tenant=acme&tenant=globex&$RNG"; do
-  want "two tenants, no token: $path" "$(rget none "$path" | tail -1)" 400
-  want "two tenants, even for the portal reader: $path" "$(rget $RTOK "$path" | tail -1)" 400
+  want "two tenants, no token: $path" "$(cget none "$path" | tail -1)" 400
+  want "two tenants, even for an admin: $path" "$(cget "$J_ADMIN" "$path" | tail -1)" 400
 done
-case "$(rget none "/v1/feeds?tenant=acme")" in *'"items":[]'*) pass "an empty feed list is an empty list";; *) fail "feeds body";; esac
-# Planted controls: the portal reader's long-lived token is the API-server audience, accepted for that ONE user and nothing else.
-want "the portal token is not a writer"   "$(k -n krateo-showback exec -i portal -- sh -c "curl -s -o /dev/null -w '%{http_code}' -X POST -H \"Authorization: Bearer \$(cat $RTOK)\" -H 'Content-Type: application/json' --data-binary @- '$URL/v1/usage'" <<<"[$(rec pr1 cmp-usage-collector)]")" 403
-want "the portal reader may sum any metric (it lists *)" "$(rget $RTOK "/v1/usage/sum?tenant=sumt&metric=tokens&from=$H1&to=$D2" | tail -1)" 200
-want "another ServiceAccount's API-audience token is refused (401)" "$(k -n $NS exec intruder -- sh -c "curl -s -o /dev/null -w '%{http_code}' -H \"Authorization: Bearer \$(cat $SATOK)\" '$URL/v1/showback'")" 401
-want "the open ledger read is still the ledger reader's" "$(rget $RTOK "/v1/resources?tenant=acme&open=true" | tail -1)" 403
+case "$(cget none "/v1/feeds?tenant=acme")" in *'"items":[]'*) pass "an empty feed list is an empty list";; *) fail "feeds body";; esac
+# An admin's JWT grants reads across tenants and nothing else.
+want "the admin JWT is not a writer's token" "$(k -n $NS exec collector -- sh -c "curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Authorization: Bearer $J_ADMIN' -H 'Content-Type: application/json' --data '[]' '$URL/v1/usage'")" 401
+want "...nor the open ledger read" "$(cget "$J_ADMIN" "/v1/resources?tenant=acme&open=true" | tail -1)" 401
 want "GET /healthz without a token" "$(k -n $NS exec collector -- curl -s -o /dev/null -w '%{http_code}' "$URL/healthz")" 200
+# The token is valid at snowplow until it expires: it must not reach showback's log.
+if k -n $NS logs deploy/sb-showback | grep -qF -e "$(cut -d. -f2 <<<"$J_ADMIN")" -e "$(cut -d. -f3 <<<"$J_SIG")" -e "$(cut -d. -f2 <<<"$J_USER")"; then fail "token material in the showback log"; else pass "no JWT segment in the showback log"; fi
 
 step "7. the token never reaches the logs"
 if k -n $NS logs deploy/sb-showback | grep -q 'eyJ'; then fail "a JWT-shaped string is in the showback log"; else pass "no token in the showback log"; fi
