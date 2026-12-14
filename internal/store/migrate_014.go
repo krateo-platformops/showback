@@ -93,7 +93,7 @@ func (s *Store) columns(ctx context.Context, table string) ([]string, error) {
 }
 
 // stageDDL is the table's own DDL with the staging name.
-func (s *Store) stageDDL(file, table string) (string, error) {
+func (s *Store) stageDDL(file, table, stage string) (string, error) {
 	raw, err := fs.ReadFile(ddl.FS, file)
 	if err != nil {
 		return "", err
@@ -103,7 +103,7 @@ func (s *Store) stageDDL(file, table string) (string, error) {
 	if !strings.Contains(sql, from) {
 		return "", fmt.Errorf("ddl/%s does not create %s: cannot derive the staging table", file, table)
 	}
-	return strings.Replace(sql, from, "CREATE TABLE "+s.db+"."+table+stageSuffix+"\n", 1), nil
+	return strings.Replace(sql, from, "CREATE TABLE "+s.db+"."+stage+"\n", 1), nil
 }
 
 // migrateServiceToBlueprint is migration 014 (see the file comment).
@@ -190,7 +190,7 @@ func (s *Store) rebuild(ctx context.Context, table, file, stage string, replacin
 	if err := s.conn.Exec(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %s.%s", s.db, stage)); err != nil {
 		return err // a partial copy of an interrupted run: this table is still legacy, so it is only that
 	}
-	create, err := s.stageDDL(file, table)
+	create, err := s.stageDDL(file, table, stage)
 	if err != nil {
 		return err
 	}

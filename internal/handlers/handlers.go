@@ -34,6 +34,12 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 	mux.HandleFunc("GET /v1/showback", h.queryShowback)
 	mux.HandleFunc("POST /v1/admin/rerate", h.rerate)
 	mux.HandleFunc("GET /v1/usage/sum", h.usageSum)
+
+	// Composition-level showback: the resource ledger, the observed denominators and the feed heartbeats.
+	mux.HandleFunc("POST /v1/resources", h.ingestResources)
+	mux.HandleFunc("GET /v1/resources", h.openResources)
+	mux.HandleFunc("POST /v1/observed", h.ingestObserved)
+	mux.HandleFunc("POST /v1/heartbeat", h.heartbeat)
 }
 
 // Backend is the part of the store the handlers use.
@@ -47,6 +53,10 @@ type Backend interface {
 	// RawMonths is the raw retention in months (0 = raw rows are kept forever).
 	RawMonths() int
 	UsageSum(ctx context.Context, p store.SumParams) (store.SumResult, error)
+	InsertRevisions(ctx context.Context, revs []store.ResourceRevision, source string) error
+	OpenRevisions(ctx context.Context, tenant string) ([]store.ResourceRevision, error)
+	InsertObserved(ctx context.Context, rows []store.Observed, source string) error
+	RecordHeartbeat(ctx context.Context, h store.Heartbeat) error
 }
 
 type handler struct {

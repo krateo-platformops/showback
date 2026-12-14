@@ -161,6 +161,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.migrateServiceToBlueprint(ctx); err != nil {
 		return err
 	}
+	// Composition-level showback (017): the new columns, and a price list keyed by class. Before the rating view check below, which
+	// recreates a view that predates the class-aware lookup.
+	if err := s.migrateComposition(ctx); err != nil {
+		return err
+	}
 	// A rollup view still on an older definition (or another retention) is dropped here; the DDL
 	// pass recreates it. Its target table, and so every rolled-up day, is kept.
 	if err := s.dropStaleRollupViews(ctx); err != nil {
@@ -192,7 +197,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 // the materialized-view chain.
 func (s *Store) InsertUsage(ctx context.Context, records []UsageRecord) error {
 	batch, err := s.conn.PrepareBatch(ctx, fmt.Sprintf(
-		"INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source)", s.db))
+		"INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source, composition_id, blueprint_version, class)", s.db))
 	if err != nil {
 		return err
 	}
@@ -204,6 +209,7 @@ func (s *Store) InsertUsage(ctx context.Context, records []UsageRecord) error {
 		if err := batch.Append(
 			r.RecordID, r.Org, r.Tenant, r.Blueprint, r.ResourceID, r.Metric,
 			r.Quantity, r.Unit, r.WindowStart.UTC(), r.WindowEnd.UTC(), tags, r.Source,
+			r.CompositionID, r.BlueprintVersion, r.Class,
 		); err != nil {
 			return err
 		}
@@ -215,7 +221,7 @@ func (s *Store) InsertUsage(ctx context.Context, records []UsageRecord) error {
 var maxValidTo = time.Date(2106, 2, 7, 6, 28, 15, 0, time.UTC)
 
 // UpsertPrices inserts price periods. For each entry, any period of the same
-// (blueprint, metric) still open at the new validFrom is closed at validFrom
+// (blueprint, metric, class) still open at the new validFrom is closed at validFrom
 // (history is never mutated, only superseded), then the new period is
 // inserted and the range dictionary reloaded.
 func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
@@ -223,8 +229,8 @@ func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
 		rows, err := s.conn.Query(ctx, fmt.Sprintf(
 			`SELECT price_list_id, unit, toFloat64(unit_price), currency, valid_from
 			   FROM %s.price_list FINAL
-			  WHERE blueprint = ? AND metric = ? AND valid_from < ? AND valid_to > ?`, s.db),
-			p.Blueprint, p.Metric, p.ValidFrom.UTC(), p.ValidFrom.UTC())
+			  WHERE blueprint = ? AND metric = ? AND class = ? AND valid_from < ? AND valid_to > ?`, s.db),
+			p.Blueprint, p.Metric, p.Class, p.ValidFrom.UTC(), p.ValidFrom.UTC())
 		if err != nil {
 			return err
 		}
@@ -245,14 +251,14 @@ func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
 		rows.Close()
 
 		batch, err := s.conn.PrepareBatch(ctx, fmt.Sprintf(
-			"INSERT INTO %s.price_list (price_list_id, blueprint, metric, unit, unit_price, currency, valid_from, valid_to)", s.db))
+			"INSERT INTO %s.price_list (price_list_id, blueprint, metric, class, unit, unit_price, currency, valid_from, valid_to)", s.db))
 		if err != nil {
 			return err
 		}
 		for _, o := range toClose {
 			// Re-insert the same (blueprint, metric, valid_from) key with a
 			// closed valid_to; ReplacingMergeTree keeps the newest row.
-			if err := batch.Append(o.id, p.Blueprint, p.Metric, o.unit, o.price, o.currency, o.from, p.ValidFrom.UTC()); err != nil {
+			if err := batch.Append(o.id, p.Blueprint, p.Metric, p.Class, o.unit, o.price, o.currency, o.from, p.ValidFrom.UTC()); err != nil {
 				return err
 			}
 		}
@@ -260,7 +266,7 @@ func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
 		if p.ValidTo != nil {
 			vt = p.ValidTo.UTC()
 		}
-		if err := batch.Append(p.PriceListID, p.Blueprint, p.Metric, p.Unit, p.UnitPrice, p.Currency, p.ValidFrom.UTC(), vt); err != nil {
+		if err := batch.Append(p.PriceListID, p.Blueprint, p.Metric, p.Class, p.Unit, p.UnitPrice, p.Currency, p.ValidFrom.UTC(), vt); err != nil {
 			return err
 		}
 		if err := batch.Send(); err != nil {
@@ -276,9 +282,9 @@ func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
 // ListPrices returns the (deduplicated) price periods.
 func (s *Store) ListPrices(ctx context.Context) ([]PriceEntry, error) {
 	rows, err := s.conn.Query(ctx, fmt.Sprintf(
-		`SELECT price_list_id, blueprint, metric, unit, toFloat64(unit_price), currency, valid_from, valid_to
+		`SELECT price_list_id, blueprint, metric, class, unit, toFloat64(unit_price), currency, valid_from, valid_to
 		   FROM %s.price_list FINAL
-		  ORDER BY blueprint, metric, valid_from`, s.db))
+		  ORDER BY blueprint, metric, class, valid_from`, s.db))
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +294,7 @@ func (s *Store) ListPrices(ctx context.Context) ([]PriceEntry, error) {
 	for rows.Next() {
 		var p PriceEntry
 		var vt time.Time
-		if err := rows.Scan(&p.PriceListID, &p.Blueprint, &p.Metric, &p.Unit, &p.UnitPrice, &p.Currency, &p.ValidFrom, &vt); err != nil {
+		if err := rows.Scan(&p.PriceListID, &p.Blueprint, &p.Metric, &p.Class, &p.Unit, &p.UnitPrice, &p.Currency, &p.ValidFrom, &vt); err != nil {
 			return nil, err
 		}
 		if !vt.Equal(maxValidTo) {
@@ -411,8 +417,11 @@ func (s *Store) QueryShowback(ctx context.Context, q QueryParams) ([]ShowbackRow
 func (s *Store) Rerate(ctx context.Context, from, to time.Time) error {
 	stmt := fmt.Sprintf(`
 		INSERT INTO %[1]s.usage_records
+		       (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source, ingested_at,
+		        composition_id, blueprint_version, class)
 		SELECT record_id, org, tenant, blueprint, resource_id, metric, quantity, unit,
-		       window_start, window_end, tags, source, now64(3) AS ingested_at
+		       window_start, window_end, tags, source, now64(3) AS ingested_at,
+		       composition_id, blueprint_version, class
 		  FROM %[1]s.usage_records FINAL
 		 WHERE window_start >= ? AND window_start < ?`, s.db)
 	if err := s.conn.Exec(ctx, stmt, from.UTC(), to.UTC()); err != nil {

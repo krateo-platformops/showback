@@ -14,6 +14,7 @@ AS
 SELECT
     blueprint,
     metric,
+    class,
     price_list_id,
     unit_price,
     currency,

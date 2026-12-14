@@ -42,12 +42,13 @@ func (s *Store) dropStaleRatingView(ctx context.Context) error {
 	}
 	want, _ := zeroTenantsLiteral(s.zeroTenants)
 	// ClickHouse prints the stored query with spaces after commas; the names have none.
-	if m := ratingList.FindStringSubmatch(q); m != nil && strings.ReplaceAll(m[1], " ", "") == want {
+	// A view from before the class-aware lookup (migration 017) has no price_key: it is recreated too.
+	if m := ratingList.FindStringSubmatch(q); m != nil && strings.ReplaceAll(m[1], " ", "") == want && strings.Contains(q, "price_key") {
 		return nil
 	}
 	if err := s.conn.Exec(ctx, fmt.Sprintf("DROP VIEW IF EXISTS %s.%s", s.db, view)); err != nil {
 		return fmt.Errorf("016: dropping %s: %w", view, err)
 	}
-	s.log.Info("migration 016: rating view recreated for the zero-price tenants", "view", view, "tenants", s.zeroTenants)
+	s.log.Info("migration 016/017: rating view recreated (zero-price tenants or class-aware lookup)", "view", view, "tenants", s.zeroTenants)
 	return nil
 }

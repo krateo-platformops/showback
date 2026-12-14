@@ -1,0 +1,165 @@
+package handlers
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"github.com/krateo-platformops/showback/internal/store"
+)
+
+// maxBatch bounds the rows of one POST /v1/resources or /v1/observed.
+const maxBatch = 20000
+
+// decodeBody reads one JSON document into v, refusing unknown fields and trailing content.
+func decodeBody(r *http.Request, v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 32<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected content after the JSON document")
+	}
+	return nil
+}
+
+// requireLedgerReader authenticates the caller and requires the ledger-reader writer source. When it returns false the response is
+// already written.
+func (h *handler) requireLedgerReader(w http.ResponseWriter, r *http.Request) bool {
+	user, ok := h.authenticate(w, r)
+	if !ok {
+		return false
+	}
+	if h.auth.Enforcing() && !h.auth.SourceAllowed(user, store.SourceLedgerReader) {
+		h.log.Warn("ledger write denied", slog.String("user", user), slog.String("path", r.URL.Path))
+		writeErr(w, http.StatusForbidden, fmt.Errorf("source %q is not permitted for %s", store.SourceLedgerReader, user))
+		return false
+	}
+	return true
+}
+
+// POST /v1/resources: {"revisions": [ResourceRevision]}. Source ledger-reader.
+func (h *handler) ingestResources(w http.ResponseWriter, r *http.Request) {
+	if !h.requireLedgerReader(w, r) {
+		return
+	}
+	var body struct {
+		Revisions []store.ResourceRevision `json:"revisions"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if len(body.Revisions) == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("empty payload"))
+		return
+	}
+	if len(body.Revisions) > maxBatch {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("more than %d revisions in one request", maxBatch))
+		return
+	}
+	for i := range body.Revisions {
+		if err := body.Revisions[i].Validate(); err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("revision %d: %w", i, err))
+			return
+		}
+	}
+	if err := h.st.InsertRevisions(r.Context(), body.Revisions, store.SourceLedgerReader); err != nil {
+		h.log.Error("resource ingest failed", slog.Any("err", err))
+		writeErr(w, http.StatusInternalServerError, errors.New("resource ingest failed"))
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"ingested": len(body.Revisions)})
+}
+
+// GET /v1/resources?tenant=<t>&open=true: the newest revision of every resource of the tenant that has not ended.
+func (h *handler) openResources(w http.ResponseWriter, r *http.Request) {
+	if !h.requireLedgerReader(w, r) {
+		return
+	}
+	q := r.URL.Query()
+	for k := range q {
+		switch k {
+		case "tenant", "open":
+		default:
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("unknown parameter %q", k))
+			return
+		}
+	}
+	tenant := q.Get("tenant")
+	if tenant == "" || len(q["tenant"]) > 1 {
+		writeErr(w, http.StatusBadRequest, errors.New("tenant is required, once"))
+		return
+	}
+	if q.Get("open") != "true" || len(q["open"]) > 1 {
+		writeErr(w, http.StatusBadRequest, errors.New("open=true is required: the open rows are the only ledger read"))
+		return
+	}
+	rows, err := h.st.OpenRevisions(r.Context(), tenant)
+	if err != nil {
+		h.log.Error("open resources failed", slog.Any("err", err))
+		writeErr(w, http.StatusInternalServerError, errors.New("open resources failed"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": rows})
+}
+
+// POST /v1/observed: {"rows": [Observed]}. Source ledger-reader.
+func (h *handler) ingestObserved(w http.ResponseWriter, r *http.Request) {
+	if !h.requireLedgerReader(w, r) {
+		return
+	}
+	var body struct {
+		Rows []store.Observed `json:"rows"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if len(body.Rows) == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("empty payload"))
+		return
+	}
+	if len(body.Rows) > maxBatch {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("more than %d rows in one request", maxBatch))
+		return
+	}
+	for i := range body.Rows {
+		if err := body.Rows[i].Validate(); err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("row %d: %w", i, err))
+			return
+		}
+	}
+	if err := h.st.InsertObserved(r.Context(), body.Rows, store.SourceLedgerReader); err != nil {
+		h.log.Error("observed ingest failed", slog.Any("err", err))
+		writeErr(w, http.StatusInternalServerError, errors.New("observed ingest failed"))
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"ingested": len(body.Rows)})
+}
+
+// POST /v1/heartbeat: one Heartbeat. Only status ok advances the watermark of the feed.
+func (h *handler) heartbeat(w http.ResponseWriter, r *http.Request) {
+	if !h.requireLedgerReader(w, r) {
+		return
+	}
+	var hb store.Heartbeat
+	if err := decodeBody(r, &hb); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := hb.Validate(); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := h.st.RecordHeartbeat(r.Context(), hb); err != nil {
+		h.log.Error("heartbeat failed", slog.Any("err", err))
+		writeErr(w, http.StatusInternalServerError, errors.New("heartbeat failed"))
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"feed": hb.Feed, "tenant": hb.Tenant, "status": hb.Status})
+}

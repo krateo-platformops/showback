@@ -73,12 +73,16 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 | `GET` | `/v1/pricelists` | List price periods. |
 | `GET` | `/v1/showback` | Query rollups. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). |
 | `POST` | `/v1/admin/rerate` | Recompute a window (`from`, `to` required). |
+| `POST` | `/v1/resources` | Post resource-ledger revisions (`{"revisions": [...]}`), source `ledger-reader`. See [Composition-level showback](#composition-level-showback). |
+| `GET` | `/v1/resources?tenant=<t>&open=true` | The open ledger rows of a tenant (`{"items": [...]}`), readable by the `ledger-reader` writer. |
+| `POST` | `/v1/observed` | Post observed denominators (`{"rows": [...]}`), source `ledger-reader`. |
+| `POST` | `/v1/heartbeat` | Report a feed's state for a tenant, source `ledger-reader`; only `ok` advances the watermark. |
 | `GET` | `/healthz`, `/readyz` | Probes. |
 
 Snowplow widgets consume `GET /v1/showback` through a `RESTAction`
 (see `examples/restaction-showback-monthly.yaml`).
 
-Write endpoints (`POST /v1/usage`, `POST /v1/pricelists`, `POST /v1/admin/rerate`) require a
+Write endpoints (`POST /v1/usage`, `POST /v1/pricelists`, `POST /v1/admin/rerate`, `POST /v1/resources`, `POST /v1/observed`, `POST /v1/heartbeat`, and the read `GET /v1/resources`) require a
 ServiceAccount token and a matching writer entry: see [Write authorization](#write-authorization).
 Read endpoints (`GET /v1/showback`, `GET /v1/pricelists`) have no authentication yet, and the
 engine filters only by the parameters a query names. Whoever
@@ -150,6 +154,8 @@ auth:
   batch is refused with `403` naming the first offending source and nothing is stored. A record
   without a `source` is stored as `adapter`, so it needs `adapter` in the list like any other.
 - `POST /v1/pricelists` and `POST /v1/admin/rerate` need `admin: true`.
+- `POST /v1/resources`, `GET /v1/resources`, `POST /v1/observed` and `POST /v1/heartbeat` need the source `ledger-reader` in the caller's `sources`
+  (the rows carry no `source` of their own; showback stamps it).
 - A caller not listed is `403` everywhere. An empty `writers` list refuses every write.
 
 `auth.mode` is `enforce` (default) or `off`. `off` switches authentication and authorization off
@@ -166,7 +172,8 @@ rejected (`400`), so a misspelt field cannot load as a zero price.
 | Field | Required | Meaning |
 |---|---|---|
 | `priceListId` | yes | Which price list version this period belongs to. |
-| `blueprint`, `metric` | yes | The usage this price rates: matched exactly against `UsageRecord.blueprint` and `.metric`. |
+| `blueprint`, `metric` | yes | The usage this price rates: matched against `UsageRecord.blueprint` and `.metric`. `blueprint` `*` prices the metric for every blueprint. |
+| `class` | no | The class this price applies to (matched against `UsageRecord.class`); omitted or `""` is the metric's default price. See [Class-aware pricing](#class-aware-pricing). |
 | `unit` | yes | Free text, stored and listed, never used in rating. Write it as what one `unitPrice` buys. |
 | `unitPrice` | yes | `>= 0`. Each usage record costs `quantity × unitPrice`: the price is per record, so for a metric sampled every 5 minutes it is the price of one unit held for 5 minutes. |
 | `currency` | no | Default `EUR`. Rollups are per currency. |
@@ -174,9 +181,50 @@ rejected (`400`), so a misspelt field cannot load as a zero price.
 | `validTo` | no | RFC3339, after `validFrom`. Omitted means open-ended. |
 
 Posting a period whose `validFrom` falls inside an open period of the same
-`(blueprint, metric)` closes that one at the new `validFrom`. Posting an existing
-`(blueprint, metric, validFrom)` again replaces it, including its `validTo`: to make
+`(blueprint, metric, class)` closes that one at the new `validFrom`. Posting an existing
+`(blueprint, metric, class, validFrom)` again replaces it, including its `validTo`: to make
 re-posting a whole price history idempotent, give every period but the last its `validTo`.
+
+### Class-aware pricing
+
+A usage record may carry a `class` (for example a database size), a `composition_id` and a `blueprint_version` (all optional; JSON
+`composition_id`, `blueprint_version`, `class`, with `compositionId` and `blueprintVersion` accepted as spellings). Rating resolves the price valid at
+`window_start`, **most specific first**:
+
+1. `(blueprint, metric, class)`
+2. `(blueprint, metric, "")`
+3. `("*", metric, class)`
+4. `("*", metric, "")`
+
+Nothing covering at any level is the unpriced sentinel as before (`rated = 0`, `cost NULL`, `showback_unrated`): a class nobody priced is a visible
+tariff gap, never a silent zero. A record without a class looks up class `""` at every level, so rows from before the class existed rate as they did.
+`record_id` defaults to the hash it always had; `composition_id` and `class` are appended to it (both, in that order) only when at least one is
+non-empty. The three fields are copied to the rated row and stamped as the tags `composition_id`, `blueprint_version` and `class` (never over a tag
+the writer set), so the per-tag rollups serve "cost by composition" (`tagKey=composition_id`) with no change to the tenant view.
+
+Usage with `source = 'charge'` (a charge of a tenant, written by showback itself) is its own price: the quantity is the amount in the currency named
+by `unit`, at unit price 1.
+
+### Composition-level showback
+
+The resource ledger, the observed denominators and the feed heartbeats are the inputs of composition-level showback. All three are written by one
+writer identity (source `ledger-reader`, normally the child reader of `cmp-usage-collector`) and stored in ClickHouse:
+
+- `resource_revisions` (`ddl/014`): typed resources (`composition`, `managed-resource`) with `started_at`, `ended_at` and one revision row per attribute
+  change. A close is the same key posted again with `ended_at` (and `ended_estimated` when the end was inferred). `POST /v1/resources` takes
+  `{"revisions": [{tenant, org?, composition_id, resource_id, type, blueprint, blueprint_version, metric, attributes, quantity, unit, started_at,
+  revision_start, ended_at, ended_estimated}]}`; `metric` is `""` for a composition. `GET /v1/resources?tenant=<t>&open=true` returns the newest
+  revision of every resource of the tenant that has not ended, as `{"items": [...]}`, which is what a reader diffs its snapshot against.
+- `usage_observed` (`ddl/016`): what a feed saw in a window before classification (`feed` `compute`, `external` or `llm`).
+  `POST /v1/observed` takes `{"rows": [{feed, tenant, metric, window_start, window_end, quantity, unit}]}`.
+- `feed_state` (`ddl/015`): one row per `(feed, tenant)`. `POST /v1/heartbeat` takes `{feed, tenant, observed_at, status, detail?}`; `status` is `ok`,
+  `unreachable`, `unauthorized`, `forbidden_kind`, `no_credential` or `never_observed`. **Only `ok` advances the watermark** (`last_observed_at`, never
+  backwards); any other status keeps it and records why the feed is not advancing.
+- the `unattributed` view (`ddl/017`): per `(feed, tenant, metric, window)`, observed minus attributed. Compute: the sum of `host-meter` rows that
+  name a composition; external: the managed-resources of the metric alive in the window whose composition is a known composition resource; llm: the
+  `gateway` rows of the tenant (an observed row of tenant `*` is the gateway's total across tenants).
+
+Batches are bounded (20,000 rows), unknown fields are refused, and nothing is stored from a request that fails validation.
 
 ### In-child telemetry is showback only (`source = 'otel'`)
 
@@ -285,7 +333,7 @@ change the first `ON` clause). `SYSTEM RELOAD DICTIONARY` is the one exception: 
 grants it globally, not on a database:
 
 ```sql
-GRANT CREATE DATABASE, CREATE TABLE, CREATE DICTIONARY, DROP TABLE, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, ALTER MODIFY TTL, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*
+GRANT CREATE DATABASE, CREATE TABLE, CREATE DICTIONARY, DROP TABLE, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, ALTER MODIFY TTL, ALTER ADD COLUMN, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*
 ```
 
 What each is for: `CREATE DATABASE/TABLE/DICTIONARY` (the start-up migration, including the
@@ -294,7 +342,8 @@ every start), `DROP TABLE/DICTIONARY` (the one-time rename migration rebuilds ta
 the views and the dictionary; `DROP TABLE` also covers views), `INSERT` (usage, price
 periods, the rename copy), `SELECT` (reads, the rating chain, the dictionary's source), `dictGet`
 (rating), `OPTIMIZE` (`POST /v1/admin/rerate`), `ALTER MODIFY TTL` (the start-up migration sets or
-removes the raw retention TTL: see Retention), `SYSTEM RELOAD DICTIONARY` (after a price upsert),
+removes the raw retention TTL: see Retention), `ALTER ADD COLUMN` (the start-up migration adds the composition columns to an existing
+estate), `SYSTEM RELOAD DICTIONARY` (after a price upsert),
 `SYSTEM VIEWS` (the rollup refresh in re-rating). `hack/clickhouse/grants.sql` is the same
 statement, and `hack/clickhouse/prove-grants.sh` (CI job `grants`) proves it: against a ClickHouse
 with no `default` user the whole lifecycle passes with these privileges, and fails with any one

@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added (composition-level showback: schema and API)
+
+- Usage records gain the optional fields `composition_id`, `blueprint_version` and `class` (new columns on `usage_records` and `showback_records`, copied
+  by the rating view, stamped as tags). A record that names none of them is stored, identified (`record_id`) and rated exactly as before; naming a
+  composition or a class appends `composition_id|class` to the id.
+- `price_list` is keyed by class: the price a window rates at is the first covering period of `(blueprint, metric, class)`, `(blueprint, metric, "")`,
+  `("*", metric, class)`, `("*", metric, "")`. Entries of `POST /v1/pricelists` take an optional `class`; `GET /v1/pricelists` returns it. Migration 017
+  rebuilds `price_list` with `class` in its sorting key (every existing price becomes class `""`, the copy is count-checked before the swap, as in
+  migration 014), adds the three columns with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, and recreates the rating view. The ClickHouse user needs the
+  extra privilege `ALTER ADD COLUMN` (`hack/clickhouse/grants.sql`). Rated rows keep their rating until `POST /v1/admin/rerate`.
+- Usage with `source = 'charge'` is priced at 1 per unit of its currency with no price list row (the rows of a Charge, written by showback itself).
+- The resource ledger, observed denominators and feed heartbeats: tables `resource_revisions`, `usage_observed`, `feed_state`, the `unattributed` view,
+  and `POST /v1/resources`, `GET /v1/resources?open=true`, `POST /v1/observed`, `POST /v1/heartbeat` (writer source `ledger-reader`).
+- `GET /v1/usage/sum` and the `llm_cost_usd` rows (record ids, shape, unit) are unchanged; a golden test pins them across the migration.
+
 ### Added (zero-price tenants)
 
 - `rating.zeroPriceTenants` (a NEW values key, array of tenant names, default `[sandbox-test]`; env `ZERO_PRICE_TENANTS`, comma-separated, default

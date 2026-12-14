@@ -1,8 +1,10 @@
 package store
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -22,6 +24,42 @@ type UsageRecord struct {
 	WindowEnd   time.Time         `json:"windowEnd"`
 	Tags        map[string]string `json:"tags,omitempty"`
 	Source      string            `json:"source,omitempty"`
+
+	// CompositionID is the composition the usage belongs to ("" = none), BlueprintVersion the version of its blueprint and Class
+	// the class a price is chosen by (for example a size). All three are optional; a record without them is exactly what it was.
+	CompositionID    string `json:"composition_id,omitempty"`
+	BlueprintVersion string `json:"blueprint_version,omitempty"`
+	Class            string `json:"class,omitempty"`
+}
+
+// UnmarshalJSON reads a usage record strictly (an unknown field is an error, as for every payload of the API). The three
+// composition fields are named composition_id, blueprint_version and class; the camelCase spelling the other fields of this
+// record use (compositionId, blueprintVersion) is accepted too, and naming a field both ways is refused.
+func (u *UsageRecord) UnmarshalJSON(b []byte) error {
+	type plain UsageRecord
+	aux := struct {
+		*plain
+		CompositionIDCamel    *string `json:"compositionId"`
+		BlueprintVersionCamel *string `json:"blueprintVersion"`
+	}{plain: (*plain)(u)}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&aux); err != nil {
+		return err
+	}
+	if aux.CompositionIDCamel != nil {
+		if u.CompositionID != "" {
+			return fmt.Errorf("composition_id and compositionId both given")
+		}
+		u.CompositionID = *aux.CompositionIDCamel
+	}
+	if aux.BlueprintVersionCamel != nil {
+		if u.BlueprintVersion != "" {
+			return fmt.Errorf("blueprint_version and blueprintVersion both given")
+		}
+		u.BlueprintVersion = *aux.BlueprintVersionCamel
+	}
+	return nil
 }
 
 // DefaultSource is the source stamped on a record that names none.
@@ -58,9 +96,34 @@ func (u *UsageRecord) Validate() error {
 		u.Source = DefaultSource
 	}
 	if u.RecordID == "" {
-		u.RecordID = deterministicID(u.Source, u.Org, u.Tenant, u.Blueprint, u.ResourceID, u.Metric, u.WindowStart.UTC().Format(time.RFC3339Nano))
+		u.RecordID = u.deterministicRecordID()
+	}
+	// The per-tag rollups serve "cost by composition" from these tags, so they are stamped from the fields (never over a tag the
+	// writer set itself). A record without the fields keeps its tags exactly.
+	for k, v := range map[string]string{"composition_id": u.CompositionID, "blueprint_version": u.BlueprintVersion, "class": u.Class} {
+		if v == "" {
+			continue
+		}
+		if _, ok := u.Tags[k]; ok {
+			continue
+		}
+		if u.Tags == nil {
+			u.Tags = map[string]string{}
+		}
+		u.Tags[k] = v
 	}
 	return nil
+}
+
+// deterministicRecordID is the id of a record that names none. It is the hash of the usage window and its source; composition_id
+// and class are appended (both, in that order) only when at least one of them is non-empty, so the id of every record that names
+// neither is the id it has always had. blueprint_version is not part of the id.
+func (u *UsageRecord) deterministicRecordID() string {
+	parts := []string{u.Source, u.Org, u.Tenant, u.Blueprint, u.ResourceID, u.Metric, u.WindowStart.UTC().Format(time.RFC3339Nano)}
+	if u.CompositionID != "" || u.Class != "" {
+		parts = append(parts, u.CompositionID, u.Class)
+	}
+	return deterministicID(parts...)
 }
 
 func deterministicID(parts ...string) string {
@@ -75,14 +138,16 @@ func deterministicID(parts ...string) string {
 // PriceEntry is one validity period of a price list. Content (actual tariffs)
 // is external input: the engine only stores and applies it.
 type PriceEntry struct {
-	PriceListID string     `json:"priceListId"`
-	Blueprint   string     `json:"blueprint"`
-	Metric      string     `json:"metric"`
-	Unit        string     `json:"unit"`
-	UnitPrice   float64    `json:"unitPrice"`
-	Currency    string     `json:"currency,omitempty"`
-	ValidFrom   time.Time  `json:"validFrom"`
-	ValidTo     *time.Time `json:"validTo,omitempty"`
+	PriceListID string `json:"priceListId"`
+	Blueprint   string `json:"blueprint"`
+	Metric      string `json:"metric"`
+	// Class is the class this price applies to; "" is the metric's default price. Blueprint "*" prices a metric for every blueprint.
+	Class     string     `json:"class,omitempty"`
+	Unit      string     `json:"unit"`
+	UnitPrice float64    `json:"unitPrice"`
+	Currency  string     `json:"currency,omitempty"`
+	ValidFrom time.Time  `json:"validFrom"`
+	ValidTo   *time.Time `json:"validTo,omitempty"`
 }
 
 // Validate checks required fields on a price entry.
