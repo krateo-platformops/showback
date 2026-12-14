@@ -109,13 +109,14 @@ func (s *Store) OpenRevisions(ctx context.Context, tenant string) ([]ResourceRev
 		        started_at, ended_at, ended_estimated, revision_start
 		   FROM %s.resource_revisions FINAL
 		  WHERE tenant = ?
-		  ORDER BY type, composition_id, resource_id, metric, revision_start`, s.db), tenant)
+		  ORDER BY type, resource_id, metric, revision_start`, s.db), tenant)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	// Per resource and metric the newest revision decides: it is open when it has no end.
-	type key struct{ composition, resource, metric string }
+	// Per resource and metric the newest revision decides (whatever composition it names: a resource that moves to a composition
+	// supersedes its earlier revision): it is open when it has no end.
+	type key struct{ resource, metric string }
 	latest := map[key]ResourceRevision{}
 	var order []key
 	for rows.Next() {
@@ -126,7 +127,7 @@ func (s *Store) OpenRevisions(ctx context.Context, tenant string) ([]ResourceRev
 			return nil, err
 		}
 		r.EndedEstimated = est == 1
-		k := key{r.CompositionID, r.ResourceID, r.Metric}
+		k := key{r.ResourceID, r.Metric}
 		if _, seen := latest[k]; !seen {
 			order = append(order, k)
 		}

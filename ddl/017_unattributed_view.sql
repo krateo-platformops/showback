@@ -42,10 +42,11 @@ FROM
             FROM
             (
                 SELECT tenant, metric, resource_id, composition_id, revision_start, ended_at,
-                       leadInFrame(revision_start) OVER (PARTITION BY tenant, composition_id, resource_id, metric ORDER BY revision_start ASC ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) AS next_start
+                       leadInFrame(revision_start) OVER (PARTITION BY tenant, resource_id, metric ORDER BY revision_start ASC ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) AS next_start
                 FROM {{database}}.resource_revisions FINAL
-                WHERE type = 'managed-resource' AND composition_id != ''
+                WHERE type = 'managed-resource'
             )
+            WHERE composition_id != ''
         ) AS r ON r.tenant = w.tenant AND r.metric = w.metric
         WHERE r.s < w.window_end AND r.e > w.window_start
           AND r.composition_id IN (SELECT resource_id FROM {{database}}.resource_revisions FINAL WHERE type = 'composition')

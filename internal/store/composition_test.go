@@ -156,6 +156,24 @@ func TestLedger_RevisionsClosingAndOpenRead(t *testing.T) {
 	if got := scalar(t, st, fmt.Sprintf("SELECT toString(ended_estimated) FROM %s.resource_revisions FINAL WHERE resource_id = 'r2'", st.db)); got != "1" {
 		t.Errorf("ended_estimated %s", got)
 	}
+	// A resource first seen unowned and later on a composition: the newer revision supersedes the older, whatever composition each names.
+	un := mk("r3", "storage.gib", 1, "ssd", w0)
+	un.CompositionID = ""
+	owned := mk("r3", "storage.gib", 1, "ssd", w0.Add(time.Hour))
+	insertRev(t, st, un, owned)
+	open, _ = st.OpenRevisions(ctx, "acme")
+	n3 := 0
+	for _, o := range open {
+		if o.ResourceID == "r3" {
+			n3++
+			if o.CompositionID != "c1" {
+				t.Errorf("the open row of r3 is the newest revision: %+v", o)
+			}
+		}
+	}
+	if n3 != 1 {
+		t.Errorf("r3 is open once, got %d", n3)
+	}
 	// Another tenant's rows are never returned.
 	if o, _ := st.OpenRevisions(ctx, "nobody"); len(o) != 0 {
 		t.Errorf("nobody: %+v", o)
