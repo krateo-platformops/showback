@@ -12,10 +12,22 @@ metadata:
     rbac.kyverno.io/aggregate-to-background-controller: "true"
     {{- include "showback.labels" . | nindent 4 }}
 rules:
-  - apiGroups: [showback.krateo.io]
-    resources: [charges]
-    verbs: [get, list, watch]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings]
     verbs: [get, list, watch, create, update, patch, delete]
+---
+{{- /* The policies on Charges are evaluated and reported by Kyverno's other controllers too: they must be able to read the kind, or the policy is not ready. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: showback-kyverno-charges-read
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+    rbac.kyverno.io/aggregate-to-admission-controller: "true"
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [showback.krateo.io]
+    resources: [charges]
+    verbs: [get, list, watch]
 {{- end }}
