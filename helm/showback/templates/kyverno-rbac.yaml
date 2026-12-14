@@ -21,6 +21,12 @@ rules:
   - apiGroups: [widgets.templates.krateo.io]
     resources: [flexes, pageheaders, selects, paragraphs, rows, cards, statistics, barcharts, tables, results]
     verbs: [get, list, watch, create, update, patch, delete]
+{{- if include "showback.costs.on" . }}
+  # composition pages: the further widget kinds of the tenant Costs page (the RESTActions it reads are the ones granted above).
+  - apiGroups: [widgets.templates.krateo.io]
+    resources: [progresses, tags, buttons]
+    verbs: [get, list, watch, create, update, patch, delete]
+{{- end }}
   # ... and the namespaced Role and RoleBinding for the tenant's user. To create the Role the controller must hold what the Role
   # grants: get and list on those widgets (above) and get on RESTActions (above).
   - apiGroups: [rbac.authorization.k8s.io]

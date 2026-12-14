@@ -300,10 +300,13 @@ func (s *Store) writeFeedState(ctx context.Context, f FeedState) error {
 }
 
 // FeedStates lists every feed state.
-func (s *Store) FeedStates(ctx context.Context) ([]FeedState, error) {
+func (s *Store) FeedStates(ctx context.Context) ([]FeedState, error) { return s.FeedStatesOf(ctx, "") }
+
+// FeedStatesOf lists the feed states of one tenant ("" = every tenant).
+func (s *Store) FeedStatesOf(ctx context.Context, tenant string) ([]FeedState, error) {
 	rows, err := s.conn.Query(ctx, fmt.Sprintf(
 		`SELECT feed, tenant, last_observed_at, last_window_end, status, detail, first_seen_at, updated_at
-		   FROM %s.feed_state FINAL ORDER BY feed, tenant`, s.db))
+		   FROM %s.feed_state FINAL WHERE ? = '' OR tenant = ? ORDER BY feed, tenant`, s.db), tenant, tenant)
 	if err != nil {
 		return nil, err
 	}
@@ -338,13 +341,19 @@ const UnattributedEpsilon = 1e-9
 // Unattributed returns the lines of the unattributed view of the closed windows [from, to) where observed and attributed differ by more
 // than float noise (relative UnattributedEpsilon of the larger, at least 1e-9 absolute).
 func (s *Store) Unattributed(ctx context.Context, from, to time.Time) ([]UnattributedRow, error) {
+	return s.UnattributedOf(ctx, "", from, to)
+}
+
+// UnattributedOf is Unattributed for one tenant ("" = every tenant).
+func (s *Store) UnattributedOf(ctx context.Context, tenant string, from, to time.Time) ([]UnattributedRow, error) {
 	rows, err := s.conn.Query(ctx, fmt.Sprintf(
 		`SELECT feed, tenant, metric, window_start, window_end, unit, observed, attributed, unattributed
 		   FROM %s.unattributed
 		  WHERE window_start >= toDateTime64(?, 3, 'UTC') AND window_end <= toDateTime64(?, 3, 'UTC')
 		    AND abs(unattributed) > ? * greatest(abs(observed), abs(attributed), 1)
+		    AND (? = '' OR tenant = ?)
 		  ORDER BY feed, tenant, metric, window_start`, s.db),
-		from.UTC().Format(sumTime), to.UTC().Format(sumTime), UnattributedEpsilon)
+		from.UTC().Format(sumTime), to.UTC().Format(sumTime), UnattributedEpsilon, tenant, tenant)
 	if err != nil {
 		return nil, err
 	}

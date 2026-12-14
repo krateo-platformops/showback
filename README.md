@@ -76,6 +76,10 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 | `POST` | `/v1/admin/remeter` | Re-derive the ledger windows of a range (`from`, `to` required), then re-rate it. Admin writers only. See [Derivation](#derivation-and-the-checker). |
 | `POST` | `/v1/resources` | Post resource-ledger revisions (`{"revisions": [...]}`), source `ledger-reader`. See [Composition-level showback](#composition-level-showback). |
 | `GET` | `/v1/resources?tenant=<t>&open=true` | The open ledger rows of a tenant (`{"items": [...]}`), readable by the `ledger-reader` writer. |
+| `GET` | `/v1/resources?tenant=<t>&composition_id=<id>` | Page read: one composition's own resource and every resource it owns, current **and ended** (newest revision of each). `type=composition` instead of `composition_id` lists the tenant's compositions. `tenant` is required, once. No token (see below). |
+| `GET` | `/v1/composition-items?tenant=<t>&composition_id=<id>&from&to` | Page read: what one composition amounted to over `[from, to)` (RFC3339 or `YYYY-MM-DD`, at most 400 days): per `(metric, class)` the quantity, `unitPrice`, `cost` and a `status` (`priced`, `unpriced` with `cost: null`, or `showback_only`). Read from the deduplicated rated records. |
+| `GET` | `/v1/feeds[?tenant=<t>]` | Page read: the freshness of every feed of the tenant (every tenant when none is named): `stale`, the failure `class` (`unreachable`, `unauthorized`, `forbidden_kind`, `no_credential`, `never_observed` or `silent`), `lastObservedAt`, `ageSeconds`, `limitSeconds`. Judged by the checker's limits (`CHECKER_STALE_*`, `CHECKER_NEVER_AFTER`), so the page and the alert agree. |
+| `GET` | `/v1/unattributed?from&to[&tenant=<t>]` | Page read: the lines of the unattributed view over the closed windows of `[from, to)` (RFC3339, at most 7 days) where what a feed observed and what was attributed differ by more than float noise. |
 | `POST` | `/v1/observed` | Post observed denominators (`{"rows": [...]}`), source `ledger-reader`. |
 | `POST` | `/v1/heartbeat` | Report a feed's state for a tenant, source `ledger-reader`; only `ok` advances the watermark. |
 | `GET` | `/healthz`, `/readyz` | Probes. |
@@ -90,6 +94,14 @@ engine filters only by the parameters a query names. Whoever
 can reach the API, or call a RESTAction pointing at it, sees what that query returns: pin
 `tenant` (and `org`) in the RESTAction for each audience, and restrict who can reach the
 Service.
+
+The page reads (`GET /v1/feeds`, `GET /v1/unattributed`, `GET /v1/composition-items` and the composition modes of `GET /v1/resources`) follow the
+same model as `GET /v1/showback`: no token, strict parameters (nothing unknown, each given once, so a second `tenant` can never be smuggled in
+behind the pinned one), and isolation by who can reach them. A tenant's page reaches them only through a RESTAction in its own namespace
+that the guard policy pins to its tenant ([The composition-level pages](#the-composition-level-pages-portalcomposition)); only a RESTAction
+in the showback namespace (platform admins) leaves the tenant out of `/v1/feeds` and `/v1/unattributed`. `GET /v1/resources?...&open=true`
+stays the `ledger-reader` writer's alone, and `GET /v1/usage/sum` stays authenticated and unchanged. Use `networkPolicy.ingress` to restrict who
+can open a connection.
 
 ### Reserved blueprint names
 
@@ -486,3 +498,36 @@ A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds
 - `portal.tenant.namespaces` and `portal.tenant.users` are DEPRECATED and kept only as an explicit override: a listed namespace
   is rendered by Helm (the same objects, the user read from its label at install or given in `users`; the render fails when it
   cannot tell who the user is) and the policy skips it, for a namespace whose label cannot be read. Leave them empty.
+
+### The composition-level pages (`portal.composition`)
+
+A fifth block, off by default (with it off the chart renders exactly what it rendered before: the default render is byte-identical). It needs
+`portal.enabled`, `tenantView.enabled` and `compositionShowback.enabled` (the admin page lists the resources that block installs) and Kyverno, and the
+frontend-crds floor of the chart (the widgets used are all declared there).
+
+- **Tenant "Costs" page** (sidebar `/costs`, generated in every tenant namespace by two GeneratingPolicies, `showback-tenant-costs` (the two RESTActions) and `showback-tenant-costs-page` (the widgets and a namespaced
+  Role and RoleBinding `showback-costs-reader` for that tenant's user only; two, so no policy expression outgrows the existing page policy): month to date, the AI credit used against the allowance (a bar), a data
+  status chip (up to date, or out of date with the failure class of the feed, or "no data reported yet"), and a table of the month's compositions with
+  their blueprint, state and cost, including the tenant's child platform composition (`portal.composition.platformBlueprints`), then the tenant-wide
+  **Charges** line, the AI usage and anything attributed to no composition, so the lines add up to the total. A click on a composition opens, on the same
+  route (`/costs?composition=<id>`), its **items** (metric, class, quantity, unit price, cost; a line nobody priced reads "No price set", never zero) and
+  its **external resources**, current and ended (an end that was inferred, not observed, reads "estimated"). The month picker covers the last twelve months.
+- **AI credit.** The "used" amount is the sum of the tenant's `_gateway` / `llm_cost_usd` quantity over the month (read through `GET /v1/showback`:
+  the portal's endpoint carries no credential, and `GET /v1/usage/sum` needs one; the quantity is the same raw sum). The allowance is
+  `portal.composition.aiCredit.allowances[<plan>]` in USD, where the plan is the annotation `llm.krateo.io/plan` of the tenant namespace, else
+  `aiCredit.defaultPlan`; a plan with no entry shows the used amount alone. The amounts are yours: none ships with the chart, and only a number
+  from that table is ever written into the generated RESTAction. The bar is the calendar month, whatever the plan's own window.
+- **Admin "Showback" page** (sidebar `/showback-admin`, in `tenantView.namespace`, readable by `portal.admin.groups` through a namespaced Role):
+  tabs **Tenants** (month total, AI credit used, a data chip with the failure class and the stale feeds, an unattributed chip counting the lines of the
+  last day), **Price list** (the `PriceList` resources), **Meter catalog** (the `MeterDefinition` resources with `childrenWatched`, `objectsObserved`
+  and Ready) and **Charges** (the `Charge` resources of every tenant namespace, with their creator and `billedThrough`), and the **Add charge** form,
+  which creates a `Charge` in the chosen tenant namespace. The resource tabs and the form run **as the signed-in person**: they are read and created
+  with that person's own RBAC (`compositionShowback.admin.groups` hold it) and the Charge admission policies, so a non-admin sees the page chrome and
+  is refused. The creator is never typed: Kyverno stamps it from the request (`compositionShowback.charges.policies.enabled`).
+- **Isolation.** The tenant page reads showback through two generated RESTActions, `showback-tenant-costs` and `showback-tenant-composition`, in the
+  tenant's namespace. The guard policy admits each of them only with every stage's `path` equal to one of an allow-list of paths with the tenant
+  spliced in from the namespace label, the tenant first and once, every request extra `@uri`-encoded or matched against a fixed pattern. The
+  generating policy and the guard include the same template (`showback.costs.path`), so the two cannot drift; the existing `showback-tenant` rule is
+  unchanged. A tenant can therefore read only its own rows, feeds and ledger, and never another tenant's, through the page or by writing its own RESTAction.
+- Kyverno's background controller also needs the widget kinds `progresses`, `tags` and `buttons` (added to the aggregated ClusterRole when this
+  block is on). The deprecated `portal.tenant.namespaces` override does not cover these pages.

@@ -201,6 +201,38 @@ portal:
     namespaces: []
     # DEPRECATED with `namespaces`: namespace -> user, for a listed namespace whose label cannot be read (helm template, or not created yet).
     users: {}
+  # The composition-level pages (OFF by default: with it off the chart renders exactly what it rendered before):
+  #  - a tenant "Costs" page in every tenant namespace (a Kyverno GeneratingPolicy, like the tenant variant above): month to date,
+  #    AI credit used against the allowance, whether the data is fresh, and the month's compositions with their cost; a click on a
+  #    composition opens its items and its resources (current and ended) on the same page;
+  #  - an admin "Showback" page with the tabs Tenants, Price list, Meter catalog and Charges, and the form that creates a Charge.
+  # Needs portal.enabled, tenantView.enabled and compositionShowback.enabled (the resources the admin page lists), and the Kyverno
+  # kinds tenantView needs. The guard policy then also admits two more generated RESTActions per tenant, each with its paths pinned
+  # to the tenant (showback-tenant-costs, showback-tenant-composition).
+  composition:
+    enabled: false
+    nav:
+      tenant:
+        path: /costs
+        group: Administration
+        label: Costs
+        icon: fa-receipt
+        order: "36"
+      platform:
+        path: /showback-admin
+        group: Administration
+        label: Showback
+        icon: fa-chart-pie
+        order: "37"
+    # The AI credit a tenant may use, for the "used of allowance" line, in USD by plan name. A tenant's plan is the annotation
+    # llm.krateo.io/plan of its namespace, else defaultPlan. A plan with no entry (or an empty defaultPlan) shows the used amount alone.
+    # The amounts are deploy-time configuration of yours; none ships with the chart.
+    aiCredit:
+      defaultPlan: ""
+      allowances: {}
+    # Blueprints whose compositions are the tenant's own platform (labelled "platform" in the Costs table).
+    platformBlueprints:
+      - selfservice-krateo
 
 # ---------------------------------------------------------------------------------------------
 # Composition-level showback: the showback.krateo.io/v1alpha1 resources (MeterDefinition, PriceList, Charge), the controllers in the

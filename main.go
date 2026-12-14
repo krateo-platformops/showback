@@ -93,8 +93,26 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The checker's limits also judge the freshness the portal pages show, so the page and the alert agree.
+	cc := checker.Config{Log: log, StaleAfter: map[string]time.Duration{}}
+	{
+		var err error
+		for env, feed := range map[string]string{"CHECKER_STALE_COMPUTE": store.FeedCompute, "CHECKER_STALE_EXTERNAL": store.FeedExternal, "CHECKER_STALE_LLM": store.FeedLLM} {
+			if err == nil {
+				cc.StaleAfter[feed], err = envDuration(env, 0)
+			}
+		}
+		if err == nil {
+			cc.NeverAfter, err = envDuration("CHECKER_NEVER_AFTER", 0)
+		}
+		if err != nil {
+			log.Error("checker settings", slog.Any("err", err))
+			os.Exit(1)
+		}
+	}
+
 	mux := http.NewServeMux()
-	handlers.Routes(mux, st, log, az)
+	handlers.Routes(mux, st, log, az, handlers.WithFreshness(cc))
 
 	srv := &http.Server{
 		Addr:              ":" + envStr("PORT", "8080"),
@@ -155,20 +173,6 @@ func main() {
 		go derive.Run(ctx, st, dc)
 	}
 	if envBool("CHECKER_ENABLED", false) {
-		cc := checker.Config{Log: log, StaleAfter: map[string]time.Duration{}}
-		var err error
-		for env, feed := range map[string]string{"CHECKER_STALE_COMPUTE": store.FeedCompute, "CHECKER_STALE_EXTERNAL": store.FeedExternal, "CHECKER_STALE_LLM": store.FeedLLM} {
-			if err == nil {
-				cc.StaleAfter[feed], err = envDuration(env, 0)
-			}
-		}
-		if err == nil {
-			cc.NeverAfter, err = envDuration("CHECKER_NEVER_AFTER", 0)
-		}
-		if err != nil {
-			log.Error("checker settings", slog.Any("err", err))
-			os.Exit(1)
-		}
 		go checker.Run(ctx, st, cc)
 	}
 

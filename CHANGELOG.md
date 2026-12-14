@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added (composition-level showback: portal pages)
+
+- `portal.composition.enabled` (off by default; the default render is byte-identical): a tenant "Costs" page (month to date, AI credit used against
+  the allowance, data status, the month's compositions with their cost, the child platform composition and a Charges line; a composition opens its
+  items and its external resources, current and ended), generated in every tenant namespace by the GeneratingPolicies `showback-tenant-costs` and `showback-tenant-costs-page`; and an
+  admin "Showback" page with the tabs Tenants, Price list, Meter catalog and Charges and the Add charge form that creates a `Charge`.
+- The guard policy admits the two generated RESTActions `showback-tenant-costs` and `showback-tenant-composition` only against their own tenant-pinned
+  paths (with the pages off the guard is unchanged).
+- API (read, no token, strict parameters, like `GET /v1/showback`): `GET /v1/feeds`, `GET /v1/unattributed`, `GET /v1/composition-items`, and the modes
+  `composition_id=<id>` and `type=composition` of `GET /v1/resources` (current and ended rows; `open=true` is unchanged and still the ledger reader's).
+  `GET /v1/feeds` judges freshness by the checker's limits.
+
 ### Added (composition-level showback: derivation, checker, alerts)
 
 - The derivation loop (`compositionShowback.derive`): hourly usage rows (source `ledger`) from the resource ledger, closed windows only, gated on

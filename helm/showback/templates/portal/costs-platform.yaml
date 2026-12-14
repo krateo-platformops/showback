@@ -1,0 +1,73 @@
+{{- if include "showback.costs.on" . }}
+{{- include "showback.portal.gate" . }}
+{{- include "showback.costs.gate" . }}
+{{- /*
+The admin Showback page (tabs Tenants, Price list, Meter catalog, Charges, and the Add charge form) and the RESTAction that reads it, in the
+showback namespace. Who may open it: the namespaced Role below, bound to portal.admin.groups, never a ClusterRole and never a tenant. What the
+tabs list from the Kubernetes API (price lists, meters, charges, tenant namespaces) is read as the signed-in person, so it is what that
+person's RBAC allows (compositionShowback.admin.groups hold it). The Add charge form creates a Charge as that person too.
+*/}}
+{{ include "showback.costs.admin" . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "showback.fullname" . }}-composition-page-reader
+  namespace: {{ .Values.tenantView.namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["flexes"]
+    verbs: ["list"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["flexes"]
+    resourceNames: ["page-showback-admin", "sba-filters", "sba-tab-tenants", "sba-tab-prices", "sba-tab-meters", "sba-tab-charges"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["pageheaders"]
+    resourceNames: ["sba-header"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["selects"]
+    resourceNames: ["sba-month"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["tabs"]
+    resourceNames: ["sba-tabs"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["paragraphs"]
+    resourceNames: ["sba-heading-add-charge"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["tables"]
+    resourceNames: ["sba-tenants", "sba-prices", "sba-meters", "sba-charges"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["forms"]
+    resourceNames: ["sba-add-charge"]
+    verbs: ["get"]
+  - apiGroups: ["templates.krateo.io"]
+    resources: ["restactions"]
+    resourceNames: ["showback-composition-platform"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "showback.fullname" . }}-composition-page-reader
+  namespace: {{ .Values.tenantView.namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "showback.fullname" . }}-composition-page-reader
+subjects:
+  {{- range .Values.portal.admin.groups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+  {{- end }}
+{{- end }}

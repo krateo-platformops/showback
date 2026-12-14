@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""The composition-level portal pages: the tenant Costs page (list and composition detail), the admin Showback page and its Add charge form.
+
+1. Off by default: portal.enabled alone renders none of them; every gate refuses (portal, tenantView, compositionShowback needed).
+2. Every rendered widget (admin, and the tenant set the GeneratingPolicy carries) validates strictly against the frontend CRDs at the
+   chart's floor; a PLANTED CONTROL (one undeclared field) must fail.
+3. The tenant RESTActions read showback for ONE tenant: every path has the tenant first and once, a request extra cannot add a tenant
+   parameter, and the guard policy's allow-list is, string for string, the paths the generating policy writes.
+4. The RESTAction filters and the widgets, resolved over recorded-shape input (jq, as snowplow does), in each state: the lines add up to
+   the total, the child platform composition and the Charges line are there, an unpriced item is a "No price set" tag (never a zero), a
+   stale feed is a warning chip with its failure class, an ended resource is marked; the resolved widgets validate too.
+5. The admin page: tabs, tables over the three kinds of resources and the tenants, and the Add charge form that creates a Charge.
+6. RBAC: namespaced Roles with named widgets and RESTActions only, never a ClusterRole for a page.
+
+Requires: helm, jq, python3 with PyYAML and jsonschema.  env FRONTEND_CRDS_DIR: an unpacked frontend-crds chart of the floor version.
+"""
+import copy, json, os, re, shutil, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import portal_lib as L
+
+fails = []
+
+
+def check(cond, msg):
+    print(("PASS  " if cond else "FAIL  ") + msg)
+    if not cond:
+        fails.append(msg)
+
+
+tmp = tempfile.mkdtemp()
+BASE = ["--set", "tenantView.enabled=true", "--set", "portal.enabled=true", "--set", "compositionShowback.enabled=true"]
+AI = ["--set-json", 'portal.composition.aiCredit={"defaultPlan":"trial","allowances":{"trial":5,"standard":30.5}}']
+try:
+    ver = L.floor()
+    schemas = L.crd_schemas(tmp, ver)
+    check(len(schemas) > 20, f"loaded {len(schemas)} widget CRD schemas from frontend-crds {ver} (the chart's floor)")
+    off = L.render(tmp, *BASE)
+    on = L.render(tmp, *BASE, "--set", "portal.composition.enabled=true", *AI)
+    gates = {}
+    for name, args in {
+        "no portal": ["--set", "tenantView.enabled=true", "--set", "compositionShowback.enabled=true", "--set", "portal.composition.enabled=true"],
+        "no tenantView": ["--set", "portal.enabled=true", "--set", "compositionShowback.enabled=true", "--set", "portal.composition.enabled=true"],
+        "no compositionShowback": ["--set", "tenantView.enabled=true", "--set", "portal.enabled=true", "--set", "portal.composition.enabled=true"],
+    }.items():
+        r = L.run("helm", "template", "t", os.path.join(tmp, "chart"), "-n", "krateo-system", *L.KYVERNO, *args, check=False)
+        gates[name] = r.returncode != 0
+finally:
+    shutil.rmtree(tmp)
+
+NS = "krateo-showback"
+names = lambda docs: {(d["kind"], d["metadata"]["name"]) for d in docs}
+check(not [d for d in off if d["metadata"]["name"].startswith(("costs-", "sba-")) or d["metadata"]["name"] in ("page-costs", "page-showback-admin", "showback-tenant-costs", "showback-tenant-composition", "showback-composition-platform", "showback-tenant-costs")],
+      "portal.enabled alone renders none of the composition pages")
+check(all(gates.values()), f"portal.composition.enabled is refused without portal, tenantView or compositionShowback ({gates})")
+
+# 2. widgets
+admin = [d for d in on if d["apiVersion"].startswith(L.GROUP) and d["metadata"]["namespace"] == NS and (d["metadata"]["name"].startswith("sba-") or d["metadata"]["name"] == "page-showback-admin")]
+check(len(admin) == 15, f"admin page: 15 widgets ({len(admin)})")
+def carried(name, allowance):
+    """The JSON document a generating policy carries, with its placeholders substituted as the policy does."""
+    pol = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
+    expr = next(v["expression"] for v in pol["spec"]["variables"] if v["name"] == "objects")
+    tail = r'\.replace\("__ALLOWANCE__", variables\.allowance\)' if allowance else ""
+    raw = re.fullmatch(r'json\.unmarshal\(r"""(.*)"""\.replace\("__NS__", string\(object\.metadata\.name\)\)\.replace\("__USER__", variables\.tenant\)' + tail + r'\)', expr, re.S)
+    check(raw is not None, f"{name}: the objects variable is json.unmarshal of one raw JSON string with its placeholders substituted")
+    return pol, json.loads(raw.group(1).replace("__NS__", "acme").replace("__USER__", "acme").replace("__ALLOWANCE__", "5"))
+
+
+pol, gen_ra = carried("showback-tenant-costs", True)
+pol_page, gen_page = carried("showback-tenant-costs-page", False)
+gen = gen_ra + gen_page
+tw = [d for d in gen if d["apiVersion"].startswith(L.GROUP)]
+ras = {d["metadata"]["name"]: d for d in gen if d["kind"] == "RESTAction"}
+check(len(tw) == 21 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs"] and len(gen_ra) == 2, f"tenant page: 21 widgets, 2 RESTActions ({len(tw)}, {sorted(ras)})")
+check(all(d["apiVersion"].startswith(L.GROUP) or d["kind"] in ("Role", "RoleBinding") for d in gen_page) and all(d["kind"] == "RESTAction" for d in gen_ra), "one policy carries the RESTActions, the other the widgets and the tenant's Role and RoleBinding")
+for d in admin + tw:
+    errs = L.validate(d, schemas)
+    check(not errs, f"{d['kind']}/{d['metadata']['name']} ({d['metadata']['namespace']}) validates against its CRD" + (f": {errs[:2]}" if errs else ""))
+control = copy.deepcopy(next(d for d in tw if d["kind"] == "Table"))
+control["spec"]["widgetData"]["notDeclaredByTheCRD"] = True
+check(bool(L.validate(control, schemas)), "PLANTED CONTROL: a Table with an undeclared widgetData field FAILS validation")
+control = copy.deepcopy(next(d for d in admin if d["kind"] == "Form"))
+control["spec"]["widgetData"]["notDeclaredByTheCRD"] = True
+check(bool(L.validate(control, schemas)), "PLANTED CONTROL: a Form with an undeclared widgetData field FAILS validation")
+
+# nav
+for group, root, path, label in ((admin, "page-showback-admin", "/showback-admin", "Showback"), (tw, "page-costs", "/costs", "Costs")):
+    roots = [d for d in group if d["metadata"]["name"] == root]
+    a = roots[0]["metadata"]["annotations"] if roots else {}
+    check(len(roots) == 1 and roots[0]["kind"] == "Flex" and a.get("krateo.io/nav-path") == path and a.get("krateo.io/nav-label") == label, f"{root}: the page root Flex carries nav-path {path} and label {label}")
+    check(not [d for d in group if d is not roots[0] and any(k.startswith("krateo.io/nav-") for k in d["metadata"].get("annotations", {}))], f"{root}: no other widget carries a nav annotation")
+
+# 3. paths and the guard
+guard = next(d for d in on if d["kind"] == "ValidatingPolicy" and d["metadata"]["name"] == "showback-endpoint-guard")
+gv = {v["name"]: v["expression"] for v in guard["spec"]["variables"]}
+cel_paths = lambda e: [re.sub(r"__TENANT__", "acme", p) for p in re.findall(r"'((?:[^'\\]|\\.)*)'", e.split(".map(")[0])]
+for ra_name, var in (("showback-tenant-costs", "costsPaths"), ("showback-tenant-composition", "compositionPaths")):
+    admitted = sorted(cel_paths(gv[var]))
+    written = sorted({s["path"].strip() for s in ras[ra_name]["spec"]["api"]})
+    check(admitted == written and len(written) >= 3, f"guard: {ra_name} may use exactly the paths the generating policy writes ({len(written)} paths)")
+vals = " ".join(v["expression"] for v in guard["spec"]["validations"])
+check('object.metadata.name == "showback-tenant-costs"' in vals and 'object.metadata.name == "showback-tenant-composition"' in vals and "in variables.costsPaths" in vals and "in variables.compositionPaths" in vals, "guard: the two names are admitted only against their own path list")
+check('object.metadata.name == "showback-tenant"' in vals and "== variables.path" in vals, "guard: showback-tenant keeps its own rule")
+check(all(s.get("verb") == "GET" and s["endpointRef"] == {"name": "showback-endpoint", "namespace": NS} for r in ras.values() for s in r["spec"]["api"]), "every tenant stage is a GET through the showback endpoint")
+
+costs_api = {s["name"]: s["path"] for s in ras["showback-tenant-costs"]["spec"]["api"]}
+comp_api = {s["name"]: s["path"] for s in ras["showback-tenant-composition"]["spec"]["api"]}
+for label, p, extras in (
+    ("rows", costs_api["showback"], {"month": "2026-12", "tenant": "sandbox-test"}),
+    ("rows", costs_api["showback"], {"month": "../../x", "tenant": "a&tenant=b", "tagKey": "x"}),
+    ("byComposition", costs_api["byComposition"], {"month": "2026-03", "tenant": "globex"}),
+    ("items", comp_api["items"], {"composition": "c1&tenant=globex", "tenant": "globex", "month": "2026-12"}),
+    ("resources", comp_api["resources"], {"composition": "x&tenant=globex", "tenant": "globex"}),
+):
+    q = L.jq(p, extras) if p.startswith("${") else p
+    check(q.count("tenant=") == 1 and "?tenant=acme&" in q + "&" and "globex" not in q.replace("%26tenant%3Dglobex", "") and "sandbox-test" not in q, f"{label}: the tenant is acme, first and once, whatever the extras say ({q})")
+q = L.jq(costs_api["showback"], {"month": "2026-12"})
+check(q == "/v1/showback?tenant=acme&granularity=monthly&from=2026-12-01&to=2027-01-01", f"December crosses the year end ({q})")
+q = L.jq(costs_api["byComposition"], {"month": "2026-03"})
+check(q.endswith("&tagKey=composition_id") and "from=2026-03-01&to=2026-04-01" in q, f"by composition: {q}")
+check(L.jq(comp_api["items"], {"month": "bad", "composition": "a b"}).startswith("/v1/composition-items?tenant=acme&composition_id=a%20b&from="), "a composition id is encoded and a malformed month is this month")
+check(costs_api["feeds"] == "/v1/feeds?tenant=acme" and costs_api["compositions"] == "/v1/resources?tenant=acme&type=composition" and comp_api["resources"].startswith("${"), "feeds and compositions are fixed tenant-pinned paths")
+# the platform's own RESTAction may leave the tenant out, only in the showback namespace
+pra = next(d for d in on if d["kind"] == "RESTAction" and d["metadata"]["name"] == "showback-composition-platform")
+check(pra["metadata"]["namespace"] == NS and all(s["verb"] == "GET" for s in pra["spec"]["api"]), "the platform RESTAction is a read-only GET set in the showback namespace")
+k8s = [s for s in pra["spec"]["api"] if "endpointRef" not in s]
+check(sorted(s["path"].split("?")[0] for s in k8s) == ["/api/v1/namespaces", "/apis/showback.krateo.io/v1alpha1/charges", "/apis/showback.krateo.io/v1alpha1/meterdefinitions", "/apis/showback.krateo.io/v1alpha1/pricelists"], "the resource tabs read the Kubernetes API as the signed-in person (no endpointRef)")
+
+# 6. RBAC
+roles = [d for d in on if d["kind"] == "Role" and (d["metadata"]["name"].endswith("composition-page-reader"))] + [d for d in gen if d["kind"] == "Role"]
+check(len(roles) == 2 and all(r.get("resourceNames") or r["verbs"] == ["list"] for role in roles for r in role["rules"]), "both Roles grant named widgets and RESTActions (plus list on flexes for the sidebar)")
+check(not any("*" in r["resources"] or "secrets" in r["resources"] or "charges" in r["resources"] for role in roles for r in role["rules"]), "no wildcard, no secrets, no write on charges in either page Role")
+check(not [d for d in on if d["kind"] in ("ClusterRole", "ClusterRoleBinding") and "page-reader" in d["metadata"]["name"]], "no ClusterRole for a page")
+trb = next(d for d in gen if d["kind"] == "RoleBinding")
+check(trb["subjects"] == [{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": "acme"}], "the tenant Role binds its own user only")
+check(next(r for r in next(d for d in gen if d["kind"] == "Role")["rules"] if "restactions" in r["resources"])["resourceNames"] == ["showback-tenant-costs", "showback-tenant-composition"], "the tenant Role reads only its two RESTActions")
+arb = next(d for d in on if d["kind"] == "RoleBinding" and d["metadata"]["name"].endswith("composition-page-reader"))
+check(arb["metadata"]["namespace"] == NS and [s["name"] for s in arb["subjects"]] == ["admins"], "the admin Role is bound in the showback namespace to group admins")
+allow = next(v["expression"] for v in pol["spec"]["variables"] if v["name"] == "allowance")
+check(not [v for v in pol_page["spec"]["variables"] if v["name"] in ("allowance", "plan")], "the page policy needs no allowance: it is in the RESTAction")
+check('{"standard":30.5,"trial":5}[?variables.plan]' in allow, f"the AI allowance is looked up in the chart's own table ({allow.strip()[:60]})")
+
+# 4. the tenant filters and widgets
+def jqf(f, data):
+    return json.loads(L.run("jq", "-c", f, inp=json.dumps(data)).stdout)
+
+
+def r(bp, metric, q, cost, cur="USD", **k):
+    return {"tenant": "acme", "blueprint": bp, "metric": metric, "quantity": q, "cost": cost, "currency": cur, **k}
+
+
+tag = lambda bp, metric, q, cost, cid: r(bp, metric, q, cost, tagKey="composition_id", tagValue=cid)
+LEDGER = [
+    {"resource_id": "c1", "type": "composition", "blueprint": "web-app", "attributes": {"name": "shop"}, "ended_at": None},
+    {"resource_id": "c0", "type": "composition", "blueprint": "selfservice-krateo", "attributes": {"name": "child"}, "ended_at": None},
+    {"resource_id": "c2", "type": "composition", "blueprint": "db", "attributes": {"name": "idle"}, "ended_at": None},
+    {"resource_id": "c3", "type": "composition", "blueprint": "db", "attributes": {"name": "gone"}, "ended_at": "2026-12-02T00:00:00Z"},
+]
+THIS = __import__("time").strftime("%Y-%m", __import__("time").gmtime())
+STAGES = {"month": THIS,
+          "showback": {"items": [r("web-app", "compute.cpu", 100, 10), r("selfservice-krateo", "compute.cpu", 50, 5), r("_gateway", "llm_cost_usd", 2.5, 2.5), r("_tenant", "charge", 1, 3), r("web-app", "charge", 1, 2), r("db", "compute.cpu", 9, 1), r("x", "m", 1, 0, "")]},
+          "byComposition": {"items": [tag("web-app", "compute.cpu", 100, 10, "c1"), tag("web-app", "charge", 1, 2, "c1"), tag("selfservice-krateo", "compute.cpu", 50, 5, "c0"), tag("db", "compute.cpu", 9, 1, "c3")]},
+          "compositions": {"items": LEDGER},
+          "feeds": {"items": [{"feed": "compute", "stale": False, "class": ""}, {"feed": "external", "stale": False, "class": ""}]}}
+cf = ras["showback-tenant-costs"]["spec"]["filter"]
+out = jqf(cf, STAGES)
+lines = out["lines"]
+by = {l["name"]: l for l in lines}
+check(out["total"] == 23.5 and out["aiUsed"] == 2.5 and out["allowanceUsd"] == 5 and out["status"] == "fresh", f"total {out['total']}, AI used {out['aiUsed']} of {out['allowanceUsd']}, {out['status']}")
+check(round(sum(l["cost"] for l in lines), 6) == out["total"], f"the lines add up to the total ({[(l['name'], l['cost']) for l in lines]})")
+check(by["shop"]["cost"] == 12 and by["child"]["kind"] == "platform" and by["child"]["cost"] == 5 and by["idle"]["cost"] == 0 and by["gone"]["state"] == "ended" and by["gone"]["cost"] == 1, "compositions: cost per composition, the child platform one marked, an active idle one listed, an ended one that cost something kept")
+check(by["Charges"]["cost"] == 3 and by["Charges"]["kind"] == "charges" and by["AI usage"]["cost"] == 2.5, "the Charges line is the tenant-wide charges (the composition-bound one is in its composition), and AI usage is its own line")
+check([l["name"] for l in lines][:2] == ["shop", "child"], "compositions come by cost, highest first")
+rest = jqf(cf, {**STAGES, "showback": {"items": STAGES["showback"]["items"] + [r("_unattributed", "compute.cpu", 7, 4)]}})
+check([l for l in rest["lines"] if l["kind"] == "other"][0]["cost"] == 4 and round(sum(l["cost"] for l in rest["lines"]), 6) == rest["total"], "what is attributed to no composition is its own line, so the lines still add up")
+stale = jqf(cf, {**STAGES, "feeds": {"items": [{"feed": "compute", "stale": False}, {"feed": "external", "stale": True, "class": "unauthorized"}]}})
+check(stale["status"] == "stale" and stale["staleClass"] == "unauthorized" and stale["staleFeeds"] == ["external"], "a stale feed is reported with its failure class")
+nofeed = jqf(cf, {**STAGES, "feeds": {"items": []}, "feedsError": "404"})
+check(nofeed["status"] == "unknown" and nofeed["error"] == "404", "no feed state is 'unknown', never 'fresh'")
+nodata = jqf(cf, {"month": THIS, "showback": {"items": []}, "byComposition": {"items": []}, "compositions": {"items": []}, "feeds": {"items": []}})
+check(nodata["lines"] == [] and nodata["total"] == 0, "no data: no lines")
+check(jqf(cf, {**STAGES, "month": "zzz"})["month"] == THIS and jqf(cf, {**STAGES, "composition": "c1"})["composition"] == "c1", "a malformed month is this month; the selected composition is echoed")
+
+
+def resolve_nested(w, data):
+    """L.resolve, with a dotted forPath (schema.properties.tenant.enum) written at its nested path as snowplow does."""
+    wd, refs = L.resolve({**w, "spec": {**w["spec"], "widgetDataTemplate": [t for t in w["spec"].get("widgetDataTemplate", []) or [] if "." not in t["forPath"]]}}, data)
+    for t in w["spec"].get("widgetDataTemplate", []) or []:
+        if "." in t["forPath"]:
+            *head, last = t["forPath"].split(".")
+            node = wd
+            for k in head:
+                node = node[k]
+            node[last] = L.jq(t["expression"], data)
+    return wd, refs
+
+
+def resolve(widgets, name, data):
+    w = next(d for d in widgets if d["metadata"]["name"] == name)
+    wd, refs = resolve_nested(w, data)
+    w2 = copy.deepcopy(w)
+    w2["spec"]["widgetData"] = wd
+    w2["spec"].pop("widgetDataTemplate", None)
+    errs = L.validate(w2, schemas)
+    check(not errs, f"resolved {w['kind']}/{name} validates" + (f": {errs[:2]}" if errs else ""))
+    return wd, refs
+
+
+cells = lambda row: {c["valueKey"]: c for c in row}
+wd, refs = resolve(tw, "page-costs", out)
+check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "tiles", "heading", "compositions"] and [x["id"] for x in refs] == ["header", "filters", "tiles", "heading", "compositions"], "list view: header, filters, tiles, compositions")
+wd, refs = resolve(tw, "page-costs", nodata)
+check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "empty"], "no data: header, filters and the empty result")
+wd, refs = resolve(tw, "page-costs", {**out, "composition": "c1"})
+check([i["resourceRefId"] for i in wd["items"]] == ["detail-header", "filters", "back", "items-heading", "items", "resources-heading", "resources"], "detail view: header, back, items, resources")
+check(all(x["name"] in {d["metadata"]["name"] for d in tw} for x in refs), "every ref the root resolves is a rendered widget")
+wd, _ = resolve(tw, "costs-total", out)
+check(wd["value"] == 23.5 and wd["title"] == "Month to date" and wd["suffix"] == "USD", "tile: month to date total")
+wd, _ = resolve(tw, "costs-total", {**out, "month": "2026-01"})
+check(wd["title"] == "Total for January 2026", f"tile: another month is named ({wd['title']})")
+wd, _ = resolve(tw, "costs-ai", out)
+check(wd["value"] == 2.5 and wd["suffix"] == "USD of 5", f"AI credit: used of the allowance ({wd['value']} {wd['suffix']})")
+wd, _ = resolve(tw, "costs-ai", {**out, "allowanceUsd": None})
+check(wd["suffix"] == "USD", "AI credit: no allowance, the used amount alone")
+wd, _ = resolve(tw, "costs-ai-progress", out)
+check(wd["percent"] == 50 and wd["status"] == "normal", "AI credit bar: 50 percent")
+wd, _ = resolve(tw, "costs-ai-progress", {**out, "aiUsed": 9})
+check(wd["percent"] == 100 and wd["status"] == "exception", "AI credit bar: capped at 100 and red once the allowance is used")
+wd, refs = resolve(tw, "costs-card-ai", out)
+check([i["resourceRefId"] for i in wd["items"]] == ["stat", "bar"], "the AI card shows the bar when there is an allowance")
+wd, refs = resolve(tw, "costs-card-ai", {**out, "allowanceUsd": None})
+check([i["resourceRefId"] for i in wd["items"]] == ["stat"], "and no bar without one")
+for state, data, label, color in (("fresh", out, "Up to date", "success"), ("stale", stale, "Out of date (unauthorized)", "warning"), ("unknown", nofeed, "No data reported yet", "gray")):
+    wd, _ = resolve(tw, "costs-status", data)
+    check(wd["label"] == label and wd["color"] == color, f"data status chip, {state}: {wd['label']} / {wd['color']}")
+wd, _ = resolve(tw, "costs-compositions", out)
+rows = wd["dataSource"]
+check(len(rows) == len(lines) and cells(rows[0])["name"]["stringValue"] == "shop" and cells(rows[0])["cost"]["decimalValue"] == "12.00", "table: a row per line, cost as a two-place decimal")
+check(wd["rowNavigateTo"] == "/costs?month={month}&composition={composition}" and cells(rows[0])["composition"]["stringValue"] == "c1" and cells(rows[0])["month"]["stringValue"] == THIS, "table: a row opens its composition (the id and month are cells the route is filled from)")
+check(cells(rows[1])["blueprint"]["stringValue"] == "selfservice-krateo (platform)", "table: the child platform composition is labelled")
+check(cells(next(x for x in rows if cells(x)["name"]["stringValue"] == "gone"))["state"]["stringValue"] == "Ended" and cells(next(x for x in rows if cells(x)["name"]["stringValue"] == "Charges"))["composition"]["stringValue"] == "", "table: an ended composition is tagged, the Charges line opens nothing")
+wd, _ = resolve(tw, "costs-month", out)
+check(len(wd["options"]) == 12 and wd["options"][0]["value"] == THIS and wd["defaultValue"] == THIS, "month Select: the last twelve months, this one first")
+
+cmp_f = ras["showback-tenant-composition"]["spec"]["filter"]
+DETAIL = {"month": THIS, "composition": "c1", "compositions": {"items": LEDGER},
+          "items": {"items": [
+              {"blueprint": "web-app", "metric": "storage.gib", "class": "ssd", "unit": "gib", "currency": "USD", "status": "priced", "quantity": 40, "unitPrice": 0.5, "cost": 20},
+              {"blueprint": "web-app", "metric": "bucket.count", "class": "std", "unit": "bucket", "currency": "", "status": "unpriced", "quantity": 1, "unitPrice": None, "cost": None},
+              {"blueprint": "web-app", "metric": "compute.cpu", "class": "", "unit": "core", "currency": "", "status": "showback_only", "quantity": 3, "unitPrice": None, "cost": 0}]},
+          "resources": {"items": [
+              {"type": "composition", "resource_id": "c1"},
+              {"type": "managed-resource", "resource_id": "v1", "metric": "storage.gib", "attributes": {"class": "ssd", "name": "data"}, "quantity": 40, "unit": "gib", "started_at": "2026-12-01T10:00:00Z", "ended_at": None, "ended_estimated": False},
+              {"type": "managed-resource", "resource_id": "b1", "metric": "bucket.count", "attributes": {}, "quantity": 1, "unit": "bucket", "started_at": "2026-12-01T10:00:00Z", "ended_at": "2026-12-05T10:00:00Z", "ended_estimated": True}]}}
+dout = jqf(cmp_f, DETAIL)
+check(dout["name"] == "shop" and dout["blueprint"] == "web-app" and dout["state"] == "active" and dout["total"] == 20 and len(dout["items"]) == 3 and len(dout["resources"]) == 2, "detail output: name, blueprint, total of the priced items, items, the managed resources only")
+check(jqf(cmp_f, {**DETAIL, "composition": "nope"})["state"] == "unknown", "an unknown composition id is 'unknown', not another's data")
+wd, _ = resolve(tw, "costs-detail-header", dout)
+check(wd["title"] == "shop" and "Blueprint web-app" in wd["subtitle"] and "20.00 USD" in wd["subtitle"], f"detail header: {wd['title']} / {wd['subtitle']}")
+wd, _ = resolve(tw, "costs-items", dout)
+ir = [cells(x) for x in wd["dataSource"]]
+check([c["metric"]["stringValue"] for c in ir] == ["storage.gib", "bucket.count", "compute.cpu"] and ir[0]["unitPrice"]["stringValue"] == "0.5 USD" and ir[0]["cost"]["decimalValue"] == "20.00" and ir[0]["class"]["stringValue"] == "ssd", "items: metric, class, quantity, unit price, cost")
+check(ir[1]["cost"]["stringValue"] == "No price set" and ir[1]["cost"]["kind"] == "tag" and ir[1]["unitPrice"]["stringValue"] == "" and ir[2]["cost"]["stringValue"] == "Measured, not billed", "an unpriced item is a 'No price set' tag, never a zero; a measured-only one says so")
+wd, _ = resolve(tw, "costs-resources", dout)
+rr = [cells(x) for x in wd["dataSource"]]
+check(rr[0]["state"]["stringValue"] == "Current" and rr[1]["state"]["stringValue"] == "Ended" and rr[1]["ended"]["stringValue"] == "2026-12-05 (estimated)" and rr[0]["name"]["stringValue"] == "data" and rr[0]["quantity"]["stringValue"] == "40 gib", "resources: current and ended, the estimated end marked")
+check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-resources")["spec"]["widgetData"]["columns"]) == sorted(rr[0]), "resources: every column has its cell")
+check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-items")["spec"]["widgetData"]["columns"]) == sorted(ir[0]), "items: every column has its cell")
+wd, _ = resolve(tw, "costs-empty", nodata)
+check(wd["title"] == "No costs recorded yet" and wd["subTitle"].startswith("Nothing has been recorded for "), "empty state names the month")
+wd, _ = resolve(tw, "costs-empty", {**nodata, "error": "boom"})
+check(wd["subTitle"].startswith("The costs could not be read"), "an error is not shown as 'no costs'")
+resolve(tw, "costs-back", out)
+
+# 5. the admin page
+af = pra["spec"]["filter"]
+ADMIN = {"month": THIS,
+         "overview": {"items": [r("web-app", "compute.cpu", 100, 10), r("_gateway", "llm_cost_usd", 2.5, 2.5), {**r("web-app", "compute.cpu", 5, 7), "tenant": "globex"}]},
+         "feeds": {"items": [{"feed": "compute", "tenant": "acme", "stale": False}, {"feed": "external", "tenant": "globex", "stale": True, "class": "forbidden_kind"}, {"feed": "compute", "tenant": "globex", "stale": False}]},
+         "unattributed": {"items": [{"feed": "compute", "tenant": "globex", "metric": "compute.cpu"}, {"feed": "llm", "tenant": "*", "metric": "llm_cost_usd"}]},
+         "pricelists": {"items": [{"metadata": {"name": "old"}, "spec": {"currency": "USD", "validFrom": "2026-01-01T00:00:00Z", "prices": [{}]}}, {"metadata": {"name": "new"}, "spec": {"currency": "USD", "validFrom": "2026-06-01T00:00:00Z", "prices": [{}, {}]}, "status": {"loaded": True, "rows": 2}}]},
+         "meters": {"items": [{"metadata": {"name": "repos"}, "spec": {"metric": "repo.count", "unit": "repo", "match": {"resource": {"group": "github.example", "kind": "Repo"}, "blueprints": ["web-app"]}}, "status": {"childrenWatched": 2, "objectsObserved": 7, "conditions": [{"type": "Ready", "status": "True"}]}},
+                                   {"metadata": {"name": "pods"}, "spec": {"metric": "pod.count", "unit": "pod", "match": {"resource": {"group": "", "kind": "Pod"}}}}]},
+         "charges": {"items": [{"metadata": {"namespace": "tenant-acme", "name": "charge-1", "annotations": {"showback.krateo.io/created-by": "alice"}}, "spec": {"composition": "", "description": "support", "type": "Recurring", "amount": "50", "currency": "USD", "validFrom": "2026-12-01"}, "status": {"billedThrough": "2026-12-10"}}]},
+         "namespaces": {"items": [{"metadata": {"name": "tenant-acme", "labels": {"krateo.io/tenant-user": "acme"}}}, {"metadata": {"name": "tenant-x", "labels": {}}}]}}
+aout = jqf(af, ADMIN)
+tn = {t["tenant"]: t for t in aout["tenants"]}
+check(sorted(tn) == ["acme", "globex"] and tn["acme"]["cost"] == 12.5 and tn["acme"]["aiUsed"] == 2.5 and tn["acme"]["status"] == "fresh" and tn["acme"]["unattributed"] == 0, f"tenants: acme {tn['acme']}")
+check(tn["globex"]["status"] == "stale" and tn["globex"]["class"] == "forbidden_kind" and tn["globex"]["unattributed"] == 1 and tn["globex"]["cost"] == 7, f"tenants: globex stale with its class, one unattributed line ({tn['globex']})")
+check([p["name"] for p in aout["pricelists"]] == ["new", "old"] and aout["pricelists"][1]["rows"] == 1 and aout["meters"][1]["resource"] == "core/Pod" and aout["chargeTargets"] == ["tenant-acme"] and aout["charges"][0]["createdBy"] == "alice", "price lists newest first, the core group named, only labelled tenant namespaces are charge targets")
+check(jqf(af, {**ADMIN, "pricelistsError": "forbidden"})["errors"] == ["forbidden"], "a failed read is carried as an error, not as an empty tab")
+wd, _ = resolve(admin, "sba-tenants", aout)
+rr = [cells(x) for x in wd["dataSource"]]
+check(rr[0]["tenant"]["stringValue"] == "acme" and rr[0]["data"]["stringValue"] == "Fresh" and rr[0]["unattributed"]["stringValue"] == "None" and rr[1]["data"]["stringValue"] == "Stale: forbidden_kind (external)" and rr[1]["unattributed"]["stringValue"] == "1 line", "Tenants tab: month total, data chip with the failure class, unattributed chip")
+check(rr[0]["ai"]["decimalValue"] == "2.50", "Tenants tab: AI credit used")
+wd, _ = resolve(admin, "sba-prices", aout)
+check([cells(x)["name"]["stringValue"] for x in wd["dataSource"]] == ["new", "old"] and cells(wd["dataSource"][1])["loaded"]["stringValue"] == "Not loaded", "Price list tab")
+wd, _ = resolve(admin, "sba-meters", aout)
+mm = [cells(x) for x in wd["dataSource"]]
+check(mm[0]["ready"]["stringValue"] == "Ready" and mm[0]["watched"]["stringValue"] == "2" and mm[0]["observed"]["stringValue"] == "7" and mm[0]["blueprints"]["stringValue"] == "web-app" and mm[1]["blueprints"]["stringValue"] == "any" and mm[1]["ready"]["stringValue"] == "Unknown", "Meter catalog tab: status counts and Ready")
+wd, _ = resolve(admin, "sba-charges", aout)
+cc = cells(wd["dataSource"][0])
+check(cc["tenant"]["stringValue"] == "tenant-acme" and cc["composition"]["stringValue"] == "whole tenant" and cc["amount"]["stringValue"] == "50 USD" and cc["createdBy"]["stringValue"] == "alice", "Charges tab: tenant, composition, amount, creator")
+check(sorted(c["valueKey"] for c in next(d for d in admin if d["metadata"]["name"] == "sba-charges")["spec"]["widgetData"]["columns"]) == sorted(cc), "Charges tab: every column has its cell")
+wd, refs = resolve(admin, "sba-add-charge", aout)
+check(wd["schema"]["properties"]["tenant"]["enum"] == ["tenant-acme"] and len(refs) == 1 and refs[0]["resource"] == "charges" and refs[0]["verb"] == "POST" and refs[0]["namespace"] == "tenant-acme" and refs[0]["apiVersion"] == "showback.krateo.io/v1alpha1", "Add charge: the tenant choices are the labelled tenant namespaces, one POST ref on charges")
+wd, refs = resolve(admin, "sba-add-charge", {**aout, "chargeTargets": []})
+check(refs == [], "Add charge: no tenant namespace, no ref to submit to")
+form = next(d for d in admin if d["metadata"]["name"] == "sba-add-charge")["spec"]["widgetData"]
+act = form["actions"]["rest"][0]
+check(form["submitActionId"] == act["id"] and act["resourceRefId"] == "charge-to-post" and not [p for p in act["payloadToOverride"] if p["name"] not in ("metadata", "spec")], "Add charge: the submit action overrides only metadata and spec (apiVersion and kind come from the ref)")
+FORM = {"tenant": "tenant-acme", "composition": "shop", "description": "Support", "type": "Recurring", "amount": "50.00", "validFrom": "2026-12-01", "reason": "Agreed support plan", "createdBy": "mallory", "kind": "Pod"}
+ov = {p["name"]: L.jq(p["value"], {"json": FORM}) for p in act["payloadToOverride"]}
+check(ov["metadata"]["namespace"] == "tenant-acme" and re.fullmatch(r"charge-\d{14}", ov["metadata"]["name"]), f"Add charge: the Charge lands in the chosen namespace ({ov['metadata']})")
+check(ov["spec"] == {"composition": "shop", "description": "Support", "type": "Recurring", "amount": "50.00", "currency": "USD", "validFrom": "2026-12-01", "reason": "Agreed support plan", "per": "month"}, f"Add charge: spec ({ov['spec']})")
+ov2 = {p["name"]: L.jq(p["value"], {"json": {**FORM, "type": "OneOff", "validTo": "2026-12-31", "currency": "EUR"}}) for p in act["payloadToOverride"]}
+check("per" not in ov2["spec"] and ov2["spec"]["validTo"] == "2026-12-31" and ov2["spec"]["currency"] == "EUR", "Add charge: a one-off has no period; validTo and currency are carried")
+check("showback.krateo.io/created-by" not in json.dumps(ov), "Add charge: the creator is never typed or sent (the Kyverno policy stamps it)")
+wd, _ = resolve(admin, "sba-tabs", aout)
+check([i["label"] for i in wd["items"]] == ["Tenants", "Price list", "Meter catalog", "Charges"], "the tabs")
+for n in ("sba-header", "sba-filters", "sba-month", "sba-tab-tenants", "sba-tab-prices", "sba-tab-meters", "sba-tab-charges", "sba-heading-add-charge", "page-showback-admin"):
+    resolve(admin, n, aout)
+tabs_refs = {x["id"]: x["name"] for x in next(d for d in admin if d["metadata"]["name"] == "sba-tabs")["spec"]["resourcesRefs"]["items"]}
+check(all(n in {d["metadata"]["name"] for d in admin} for n in tabs_refs.values()), "every tab points at a rendered Flex")
+
+# the Kyverno background controller can create what the policy generates
+kr = next(d for d in on if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "showback-kyverno-background")
+kinds = {x for rule in kr["rules"] for x in rule["resources"]}
+need = {d["kind"].lower() + ("es" if d["kind"].lower().endswith("x") else "s") for d in tw}
+need = {"progresses" if k == "progresss" else k for k in need}
+check(need <= kinds, f"the Kyverno background grant covers every widget kind of the tenant page (missing {sorted(need - kinds)})")
+
+print()
+if fails:
+    print(f"{len(fails)} FAILED")
+    sys.exit(1)
+print("all checks passed")

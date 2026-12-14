@@ -33,6 +33,31 @@
           "minimum": 1
         }
       }
+    },
+    "navEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^/[a-z0-9/-]*$"
+        },
+        "group": {
+          "type": "string",
+          "minLength": 1
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "icon": {
+          "type": "string"
+        },
+        "order": {
+          "type": "string",
+          "pattern": "^[0-9]+$"
+        }
+      }
     }
   },
   "properties": {
@@ -630,6 +655,56 @@
               "additionalProperties": {
                 "type": "string",
                 "minLength": 1
+              }
+            }
+          }
+        },
+        "composition": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "nav": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "tenant": {
+                  "$ref": "#/$defs/navEntry"
+                },
+                "platform": {
+                  "$ref": "#/$defs/navEntry"
+                }
+              }
+            },
+            "aiCredit": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "defaultPlan": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9._-]*$",
+                  "maxLength": 63
+                },
+                "allowances": {
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z0-9._-]+$",
+                    "maxLength": 63
+                  },
+                  "additionalProperties": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "platformBlueprints": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._-]+$"
               }
             }
           }

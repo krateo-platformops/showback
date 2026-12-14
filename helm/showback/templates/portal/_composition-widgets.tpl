@@ -1,0 +1,527 @@
+{{/*
+The widgets of the tenant Costs page. One page root (page-costs) with two views on the same route: the month's compositions (the list),
+and, when the query carries ?composition=<id>, that composition's items and resources. Every field is one the widget CRDs declare at the
+floor in Chart.yaml; hack/portal/test-portal.py checks that against the published frontend-crds.
+Call: include "showback.costs.widgets" (dict "ns" <namespace> "root" $)
+*/}}
+{{/* The jq definitions the widgets use (a trimmed set of showback.portal.defs: every widget carries its own copy, and the generated policy carries them all). */}}
+{{- define "showback.costs.defs" -}}
+def mname: ["January","February","March","April","May","June","July","August","September","October","November","December"];
+def mlabel($m): mname[($m[5:7] | tonumber) - 1] + " " + $m[0:4];
+def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
+def money: ((. * 10000 | round) / 10000);
+def fix2: (. * 100 | round) as $c | (($c / 100 | floor) | tostring) + "." + (($c % 100) | tostring | if length < 2 then "0" + . else . end);
+{{- end }}
+
+{{- define "showback.costs.plan" -}}
+def plan: if (.composition // "") != "" then [ { id: "detail-header", resource: "pageheaders", name: "costs-detail-header" }, { id: "filters", resource: "flexes", name: "costs-filters" }, { id: "back", resource: "buttons", name: "costs-back" }, { id: "items-heading", resource: "paragraphs", name: "costs-heading-items" }, { id: "items", resource: "tables", name: "costs-items" }, { id: "resources-heading", resource: "paragraphs", name: "costs-heading-resources" }, { id: "resources", resource: "tables", name: "costs-resources" } ]
+  else [ { id: "header", resource: "pageheaders", name: "costs-header" }, { id: "filters", resource: "flexes", name: "costs-filters" } ]
+    + (if (.lines | length) > 0 then [ { id: "tiles", resource: "rows", name: "costs-tiles" }, { id: "heading", resource: "paragraphs", name: "costs-heading-compositions" }, { id: "compositions", resource: "tables", name: "costs-compositions" } ] else [ { id: "empty", resource: "results", name: "costs-empty" } ] end) end;
+{{- end }}
+
+{{- define "showback.costs.widgets" -}}
+{{- $ns := .ns -}}
+{{- $root := .root -}}
+{{- $nav := $root.Values.portal.composition.nav.tenant -}}
+{{- $ke := "[month, composition]" -}}
+{{- $defs := include "showback.costs.defs" . | replace "\n" " " -}}
+{{- $plan := include "showback.costs.plan" . | replace "\n" " " -}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: page-costs
+  namespace: {{ $ns }}
+  annotations:
+    krateo.io/nav-path: {{ $nav.path | quote }}
+    krateo.io/nav-label: {{ $nav.label | quote }}
+    krateo.io/nav-group: {{ $nav.group | quote }}
+    krateo.io/nav-icon: {{ $nav.icon | quote }}
+    krateo.io/nav-order: {{ $nav.order | quote }}
+    krateo.io/filter-keys: "month,composition"
+    krateo.io/verbose: "true"
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-costs
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: [pageheaders, flexes, paragraphs, rows, tables, results, buttons]
+    vertical: true
+    gap: middle
+    items: []
+  widgetDataTemplate:
+    - forPath: items
+      expression: >-
+        ${ {{ $plan }} plan | map({ resourceRefId: .id }) }
+  resourcesRefs:
+    items: []
+  resourcesRefsTemplate:
+    - iterator: >-
+        ${ {{ $plan }} plan }
+      template:
+        id: ${ .id }
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        resource: ${ .resource }
+        name: ${ .name }
+        namespace: {{ $ns }}
+        verb: GET
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: PageHeader
+metadata:
+  name: costs-header
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    title: {{ $nav.label | quote }}
+    subtitle: What your compositions cost this month.
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: PageHeader
+metadata:
+  name: costs-detail-header
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-composition
+    namespace: {{ $ns }}
+  widgetData:
+    title: Composition
+    subtitle: ""
+  widgetDataTemplate:
+    - forPath: title
+      expression: '${ {{ $defs }} .name + (if .state == "ended" then " (ended)" else "" end) }'
+    - forPath: subtitle
+      expression: '${ {{ $defs }} (if .blueprint != "" then "Blueprint " + .blueprint + ". " else "" end) + "Cost for " + mlabel(.month) + ": " + (.total | fix2) + " USD." }'
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: costs-filters
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    allowedResources: [selects]
+    gap: middle
+    wrap: true
+    items:
+      - resourceRefId: month
+  resourcesRefs:
+    items:
+      - {id: month, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: costs-month, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Select
+metadata:
+  name: costs-month
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-costs
+    namespace: {{ $ns }}
+  widgetData:
+    name: month
+    prefix: Month
+    placeholder: This month
+    queryParam: month
+    size: middle
+    options: []
+  widgetDataTemplate:
+    - forPath: options
+      expression: >-
+        ${ {{ $defs }} (now | strftime("%Y-%m")) as $c | (($c[0:4] | tonumber) * 12 + ($c[5:7] | tonumber) - 1) as $t | [ range(0; 12) | ($t - .) as $k | (($k / 12 | floor | tostring) + "-" + (if ($k % 12) + 1 < 10 then "0" else "" end) + ((($k % 12) + 1) | tostring)) | { label: mlabel(.), value: . } ] }
+    - forPath: defaultValue
+      expression: '${ .month }'
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Row
+metadata:
+  name: costs-tiles
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    allowedResources: [cards]
+    alignment: stretch
+    items:
+      - {resourceRefId: total, size: 8, xs: 24, md: 8}
+      - {resourceRefId: ai, size: 8, xs: 24, md: 8}
+      - {resourceRefId: status, size: 8, xs: 24, md: 8}
+  resourcesRefs:
+    items:
+      - {id: total, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: costs-card-total, namespace: {{ $ns }}}
+      - {id: ai, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: costs-card-ai, namespace: {{ $ns }}}
+      - {id: status, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: costs-card-status, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Card
+metadata:
+  name: costs-card-total
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    variant: outlined
+    allowedResources: [statistics]
+    items:
+      - resourceRefId: stat
+  resourcesRefs:
+    items:
+      - {id: stat, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: costs-total, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Card
+metadata:
+  name: costs-card-ai
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-costs
+    namespace: {{ $ns }}
+  widgetData:
+    variant: outlined
+    allowedResources: [statistics, progresses]
+    items:
+      - resourceRefId: stat
+  widgetDataTemplate:
+    - forPath: items
+      expression: '${ [ { resourceRefId: "stat" } ] + (if (.allowanceUsd // 0) > 0 then [ { resourceRefId: "bar" } ] else [] end) }'
+  resourcesRefs:
+    items:
+      - {id: stat, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: costs-ai, namespace: {{ $ns }}}
+      - {id: bar, apiVersion: widgets.templates.krateo.io/v1beta1, resource: progresses, verb: GET, name: costs-ai-progress, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Card
+metadata:
+  name: costs-card-status
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    variant: outlined
+    title: Data status
+    allowedResources: [tags]
+    items:
+      - resourceRefId: chip
+  resourcesRefs:
+    items:
+      - {id: chip, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tags, verb: GET, name: costs-status, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Statistic
+metadata:
+  name: costs-total
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-costs
+    namespace: {{ $ns }}
+  widgetData:
+    title: Month to date
+    precision: 2
+    suffix: USD
+    value: 0
+  widgetDataTemplate:
+    - forPath: title
+      expression: '${ {{ $defs }} if .month == (now | strftime("%Y-%m")) then "Month to date" else "Total for " + mlabel(.month) end }'
+    - forPath: value
+      expression: '${ .total // 0 }'
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Statistic
+metadata:
+  name: costs-ai
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-costs
+    namespace: {{ $ns }}
+  widgetData:
+    title: AI credit used
+    precision: 2
+    suffix: USD
+    value: 0
+  widgetDataTemplate:
+    - forPath: value
+      expression: '${ .aiUsed // 0 }'
+    - forPath: suffix
+      expression: '${ if (.allowanceUsd // 0) > 0 then "USD of " + (.allowanceUsd | tostring) else "USD" end }'
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Progress
+metadata:
+  name: costs-ai-progress
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-costs
+    namespace: {{ $ns }}
+  widgetData:
+    type: line
+    percent: 0
+    showInfo: true
+    status: normal
+  widgetDataTemplate:
+    - forPath: percent
+      expression: '${ if (.allowanceUsd // 0) > 0 then ((.aiUsed // 0) * 100 / .allowanceUsd | floor | if . > 100 then 100 else . end) else 0 end }'
+    - forPath: status
+      expression: '${ if (.allowanceUsd // 0) > 0 and (.aiUsed // 0) >= .allowanceUsd then "exception" else "normal" end }'
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Tag
+metadata:
+  name: costs-status
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-costs
+    namespace: {{ $ns }}
+  widgetData:
+    label: Checking
+    color: gray
+    variant: outlined
+  widgetDataTemplate:
+    - forPath: label
+      expression: >-
+        ${ if .status == "fresh" then "Up to date" elif .status == "stale" then "Out of date" + (if (.staleClass // "") != "" then " (" + .staleClass + ")" else "" end) else "No data reported yet" end }
+    - forPath: color
+      expression: '${ if .status == "fresh" then "success" elif .status == "stale" then "warning" else "gray" end }'
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: costs-heading-compositions
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    text: Compositions
+    level: 4
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: costs-compositions
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-costs
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    rowNavigateTo: "{{ $nav.path }}?month={month}&composition={composition}"
+    pagination:
+      defaultPageSize: 10
+      hideOnSinglePage: true
+    columns:
+      - valueKey: name
+        title: Composition
+      - valueKey: blueprint
+        title: Blueprint
+      - valueKey: state
+        title: State
+      - valueKey: cost
+        title: Cost (USD)
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${ {{ $defs }} .month as $m | [ (.lines // [])[] | [
+             cell("composition"; .composition),
+             cell("month"; $m),
+             cell("name"; .name),
+             cell("blueprint"; (if .kind == "platform" then .blueprint + " (platform)" else .blueprint end)),
+             (if .state == "" then cell("state"; "") else { valueKey: "state", kind: "tag", stringValue: (if .state == "ended" then "Ended" else "Active" end), color: (if .state == "ended" then "gray" else "success" end) } end),
+             { valueKey: "cost", kind: "jsonSchemaType", type: "decimal", decimalValue: (.cost | fix2) }
+           ] ] }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Result
+metadata:
+  name: costs-empty
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-costs
+    namespace: {{ $ns }}
+  widgetData:
+    status: info
+    title: No costs recorded yet
+    subTitle: Costs appear here within about an hour of the first metered activity.
+  widgetDataTemplate:
+    - forPath: subTitle
+      expression: >-
+        ${ {{ $defs }} if (.error // "") != "" then "The costs could not be read right now. Try again in a few minutes." else "Nothing has been recorded for " + mlabel(.month) + ". Costs appear here within about an hour of the first metered activity." end }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Button
+metadata:
+  name: costs-back
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    label: Back to costs
+    type: link
+    icon: fa-arrow-left
+    clickActionId: back
+    actions:
+      navigate:
+        - id: back
+          type: navigate
+          path: {{ $nav.path | quote }}
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: costs-heading-items
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    text: Items
+    level: 4
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: costs-heading-resources
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    text: External resources
+    level: 4
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: costs-items
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-composition
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    pagination:
+      defaultPageSize: 10
+      hideOnSinglePage: true
+    columns:
+      - valueKey: metric
+        title: Metric
+      - valueKey: class
+        title: Class
+      - valueKey: quantity
+        title: Quantity
+      - valueKey: unit
+        title: Unit
+      - valueKey: unitPrice
+        title: Unit price
+      - valueKey: cost
+        title: Cost
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${ {{ $defs }} [ (.items // [])[] | [
+             cell("metric"; .metric),
+             cell("class"; (.class // "")),
+             cell("quantity"; (.quantity | money)),
+             cell("unit"; (.unit // "")),
+             (if .status == "priced" then cell("unitPrice"; ((.unitPrice // 0) | money | tostring) + " " + .currency) else cell("unitPrice"; "") end),
+             (if .status == "priced" then { valueKey: "cost", kind: "jsonSchemaType", type: "decimal", decimalValue: (.cost | fix2) }
+              elif .status == "showback_only" then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", color: "info" }
+              else { valueKey: "cost", kind: "tag", stringValue: "No price set", color: "warning" } end)
+           ] ] }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: costs-resources
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-composition
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    pagination:
+      defaultPageSize: 10
+      hideOnSinglePage: true
+    columns:
+      - valueKey: name
+        title: Resource
+      - valueKey: metric
+        title: Metric
+      - valueKey: class
+        title: Class
+      - valueKey: quantity
+        title: Quantity
+      - valueKey: state
+        title: State
+      - valueKey: started
+        title: Started
+      - valueKey: ended
+        title: Ended
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${ {{ $defs }} [ (.resources // [])[] | [
+             cell("name"; .name),
+             cell("metric"; .metric),
+             cell("class"; .class),
+             cell("quantity"; ((.quantity | money | tostring) + " " + .unit)),
+             { valueKey: "state", kind: "tag", stringValue: (if .ended then "Ended" else "Current" end), color: (if .ended then "gray" else "success" end) },
+             cell("started"; (.startedAt[0:10])),
+             cell("ended"; (if .ended then (.endedAt[0:10]) + (if .estimated then " (estimated)" else "" end) else "" end))
+           ] ] }
+  resourcesRefs:
+    items: []
+{{- end }}

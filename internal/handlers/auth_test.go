@@ -26,6 +26,12 @@ type fakeBackend struct {
 	heartbeats                             []store.Heartbeat
 	open                                   []store.ResourceRevision
 	openTenant                             string
+	// page reads: what was asked, and what to answer
+	asked      []string
+	resources  []store.ResourceRevision
+	items      []store.CompositionItem
+	feedStates []store.FeedState
+	unattrib   []store.UnattributedRow
 }
 
 func (f *fakeBackend) Ping(context.Context) error { return nil }
@@ -59,6 +65,26 @@ func (f *fakeBackend) InsertRevisions(_ context.Context, r []store.ResourceRevis
 func (f *fakeBackend) OpenRevisions(_ context.Context, tenant string) ([]store.ResourceRevision, error) {
 	f.openTenant = tenant
 	return f.open, nil
+}
+func (f *fakeBackend) CompositionResources(_ context.Context, tenant, id string) ([]store.ResourceRevision, error) {
+	f.asked = append(f.asked, "resources:"+tenant+":"+id)
+	return f.resources, nil
+}
+func (f *fakeBackend) Compositions(_ context.Context, tenant string) ([]store.ResourceRevision, error) {
+	f.asked = append(f.asked, "compositions:"+tenant)
+	return f.resources, nil
+}
+func (f *fakeBackend) CompositionItems(_ context.Context, tenant, id string, from, to time.Time) ([]store.CompositionItem, error) {
+	f.asked = append(f.asked, "items:"+tenant+":"+id+":"+from.Format("2006-01-02")+":"+to.Format("2006-01-02"))
+	return f.items, nil
+}
+func (f *fakeBackend) FeedStatesOf(_ context.Context, tenant string) ([]store.FeedState, error) {
+	f.asked = append(f.asked, "feeds:"+tenant)
+	return f.feedStates, nil
+}
+func (f *fakeBackend) UnattributedOf(_ context.Context, tenant string, from, to time.Time) ([]store.UnattributedRow, error) {
+	f.asked = append(f.asked, "unattributed:"+tenant+":"+from.Format(time.RFC3339)+":"+to.Format(time.RFC3339))
+	return f.unattrib, nil
 }
 func (f *fakeBackend) InsertObserved(_ context.Context, r []store.Observed, _ string) error {
 	f.observed = append(f.observed, r...)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/krateo-platformops/showback/internal/auth"
+	"github.com/krateo-platformops/showback/internal/checker"
 	"github.com/krateo-platformops/showback/internal/store"
 )
 
@@ -20,8 +21,11 @@ import (
 //
 // Write endpoints (POST /v1/usage, POST /v1/pricelists, POST /v1/admin/rerate) are protected by
 // az when its mode is enforce; mode off lifts that (tests only). A nil az refuses every write. Read endpoints are not: see the README.
-func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authenticator) {
-	h := &handler{st: st, log: log, auth: az}
+func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authenticator, opts ...Option) {
+	h := &handler{st: st, log: log, auth: az, fresh: checker.Config{}.WithDefaults(), now: func() time.Time { return time.Now().UTC() }}
+	for _, o := range opts {
+		o(h)
+	}
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -41,6 +45,20 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 	mux.HandleFunc("GET /v1/resources", h.openResources)
 	mux.HandleFunc("POST /v1/observed", h.ingestObserved)
 	mux.HandleFunc("POST /v1/heartbeat", h.heartbeat)
+
+	// Reads for the portal pages. Like GET /v1/showback they carry no credential: a tenant page reads them through a RESTAction the
+	// guard policy pins to its tenant, and only the platform's own RESTActions may leave the tenant out (see the README).
+	mux.HandleFunc("GET /v1/feeds", h.listFeeds)
+	mux.HandleFunc("GET /v1/unattributed", h.listUnattributed)
+	mux.HandleFunc("GET /v1/composition-items", h.compositionItems)
+}
+
+// Option configures Routes.
+type Option func(*handler)
+
+// WithFreshness sets the limits GET /v1/feeds judges a feed's freshness by: the checker's, so the page and the alert agree.
+func WithFreshness(c checker.Config) Option {
+	return func(h *handler) { h.fresh = c.WithDefaults() }
 }
 
 // Backend is the part of the store the handlers use.
@@ -56,15 +74,22 @@ type Backend interface {
 	UsageSum(ctx context.Context, p store.SumParams) (store.SumResult, error)
 	InsertRevisions(ctx context.Context, revs []store.ResourceRevision, source string) error
 	OpenRevisions(ctx context.Context, tenant string) ([]store.ResourceRevision, error)
+	CompositionResources(ctx context.Context, tenant, compositionID string) ([]store.ResourceRevision, error)
+	Compositions(ctx context.Context, tenant string) ([]store.ResourceRevision, error)
+	CompositionItems(ctx context.Context, tenant, compositionID string, from, to time.Time) ([]store.CompositionItem, error)
+	FeedStatesOf(ctx context.Context, tenant string) ([]store.FeedState, error)
+	UnattributedOf(ctx context.Context, tenant string, from, to time.Time) ([]store.UnattributedRow, error)
 	InsertObserved(ctx context.Context, rows []store.Observed, source string) error
 	RecordHeartbeat(ctx context.Context, h store.Heartbeat) error
 	Remeter(ctx context.Context, from, to time.Time) (store.DeriveResult, error)
 }
 
 type handler struct {
-	st   Backend
-	log  *slog.Logger
-	auth *auth.Authenticator
+	st    Backend
+	log   *slog.Logger
+	auth  *auth.Authenticator
+	fresh checker.Config
+	now   func() time.Time
 }
 
 func (h *handler) readyz(w http.ResponseWriter, r *http.Request) {
