@@ -80,6 +80,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 | `GET` | `/v1/composition-items?tenant=<t>&composition_id=<id>&from&to` | Page read: what one composition amounted to over `[from, to)` (RFC3339 or `YYYY-MM-DD`, at most 400 days): per `(metric, class)` the quantity, `unitPrice`, `cost` and a `status` (`priced`, `unpriced` with `cost: null`, or `showback_only`). Read from the deduplicated rated records. |
 | `GET` | `/v1/feeds[?tenant=<t>]` | Page read: the freshness of every feed of the tenant (every tenant when none is named, with a reader token): `stale`, the failure `class` (`unreachable`, `unauthorized`, `forbidden_kind`, `no_credential`, `never_observed` or `silent`), `lastObservedAt`, `ageSeconds`, `limitSeconds`. Judged by the checker's limits (`CHECKER_STALE_*`, `CHECKER_NEVER_AFTER`), so the page and the alert agree. |
 | `GET` | `/v1/unattributed?from&to[&tenant=<t>]` | Page read: the lines of the unattributed view over the closed windows of `[from, to)` (RFC3339, at most 7 days) where what a feed observed and what was attributed differ by more than float noise. |
+| `GET` | `/v1/credit?tenant=<t>` | Page read: the tenant's AI credit from the credit state ConfigMap (`CREDIT_STATE_NAMESPACE`, `CREDIT_STATE_NAME`, `CREDIT_STATE_CACHE_TTL` (10s); the chart sets them with `portal.composition`): `{plan, state, reason?, allowanceUsd, spentUsd, windowStart, windowEnd, checkedAt}`, `state` being `active` or `suspended` (any state the enforcer writes that is not `active` reads as suspended). The tenant is the tenant label's value or the namespace name. No entry, or no ConfigMap: `{"state":"unmetered"}` with `200` (no credit applies). An entry that is not valid JSON of the documented types: `502`, with nothing of it in the answer. Unknown fields are ignored. Per tenant only (`tenant` is required, once, `400` otherwise) and, like the other tenant reads, no token: the tenant RESTAction guard pins the path. `503` when no ConfigMap is configured. |
 | `POST` | `/v1/observed` | Post observed denominators (`{"rows": [...]}`), source `ledger-reader`. |
 | `POST` | `/v1/heartbeat` | Report a feed's state for a tenant, source `ledger-reader`; only `ok` advances the watermark. |
 | `GET` | `/healthz`, `/readyz` | Probes. |
@@ -548,11 +549,17 @@ frontend-crds floor of the chart (the widgets used are all declared there).
   **Charges** line, the AI usage and anything attributed to no composition, so the lines add up to the total. A click on a composition opens, on the same
   route (`/costs?composition=<id>`), its **items** (metric, class, quantity, unit price, cost; a line nobody priced reads "No price set", never zero) and
   its **external resources**, current and ended (an end that was inferred, not observed, reads "estimated"). The month picker covers the last twelve months.
-- **AI credit.** The "used" amount is the sum of the tenant's `_gateway` / `llm_cost_usd` quantity over the month (read through `GET /v1/showback`:
-  the portal's endpoint carries no credential, and `GET /v1/usage/sum` needs one; the quantity is the same raw sum). The allowance is
-  `portal.composition.aiCredit.allowances[<plan>]` in USD, where the plan is the annotation `llm.krateo.io/plan` of the tenant namespace, else
-  `aiCredit.defaultPlan`; a plan with no entry shows the used amount alone. The amounts are yours: none ships with the chart, and only a number
-  from that table is ever written into the generated RESTAction. The bar is the calendar month, whatever the plan's own window.
+- **AI credit.** One source: the ConfigMap the credit enforcer (the trial-reaper) writes, `portal.composition.credit.configMap` (default
+  `llm-credit-state` in `krateo-system`, the names its contract documents). It has one data key per tenant namespace and, as the value, a JSON object
+  with the plan, the state (`active` or `suspended`, with a `reason`), the allowance and the spend over the plan's window. The bar reads that entry
+  through `GET /v1/credit` (a fifth stage of the tenant RESTAction, pinned to the tenant like the others): the used amount and the allowance are the
+  enforcer's own, over its own window, so the bar and the suspension can never disagree. A tenant with no entry (a plan that is not metered), or a
+  platform where the ConfigMap does not exist yet, shows **No AI credit limit**: no allowance is ever invented. A suspended tenant shows the bar full
+  and its reason (`trial_exhausted`: "trial credit used up", `monthly_limit`: "monthly limit reached"). An unreadable entry shows "AI credit
+  unavailable" and nothing else on the page is affected. The chart keeps no table of plans or amounts; the **BREAKING** removal of
+  `portal.composition.aiCredit` (and of the `llm.krateo.io/plan` annotation it read) is in the CHANGELOG. The chart grants showback's ServiceAccount
+  get, list and watch on that one ConfigMap by name (a Role in its namespace) and nothing else; reads are cached `portal.composition.credit.cacheTTL`
+  (default 10s). The tile beside the bar, when no credit applies, is the month's gateway `llm_cost_usd` (read through `GET /v1/showback`).
 - **Admin "Showback" page** (sidebar `/showback-admin`, in `tenantView.namespace`, readable by `portal.admin.groups` through a namespaced Role):
   tabs **Tenants** (month total, AI credit used, a data chip with the failure class and the stale feeds, an unattributed chip counting the lines of the
   last day), **Price list** (the `PriceList` resources), **Meter catalog** (the `MeterDefinition` resources with `childrenWatched`, `objectsObserved`

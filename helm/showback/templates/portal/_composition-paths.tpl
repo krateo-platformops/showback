@@ -10,7 +10,7 @@ fixed pattern, so none can add a tenant parameter. No single quote and no backsl
 def nxt($m): ($m[0:4] | tonumber) as $y | ($m[5:7] | tonumber) as $n | (if $n == 12 then [$y + 1, 1] else [$y, $n + 1] end) | (.[0] | tostring) + "-" + (if .[1] < 10 then "0" else "" end) + (.[1] | tostring) + "-01"; ((.month // "") | tostring | if test("^[0-9]{4}-(0[1-9]|1[0-2])$") then . else (now | strftime("%Y-%m")) end) as $m | [($m + "-01"), nxt($m)] as $r |
 {{- end }}
 
-{{/* Call: include "showback.costs.path" "rows|byComposition|compositions|feeds|items|resources" */}}
+{{/* Call: include "showback.costs.path" "rows|byComposition|compositions|feeds|credit|items|resources" */}}
 {{- define "showback.costs.path" -}}
 {{- if eq . "rows" -}}
 ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/showback?tenant=__TENANT__&granularity=monthly&from=" + $r[0] + "&to=" + $r[1] }
@@ -20,6 +20,8 @@ ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/showbac
 /v1/resources?tenant=__TENANT__&type=composition
 {{- else if eq . "feeds" -}}
 /v1/feeds?tenant=__TENANT__
+{{- else if eq . "credit" -}}
+/v1/credit?tenant=__TENANT__
 {{- else if eq . "items" -}}
 ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/composition-items?tenant=__TENANT__&composition_id=" + ((.composition // "") | tostring | @uri) + "&from=" + $r[0] + "&to=" + $r[1] }
 {{- else if eq . "resources" -}}
@@ -31,7 +33,7 @@ ${ "/v1/resources?tenant=__TENANT__&composition_id=" + ((.composition // "") | t
 
 {{/* A CEL list literal of the paths of one RESTAction (costs | composition), with the tenant spliced in: the guard's allow-list. */}}
 {{- define "showback.costs.pathsCEL" -}}
-{{- $names := ternary (list "rows" "byComposition" "compositions" "feeds") (list "items" "resources" "compositions") (eq . "costs") -}}
+{{- $names := ternary (list "rows" "byComposition" "compositions" "feeds" "credit") (list "items" "resources" "compositions") (eq . "costs") -}}
 [{{ range $i, $n := $names }}{{ if $i }}, {{ end }}'{{ include "showback.costs.path" $n }}'{{ end }}].map(p, p.replace('__TENANT__', variables.tenant))
 {{- end }}
 

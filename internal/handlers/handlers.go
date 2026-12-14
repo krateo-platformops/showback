@@ -14,6 +14,7 @@ import (
 
 	"github.com/krateo-platformops/showback/internal/auth"
 	"github.com/krateo-platformops/showback/internal/checker"
+	"github.com/krateo-platformops/showback/internal/credit"
 	"github.com/krateo-platformops/showback/internal/store"
 )
 
@@ -51,6 +52,8 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 	mux.HandleFunc("GET /v1/feeds", h.listFeeds)
 	mux.HandleFunc("GET /v1/unattributed", h.listUnattributed)
 	mux.HandleFunc("GET /v1/composition-items", h.compositionItems)
+	// The tenant's AI credit, from the credit state ConfigMap (see credit.go): per tenant only, no token, like the reads above.
+	mux.HandleFunc("GET /v1/credit", h.creditRead)
 }
 
 // Option configures Routes.
@@ -59,6 +62,11 @@ type Option func(*handler)
 // WithFreshness sets the limits GET /v1/feeds judges a feed's freshness by: the checker's, so the page and the alert agree.
 func WithFreshness(c checker.Config) Option {
 	return func(h *handler) { h.fresh = c.WithDefaults() }
+}
+
+// WithCredit sets where GET /v1/credit reads the credit state from. Without it that endpoint answers 503.
+func WithCredit(src credit.Source) Option {
+	return func(h *handler) { h.credit = src }
 }
 
 // Backend is the part of the store the handlers use.
@@ -85,11 +93,12 @@ type Backend interface {
 }
 
 type handler struct {
-	st    Backend
-	log   *slog.Logger
-	auth  *auth.Authenticator
-	fresh checker.Config
-	now   func() time.Time
+	st     Backend
+	log    *slog.Logger
+	auth   *auth.Authenticator
+	fresh  checker.Config
+	now    func() time.Time
+	credit credit.Source // nil: the credit state is not configured (GET /v1/credit answers 503)
 }
 
 func (h *handler) readyz(w http.ResponseWriter, r *http.Request) {

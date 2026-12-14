@@ -1,0 +1,34 @@
+{{- if include "showback.costs.on" . }}
+{{- with .Values.portal.composition.credit.configMap }}
+# GET /v1/credit reads one ConfigMap: the credit state the credit enforcer writes. showback's ServiceAccount may get, list and watch that
+# ConfigMap by name in its namespace, and nothing else (a plain list does not work with resourceNames, a get or a watch with a name does).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "showback.fullname" $ }}-credit-state-reader
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "showback.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ .name | quote }}]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "showback.fullname" $ }}-credit-state-reader
+  namespace: {{ .namespace }}
+  labels:
+    {{- include "showback.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "showback.fullname" $ }}-credit-state-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "showback.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}

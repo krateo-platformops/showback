@@ -29,13 +29,12 @@ def check(cond, msg):
 
 tmp = tempfile.mkdtemp()
 BASE = ["--set", "tenantView.enabled=true", "--set", "portal.enabled=true", "--set", "compositionShowback.enabled=true"]
-AI = ["--set-json", 'portal.composition.aiCredit={"defaultPlan":"trial","allowances":{"trial":5,"standard":30.5}}']
 try:
     ver = L.floor()
     schemas = L.crd_schemas(tmp, ver)
     check(len(schemas) > 20, f"loaded {len(schemas)} widget CRD schemas from frontend-crds {ver} (the chart's floor)")
     off = L.render(tmp, *BASE)
-    on = L.render(tmp, *BASE, "--set", "portal.composition.enabled=true", *AI)
+    on = L.render(tmp, *BASE, "--set", "portal.composition.enabled=true")
     gates = {}
     for name, args in {
         "no portal": ["--set", "tenantView.enabled=true", "--set", "compositionShowback.enabled=true", "--set", "portal.composition.enabled=true"],
@@ -56,18 +55,17 @@ check(all(gates.values()), f"portal.composition.enabled is refused without porta
 # 2. widgets
 admin = [d for d in on if d["apiVersion"].startswith(L.GROUP) and d["metadata"]["namespace"] == NS and (d["metadata"]["name"].startswith("sba-") or d["metadata"]["name"] == "page-showback-admin")]
 check(len(admin) == 15, f"admin page: 15 widgets ({len(admin)})")
-def carried(name, allowance):
+def carried(name):
     """The JSON document a generating policy carries, with its placeholders substituted as the policy does."""
     pol = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
     expr = next(v["expression"] for v in pol["spec"]["variables"] if v["name"] == "objects")
-    tail = r'\.replace\("__ALLOWANCE__", variables\.allowance\)' if allowance else ""
-    raw = re.fullmatch(r'json\.unmarshal\(r"""(.*)"""\.replace\("__NS__", string\(object\.metadata\.name\)\)\.replace\("__USER__", variables\.tenant\)' + tail + r'\)', expr, re.S)
+    raw = re.fullmatch(r'json\.unmarshal\(r"""(.*)"""\.replace\("__NS__", string\(object\.metadata\.name\)\)\.replace\("__USER__", variables\.tenant\)\)', expr, re.S)
     check(raw is not None, f"{name}: the objects variable is json.unmarshal of one raw JSON string with its placeholders substituted")
-    return pol, json.loads(raw.group(1).replace("__NS__", "acme").replace("__USER__", "acme").replace("__ALLOWANCE__", "5"))
+    return pol, json.loads(raw.group(1).replace("__NS__", "acme").replace("__USER__", "acme"))
 
 
-pol, gen_ra = carried("showback-tenant-costs", True)
-pol_page, gen_page = carried("showback-tenant-costs-page", False)
+pol, gen_ra = carried("showback-tenant-costs")
+pol_page, gen_page = carried("showback-tenant-costs-page")
 gen = gen_ra + gen_page
 tw = [d for d in gen if d["apiVersion"].startswith(L.GROUP)]
 ras = {d["metadata"]["name"]: d for d in gen if d["kind"] == "RESTAction"}
@@ -138,9 +136,12 @@ check(trb["subjects"] == [{"apiGroup": "rbac.authorization.k8s.io", "kind": "Use
 check(next(r for r in next(d for d in gen if d["kind"] == "Role")["rules"] if "restactions" in r["resources"])["resourceNames"] == ["showback-tenant-costs", "showback-tenant-composition"], "the tenant Role reads only its two RESTActions")
 arb = next(d for d in on if d["kind"] == "RoleBinding" and d["metadata"]["name"].endswith("composition-page-reader"))
 check(arb["metadata"]["namespace"] == NS and [s["name"] for s in arb["subjects"]] == ["admins"], "the admin Role is bound in the showback namespace to group admins")
-allow = next(v["expression"] for v in pol["spec"]["variables"] if v["name"] == "allowance")
-check(not [v for v in pol_page["spec"]["variables"] if v["name"] in ("allowance", "plan")], "the page policy needs no allowance: it is in the RESTAction")
-check('{"standard":30.5,"trial":5}[?variables.plan]' in allow, f"the AI allowance is looked up in the chart's own table ({allow.strip()[:60]})")
+check(not [v for p_ in (pol, pol_page) for v in p_["spec"]["variables"] if v["name"] in ("allowance", "plan")] and "llm.krateo.io/plan" not in json.dumps(on) and "__ALLOWANCE__" not in json.dumps(on), "no policy keeps an allowance table or reads a plan annotation: the credit is read from GET /v1/credit")
+credit_stage = next(s_ for s_ in ras["showback-tenant-costs"]["spec"]["api"] if s_["name"] == "credit")
+check(credit_stage["path"] == "/v1/credit?tenant=acme" and credit_stage["verb"] == "GET" and credit_stage.get("continueOnError") is True and credit_stage["endpointRef"] == {"name": "showback-endpoint", "namespace": NS}, f"the credit stage is a tenant-pinned GET through the showback endpoint that cannot fail the page ({credit_stage['path']})")
+check("'/v1/credit?tenant=__TENANT__'" in gv["costsPaths"] and "/v1/credit" not in gv["compositionPaths"], "guard: /v1/credit is admitted for showback-tenant-costs only, against its pinned path")
+cred_roles = [d for d in on if d["kind"] == "Role" and d["metadata"]["name"].endswith("credit-state-reader")]
+check(len(cred_roles) == 1 and cred_roles[0]["rules"] == [{"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["llm-credit-state"], "verbs": ["get", "list", "watch"]}], "showback's ServiceAccount reads the one credit ConfigMap by name and nothing else")
 
 # 4. the tenant filters and widgets
 def jqf(f, data):
@@ -163,12 +164,13 @@ STAGES = {"month": THIS,
           "showback": {"items": [r("web-app", "compute.cpu", 100, 10), r("selfservice-krateo", "compute.cpu", 50, 5), r("_gateway", "llm_cost_usd", 2.5, 2.5), r("_tenant", "charge", 1, 3), r("web-app", "charge", 1, 2), r("db", "compute.cpu", 9, 1), r("x", "m", 1, 0, "")]},
           "byComposition": {"items": [tag("web-app", "compute.cpu", 100, 10, "c1"), tag("web-app", "charge", 1, 2, "c1"), tag("selfservice-krateo", "compute.cpu", 50, 5, "c0"), tag("db", "compute.cpu", 9, 1, "c3")]},
           "compositions": {"items": LEDGER},
-          "feeds": {"items": [{"feed": "compute", "stale": False, "class": ""}, {"feed": "external", "stale": False, "class": ""}]}}
+          "feeds": {"items": [{"feed": "compute", "stale": False, "class": ""}, {"feed": "external", "stale": False, "class": ""}]},
+          "credit": {"plan": "p1", "state": "active", "allowanceUsd": 5, "spentUsd": 2.5, "windowStart": "2026-12-01T00:00:00Z", "windowEnd": None, "checkedAt": "2026-12-14T10:00:00Z"}}
 cf = ras["showback-tenant-costs"]["spec"]["filter"]
 out = jqf(cf, STAGES)
 lines = out["lines"]
 by = {l["name"]: l for l in lines}
-check(out["total"] == 23.5 and out["aiUsed"] == 2.5 and out["allowanceUsd"] == 5 and out["status"] == "fresh", f"total {out['total']}, AI used {out['aiUsed']} of {out['allowanceUsd']}, {out['status']}")
+check(out["total"] == 23.5 and out["aiUsed"] == 2.5 and out["allowanceUsd"] == 5 and out["creditUsed"] == 2.5 and out["creditState"] == "active" and out["creditPlan"] == "p1" and out["status"] == "fresh", f"total {out['total']}, AI used {out['aiUsed']}; credit {out['creditUsed']} of {out['allowanceUsd']} ({out['creditState']}), {out['status']}")
 check(round(sum(l["cost"] for l in lines), 6) == out["total"], f"the lines add up to the total ({[(l['name'], l['cost']) for l in lines]})")
 check(by["shop"]["cost"] == 12 and by["child"]["kind"] == "platform" and by["child"]["cost"] == 5 and by["idle"]["cost"] == 0 and by["gone"]["state"] == "ended" and by["gone"]["cost"] == 1, "compositions: cost per composition, the child platform one marked, an active idle one listed, an ended one that cost something kept")
 check(by["Charges"]["cost"] == 3 and by["Charges"]["kind"] == "charges" and by["AI usage"]["cost"] == 2.5, "the Charges line is the tenant-wide charges (the composition-bound one is in its composition), and AI usage is its own line")
@@ -222,16 +224,41 @@ wd, _ = resolve(tw, "costs-total", {**out, "month": "2026-01"})
 check(wd["title"] == "Total for January 2026", f"tile: another month is named ({wd['title']})")
 wd, _ = resolve(tw, "costs-ai", out)
 check(wd["value"] == 2.5 and wd["suffix"] == "USD of 5", f"AI credit: used of the allowance ({wd['value']} {wd['suffix']})")
-wd, _ = resolve(tw, "costs-ai", {**out, "allowanceUsd": None})
-check(wd["suffix"] == "USD", "AI credit: no allowance, the used amount alone")
 wd, _ = resolve(tw, "costs-ai-progress", out)
 check(wd["percent"] == 50 and wd["status"] == "normal", "AI credit bar: 50 percent")
-wd, _ = resolve(tw, "costs-ai-progress", {**out, "aiUsed": 9})
+wd, _ = resolve(tw, "costs-ai-progress", {**out, "creditUsed": 9})
 check(wd["percent"] == 100 and wd["status"] == "exception", "AI credit bar: capped at 100 and red once the allowance is used")
 wd, refs = resolve(tw, "costs-card-ai", out)
-check([i["resourceRefId"] for i in wd["items"]] == ["stat", "bar"], "the AI card shows the bar when there is an allowance")
-wd, refs = resolve(tw, "costs-card-ai", {**out, "allowanceUsd": None})
-check([i["resourceRefId"] for i in wd["items"]] == ["stat"], "and no bar without one")
+check([i["resourceRefId"] for i in wd["items"]] == ["stat", "bar"], "the AI card shows the bar when the credit is metered")
+# the credit stage in each state, through the filter, then the widgets
+CREDIT = {
+    "unmetered": {"credit": {"state": "unmetered"}},
+    "absent stage": {},
+    "suspended": {"credit": {"plan": "p1", "state": "suspended", "reason": "monthly_limit", "allowanceUsd": 4, "spentUsd": 4.5, "windowEnd": "2026-12-31T00:00:00Z"}},
+    "trial exhausted": {"credit": {"plan": "p0", "state": "suspended", "reason": "trial_exhausted", "allowanceUsd": 0, "spentUsd": 0}},
+    "error": {"credit": None, "creditError": "502"},
+    "unknown state": {"credit": {"state": "something-new", "allowanceUsd": 99, "spentUsd": 1}},
+}
+res = {k: jqf(cf, {**STAGES, **{kk: vv for kk, vv in v.items()}} if k != "absent stage" else {kk: vv for kk, vv in STAGES.items() if kk != "credit"}) for k, v in CREDIT.items()}
+check(all(res[k]["creditState"] == "unmetered" and res[k]["allowanceUsd"] is None and res[k]["creditUsed"] is None for k in ("unmetered", "absent stage", "unknown state")), "unmetered (or no entry, or a state the page does not know): no allowance is ever invented")
+check(res["error"]["creditState"] == "error" and res["error"]["allowanceUsd"] is None, "a failed credit read is 'error', never an allowance")
+check(res["suspended"]["creditState"] == "suspended" and res["suspended"]["creditReason"] == "monthly_limit" and res["suspended"]["allowanceUsd"] == 4 and res["suspended"]["creditUsed"] == 4.5, "suspended: the entry's numbers and reason")
+for k in ("unmetered", "absent stage", "error", "unknown state"):
+    wd, _ = resolve(tw, "costs-ai", res[k])
+    want = "USD - AI credit unavailable" if k == "error" else "USD - No AI credit limit"
+    check(wd["suffix"] == want and wd["value"] == 2.5, f"AI credit, {k}: {wd['suffix']} (the month's AI cost, no limit)")
+    wd, refs = resolve(tw, "costs-card-ai", res[k])
+    check([i["resourceRefId"] for i in wd["items"]] == ["stat"], f"AI credit, {k}: no bar")
+wd, _ = resolve(tw, "costs-ai", res["suspended"])
+check(wd["value"] == 4.5 and wd["suffix"] == "USD of 4 - suspended (monthly limit reached)", f"AI credit, suspended: shows its reason ({wd['suffix']})")
+wd, _ = resolve(tw, "costs-ai", res["trial exhausted"])
+check(wd["suffix"] == "USD of 0 - suspended (trial credit used up)", f"AI credit, trial exhausted ({wd['suffix']})")
+wd, _ = resolve(tw, "costs-ai-progress", res["suspended"])
+check(wd["percent"] == 100 and wd["status"] == "exception", "AI credit bar, suspended: full and red")
+wd, _ = resolve(tw, "costs-ai-progress", res["trial exhausted"])
+check(wd["percent"] == 100 and wd["status"] == "exception", "AI credit bar, a zero allowance suspended: full and red, no division by zero")
+wd, refs = resolve(tw, "costs-card-ai", res["suspended"])
+check([i["resourceRefId"] for i in wd["items"]] == ["stat", "bar"], "the AI card shows the bar when suspended")
 for state, data, label, color in (("fresh", out, "Up to date", "success"), ("stale", stale, "Out of date (unauthorized)", "warning"), ("unknown", nofeed, "No data reported yet", "gray")):
     wd, _ = resolve(tw, "costs-status", data)
     check(wd["label"] == label and wd["color"] == color, f"data status chip, {state}: {wd['label']} / {wd['color']}")

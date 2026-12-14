@@ -2,7 +2,7 @@
 The tenant "Costs" page for ONE tenant namespace, in two parts, each carried by its own GeneratingPolicy (so no policy expression grows past
 what the page policy of the Cost showback page already is):
   - showback.costs.tenantRESTActions: the two RESTActions that read showback for that tenant only (their paths are the ones the guard
-    policy admits, see _composition-paths.tpl), with __ALLOWANCE__ (the AI allowance in USD, or null);
+    policy admits, see _composition-paths.tpl); the AI credit is read at /call from GET /v1/credit, the credit state ConfigMap's one tenant entry;
   - showback.costs.tenantPage: the widgets, and the namespaced Role and RoleBinding that let the tenant's user read exactly those and the two
     RESTActions (never a ClusterRole).
 Placeholders: __NS__ (the namespace) and __USER__ (the tenant: the namespace label's value).
@@ -17,8 +17,9 @@ def pick($m): ($m | tostring | if test("^[0-9]{4}-(0[1-9]|1[0-2])$") then . else
 {{- end }}
 
 {{/*
-Output of the list view: month, composition (the page's selected one, "" = the list), allowanceUsd, total (USD), aiUsed (USD of the gateway
-LLM cost metric), status (fresh|stale|unknown) with the class of the first stale feed, and lines: one per composition (current and, when it
+Output of the list view: month, composition (the page's selected one, "" = the list), the AI credit (creditState: active | suspended | unmetered | error, with
+creditPlan, creditReason, allowanceUsd and creditUsed of the credit window, null unless the tenant is metered), total (USD), aiUsed (USD of the gateway
+LLM cost metric of the month), status (fresh|stale|unknown) with the class of the first stale feed, and lines: one per composition (current and, when it
 cost something, ended), then the tenant-wide Charges, the AI usage and what is attributed to no composition, so the lines add up to the total.
 */}}
 {{- define "showback.costs.filterCosts" -}}
@@ -31,6 +32,9 @@ pick(.month // "") as $m | ((.composition // "") | tostring) as $c
 | [ $rows[] | select(.blueprint == "_gateway" and .metric == "llm_cost_usd") ] as $ai
 | ($ai | map(.quantity // 0) | add // 0) as $aiUsed
 | ($ai | sumcost) as $aiCost
+| (.credit // {}) as $cr
+| (if (.creditError // null) != null then "error" else ((($cr.state // "unmetered") | tostring) | if . == "active" or . == "suspended" then . else "unmetered" end) end) as $cs
+| (if $cs == "active" or $cs == "suspended" then $cr else {} end) as $metered
 | ([ $rows[] | select(.metric == "charge") ] | sumcost) as $chargesAll
 | ([ $tagged[] | select(.metric == "charge") ] | sumcost) as $chargesTagged
 | ($tagged | group_by(.tagValue) | map(. as $g | $g[0].tagValue as $id | ($byid[$id] // {}) as $l | ($l.blueprint // $g[0].blueprint) as $b | { composition: $id, name: (($l.attributes // {}).name // $id), blueprint: $b, kind: (if ($platform | map(. == $b) | any) then "platform" else "composition" end), state: (if ($l.ended_at // null) != null then "ended" else "active" end), cost: ($g | sumcost) })) as $costed
@@ -41,7 +45,7 @@ pick(.month // "") as $m | ((.composition // "") | tostring) as $c
 | ($total - ($comps | map(.cost) | add // 0) - $wide - $aiCost) as $rest
 | [ (.feeds.items // [])[] ] as $feeds
 | [ $feeds[] | select(.stale) ] as $stale
-| { month: $m, composition: $c, allowanceUsd: __ALLOWANCE__, total: ($total | r4), aiUsed: ($aiUsed | r4),
+| { month: $m, composition: $c, creditState: $cs, creditPlan: ($metered.plan // ""), creditReason: ($metered.reason // ""), allowanceUsd: ($metered.allowanceUsd // null), creditUsed: ($metered.spentUsd // null), total: ($total | r4), aiUsed: ($aiUsed | r4),
     status: (if ($feeds | length) == 0 then "unknown" elif ($stale | length) > 0 then "stale" else "fresh" end),
     staleClass: ($stale[0].class // ""), staleFeeds: ($stale | map(.feed) | unique),
     lines: (($comps | map(. + { cost: (.cost | r4) }))
@@ -78,7 +82,7 @@ metadata:
     {{- include "showback.labels" $root | nindent 4 }}
 spec:
   api:
-    {{- range $n := list "rows" "byComposition" "compositions" "feeds" }}
+    {{- range $n := list "rows" "byComposition" "compositions" "feeds" "credit" }}
     - name: {{ ternary "showback" $n (eq $n "rows") }}
       verb: GET
       continueOnError: true

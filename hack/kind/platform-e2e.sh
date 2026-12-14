@@ -408,6 +408,12 @@ step "10. The composition-level portal pages (portal.composition) through the gu
 # No snowplow runs here (only its RESTAction CRD): what snowplow does at /call is done by hand, the same way, from pods in the network
 # position snowplow has. The path of a stage is the jq text of the RESTAction evaluated over the page's query extras; a credential-less
 # stage reads through showback-endpoint (no Authorization header), a platform one forwards the requester's JWT (exportJwt) through the same Endpoint.
+# The credit state, as the credit enforcer writes it (the contract: one key per tenant namespace, a JSON object as a string). Synthetic values.
+# alice is active; bob is suspended; the entry of alice carries a field this service does not know.
+k -n $NS create configmap llm-credit-state \
+  --from-literal=alice='{"plan":"standard","planSince":null,"owner":"alice","state":"active","since":"2026-12-01T00:00:00Z","windowStart":"2026-12-01T00:00:00Z","windowEnd":"2027-01-01T00:00:00Z","spentUsd":1.25,"allowanceUsd":10,"allowanceSource":"plan","checkedAt":"2026-12-14T10:00:00Z","futureField":"ignored"}' \
+  --from-literal=tenant-bob='{"plan":"trial","planSince":null,"owner":"bob","state":"suspended","reason":"trial_exhausted","since":"2026-12-02T00:00:00Z","windowStart":"2026-12-01T00:00:00Z","windowEnd":null,"spentUsd":3,"allowanceUsd":3,"allowanceSource":"plan","checkedAt":"2026-12-14T10:00:00Z"}' >/dev/null \
+  && pass "the credit state ConfigMap exists (a sample, in the enforcer's contract shape)" || fail "credit ConfigMap"
 for p in generatingpolicy/showback-tenant-costs generatingpolicy/showback-tenant-costs-page; do
   waitFor 180 sh -c "kubectl get $p -o jsonpath='{.status.conditionStatus.ready}' | grep -qx true" \
     && pass "$p ready" || fail "$p not ready: $(k get $p -o jsonpath='{.status.conditionStatus}')"
@@ -437,6 +443,13 @@ deny alice showback-tenant-costs "/v1/feeds?tenant=bob"
 deny alice showback-tenant-costs "/v1/feeds"
 deny alice showback-tenant-costs "/v1/feeds?tenant=alice&tenant=bob"
 deny alice showback-tenant-costs '/v1/showback?granularity=monthly'
+CREDIT_ALICE=$(grep '^/v1/credit' <<<"$COSTS_ALICE")
+expect "$CREDIT_ALICE" "/v1/credit?tenant=alice" "the credit path is pinned to alice, from the label"
+deny alice showback-tenant-costs "/v1/credit?tenant=bob"
+deny alice showback-tenant-costs "/v1/credit"
+deny alice showback-tenant-costs "/v1/credit?tenant=alice&tenant=bob"
+deny alice showback-tenant-composition "$CREDIT_ALICE"
+deny tenant-bob showback-tenant-costs "$CREDIT_ALICE"
 ROWS_ALICE=$(sed -n 1p <<<"$COSTS_ALICE")
 while IFS= read -r pth; do deny alice showback-tenant-costs "$(sed 's/tenant=alice/tenant=bob/' <<<"$pth")"; done <<<"$COSTS_ALICE"
 while IFS= read -r pth; do deny alice showback-tenant-composition "$(sed 's/tenant=alice/tenant=bob/' <<<"$pth")"; done <<<"$COMP_ALICE"
@@ -495,6 +508,28 @@ for pth in '/v1/showback?granularity=monthly' /v1/feeds /v1/pricelists '/v1/unat
   expect "${out##*$'\n'}" 401 "...401"
 done
 out=$(nocred $NS "$SNOW" -o /dev/null -w '%{http_code}' "$SBU/v1/showback?tenant=alice&tenant=bob"); expect "$out" 400 "two tenants: 400"
+
+# GET /v1/credit as the page's stage reaches it: the own tenant's entry, nobody else's; per tenant only.
+waitFor 60 sh -c "kubectl auth can-i get configmaps/llm-credit-state -n $NS --as system:serviceaccount:$NS:showback" && pass "showback's ServiceAccount may read the credit ConfigMap" || fail "no grant on the credit ConfigMap"
+expect "$(k auth can-i get configmaps -n $NS --as system:serviceaccount:$NS:showback 2>/dev/null)" no "...but not ConfigMaps in general (the grant is by name)"
+expect "$(k auth can-i get configmaps/other -n $NS --as system:serviceaccount:$NS:showback 2>/dev/null)" no "...nor another ConfigMap by name"
+CRALICE=$(render_path "$CREDIT_ALICE" "$EXTRAS")
+out=$(nocred $NS "$SNOW" "$SBU$CRALICE")
+expect "$(jq -r '[.state,.plan,.allowanceUsd,.spentUsd,.windowEnd,.checkedAt]|map(tostring)|join(",")' <<<"$out")" "active,standard,10,1.25,2027-01-01T00:00:00Z,2026-12-14T10:00:00Z" "the page's credit stage returns alice's own entry"
+expect "$(jq -r 'has("futureField") or has("owner") or has("allowanceSource")' <<<"$out")" false "...with the fields the contract of the answer names and no others"
+out=$(nocred $NS "$SNOW" "$SBU/v1/credit?tenant=tenant-bob")
+expect "$(jq -r '[.state,.reason,.plan,.windowEnd]|map(tostring)|join(",")' <<<"$out")" "suspended,trial_exhausted,trial,null" "a suspended entry carries its reason (read by the namespace name)"
+out=$(nocred $NS "$SNOW" "$SBU/v1/credit?tenant=bob"); expect "$(jq -r .state <<<"$out")" suspended "...and by the tenant label's value"
+out=$(nocred $NS "$SNOW" "$SBU/v1/credit?tenant=nobody"); expect "$out" '{"state":"unmetered"}' "a tenant with no entry is unmetered, no allowance"
+expect "$(nocred $NS "$SNOW" -o /dev/null -w '%{http_code}' "$SBU/v1/credit")" 400 "a credit read without a tenant is refused (per tenant only)"
+expect "$(nocred $NS "$SNOW" -o /dev/null -w '%{http_code}' "$SBU/v1/credit?tenant=alice&tenant=bob")" 400 "two tenants: 400"
+k -n $NS patch configmap llm-credit-state --type merge -p '{"data":{"alice":"{\"state\":\"active\",\"allowanceUsd\":\"SENTINEL\",\"spentUsd\":1"}}' >/dev/null
+bad=""; for _ in $(seq 1 12); do bad=$(nocred $NS "$SNOW" -w '\n%{http_code}' "$SBU/v1/credit?tenant=alice"); [ "${bad##*$'\n'}" = 502 ] && break; sleep 5; done
+expect "${bad##*$'\n'}" 502 "a malformed entry is 502"
+case "$bad" in *SENTINEL*|*allowance*) fail "the 502 leaks the entry: $bad";; *) pass "...with nothing of the entry in the answer";; esac
+k -n $NS delete configmap llm-credit-state >/dev/null
+gone=""; for _ in $(seq 1 12); do gone=$(nocred $NS "$SNOW" "$SBU/v1/credit?tenant=alice"); [ "$gone" = '{"state":"unmetered"}' ] && break; sleep 5; done
+expect "$gone" '{"state":"unmetered"}' "no credit ConfigMap at all: unmetered, not an error"
 
 # The platform RESTActions forward the requester's JWT: a pod standing in for snowplow sends one (signed with the test key above).
 b64u() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }

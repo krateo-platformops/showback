@@ -10,9 +10,8 @@ does), so a change to the page is made once:
   - showback-tenant-costs-page: the widgets, and the Role and RoleBinding of the tenant's user.
 Two policies, so that no expression grows past what the page policy of the Cost showback page already is.
 */}}
-{{- $ai := .Values.portal.composition.aiCredit }}
 {{- $root := . }}
-{{- range $p := list (dict "name" "showback-tenant-costs" "define" "showback.costs.tenantRESTActions" "title" "Tenant costs RESTActions" "what" "the two RESTActions that read showback for that tenant only" "allowance" true) (dict "name" "showback-tenant-costs-page" "define" "showback.costs.tenantPage" "title" "Tenant costs page" "what" "the Costs page widgets and a namespaced Role and RoleBinding for that tenant's user" "allowance" false) }}
+{{- range $p := list (dict "name" "showback-tenant-costs" "define" "showback.costs.tenantRESTActions" "title" "Tenant costs RESTActions" "what" "the two RESTActions that read showback for that tenant only") (dict "name" "showback-tenant-costs-page" "define" "showback.costs.tenantPage" "title" "Tenant costs page" "what" "the Costs page widgets and a namespaced Role and RoleBinding for that tenant's user") }}
 {{- $docs := list }}
 {{- range $d := regexSplit "\n---\n" (include $p.define (dict "ns" "__NS__" "user" "__USER__" "root" $root)) -1 }}
 {{- if trim $d }}{{ $docs = append $docs (fromYaml $d) }}{{ end }}
@@ -52,24 +51,13 @@ spec:
   variables:
     - name: tenant
       expression: 'string(object.metadata.labels["krateo.io/tenant-user"])'
-{{- if $p.allowance }}
-    # The AI allowance in USD: the plan of the namespace (annotation llm.krateo.io/plan, else the default plan) looked up in the chart's own
-    # table. Only a number from the table is ever spliced in, never the annotation; "null" when the plan has no entry.
-    - name: plan
-      expression: 'object.metadata.?annotations["llm.krateo.io/plan"].orValue({{ $ai.defaultPlan | quote }})'
-    - name: allowance
-      expression: >-
-        {{ $ai.allowances | default dict | toJson }}[?variables.plan].hasValue()
-        ? string({{ $ai.allowances | default dict | toJson }}[variables.plan])
-        : "null"
-{{- end }}
     # Injection-safe splice: __NS__ and __USER__ are replaced inside a JSON document. The namespace is a DNS label and the user comes
     # from a LABEL value (only [A-Za-z0-9._-], at most 63 characters), so neither can hold a quote, a backslash or a control character that
-    # would break the JSON or add a field{{ if $p.allowance }}; __ALLOWANCE__ is a number or null from the table above{{ end }}. NEVER switch the user's source to a
-    # free-text value such as an annotation.
+    # would break the JSON or add a field. NEVER switch the user's source to a free-text
+    # value such as an annotation.
     - name: objects
       expression: |-
-        json.unmarshal(r"""{{ $json }}""".replace("__NS__", string(object.metadata.name)).replace("__USER__", variables.tenant){{ if $p.allowance }}.replace("__ALLOWANCE__", variables.allowance){{ end }})
+        json.unmarshal(r"""{{ $json }}""".replace("__NS__", string(object.metadata.name)).replace("__USER__", variables.tenant))
   generate:
     - expression: generator.Apply(object.metadata.name, variables.objects)
 {{- end }}

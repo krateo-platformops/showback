@@ -6,6 +6,8 @@ templates:
   - templates/tenant-view-guard-policy.yaml
   - templates/kyverno-rbac.yaml
   - templates/portal/page-platform.yaml
+  - templates/portal/credit-rbac.yaml
+  - templates/deployment.yaml
 capabilities:
   apiVersions: [policies.kyverno.io/v1/GeneratingPolicy, policies.kyverno.io/v1/ValidatingPolicy]
 tests:
@@ -47,9 +49,14 @@ tests:
     template: templates/portal/costs-tenant-generating-policy.yaml
     asserts:
       - failedTemplate: {}
-  - it: a negative allowance is refused
-    set: {portal.enabled: true, tenantView.enabled: true, compositionShowback.enabled: true, portal.composition.enabled: true, portal.composition.aiCredit.allowances: {trial: -1}}
+  - it: the removed allowance table is refused, not silently ignored
+    set: {portal.enabled: true, tenantView.enabled: true, compositionShowback.enabled: true, portal.composition.enabled: true, portal.composition.aiCredit: {defaultPlan: trial, allowances: {trial: 5}}}
     template: templates/portal/costs-tenant-generating-policy.yaml
+    asserts:
+      - failedTemplate: {errorPattern: "aiCredit"}
+  - it: the credit ConfigMap must be named by a valid name and namespace
+    set: {portal.enabled: true, tenantView.enabled: true, compositionShowback.enabled: true, portal.composition.enabled: true, portal.composition.credit.configMap.namespace: "Not_A_Namespace"}
+    template: templates/portal/credit-rbac.yaml
     asserts:
       - failedTemplate: {}
   - it: the admin page root carries the nav annotations and the page set is in the showback namespace
@@ -141,10 +148,11 @@ tests:
     template: templates/portal/costs-tenant-generating-policy.yaml
     documentIndex: 0
     asserts:
-      - matchRegex: {path: 'spec.variables[3].expression', pattern: 'replace\("__NS__", string\(object.metadata.name\)\).replace\("__USER__", variables.tenant\).replace\("__ALLOWANCE__", variables.allowance\)'}
-      - matchRegex: {path: 'spec.variables[3].expression', pattern: '/v1/feeds\?tenant=__USER__'}
-      - matchRegex: {path: 'spec.variables[3].expression', pattern: '"kind":"RESTAction"'}
-      - notMatchRegex: {path: 'spec.variables[3].expression', pattern: '"kind":"Flex"|"kind":"Role"'}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: 'replace\("__NS__", string\(object.metadata.name\)\).replace\("__USER__", variables.tenant\)\)$'}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '/v1/credit\?tenant=__USER__'}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '/v1/feeds\?tenant=__USER__'}
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"kind":"RESTAction"'}
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: '"kind":"Flex"|"kind":"Role"'}
   - it: the page policy carries the widgets and the tenant's own Role and RoleBinding, never a ClusterRole
     set: *on
     template: templates/portal/costs-tenant-generating-policy.yaml
@@ -154,21 +162,52 @@ tests:
       - matchRegex: {path: 'spec.variables[1].expression', pattern: '"name":"showback-costs-reader","namespace":"__NS__"'}
       - matchRegex: {path: 'spec.variables[1].expression', pattern: '"kind":"RoleBinding".*"subjects":\[\{"apiGroup":"rbac.authorization.k8s.io","kind":"User","name":"__USER__"\}\]'}
       - notMatchRegex: {path: 'spec.variables[1].expression', pattern: 'ClusterRole|"kind":"RESTAction"'}
-  - it: the allowance comes from the chart's own table by plan, never from the annotation
-    set:
-      <<: *on
-      portal.composition.aiCredit: {defaultPlan: trial, allowances: {trial: 5, standard: 30.5}}
-    template: templates/portal/costs-tenant-generating-policy.yaml
-    documentIndex: 0
-    asserts:
-      - equal: {path: 'spec.variables[1].expression', value: 'object.metadata.?annotations["llm.krateo.io/plan"].orValue("trial")'}
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '\{"standard":30.5,"trial":5\}\[\?variables.plan\].hasValue\(\)'}
-  - it: with no allowances the allowance is null
+  - it: the policies keep no allowance table and read no plan annotation
     set: *on
     template: templates/portal/costs-tenant-generating-policy.yaml
-    documentIndex: 0
     asserts:
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '^\{\}\[\?variables.plan\].hasValue\(\)'}
+      - lengthEqual: {path: spec.variables, count: 2}
+        documentIndex: 0
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: 'ALLOWANCE|llm.krateo.io/plan'}
+        documentIndex: 0
+      - equal: {path: 'spec.variables[0].name', value: tenant}
+        documentIndex: 0
+  - it: showback's ServiceAccount may get, list and watch the one credit ConfigMap by name, in its namespace, and nothing else
+    set: *on
+    template: templates/portal/credit-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: Role}
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 0
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [configmaps], resourceNames: [llm-credit-state], verbs: [get, list, watch]}]}
+        documentIndex: 0
+      - equal: {path: subjects, value: [{kind: ServiceAccount, name: t-showback, namespace: krateo-system}]}
+        documentIndex: 1
+  - it: the credit ConfigMap's name and namespace are chart values
+    set:
+      <<: *on
+      portal.composition.credit: {configMap: {name: my-credit, namespace: other-ns}, cacheTTL: 30s}
+    asserts:
+      - equal: {path: 'rules[0].resourceNames', value: [my-credit]}
+        template: templates/portal/credit-rbac.yaml
+        documentIndex: 0
+      - equal: {path: metadata.namespace, value: other-ns}
+        template: templates/portal/credit-rbac.yaml
+        documentIndex: 1
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="CREDIT_STATE_NAME")].value', value: my-credit}
+        template: templates/deployment.yaml
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="CREDIT_STATE_NAMESPACE")].value', value: other-ns}
+        template: templates/deployment.yaml
+      - equal: {path: 'spec.template.spec.containers[0].env[?(@.name=="CREDIT_STATE_CACHE_TTL")].value', value: 30s}
+        template: templates/deployment.yaml
+  - it: with the pages off there is no credit grant and no credit setting
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/portal/credit-rbac.yaml
+      - notExists: {path: 'spec.template.spec.containers[0].env[?(@.name=="CREDIT_STATE_NAME")]'}
+        template: templates/deployment.yaml
   - it: the guard admits the two generated RESTActions, each only against its own pinned paths
     set:
       <<: *on
@@ -177,6 +216,8 @@ tests:
       - equal: {path: 'spec.variables[3].name', value: costsPaths}
       - equal: {path: 'spec.variables[4].name', value: compositionPaths}
       - matchRegex: {path: 'spec.variables[3].expression', pattern: "'/v1/feeds\\?tenant=__TENANT__'"}
+      - matchRegex: {path: 'spec.variables[3].expression', pattern: "'/v1/credit\\?tenant=__TENANT__'"}
+      - notMatchRegex: {path: 'spec.variables[4].expression', pattern: "/v1/credit"}
       - matchRegex: {path: 'spec.variables[3].expression', pattern: "\\.map\\(p, p\\.replace\\('__TENANT__', variables\\.tenant\\)\\)$"}
       - matchRegex: {path: 'spec.variables[4].expression', pattern: "/v1/composition-items\\?tenant=__TENANT__&composition_id="}
       - notMatchRegex: {path: 'spec.variables[4].expression', pattern: "/v1/feeds"}
