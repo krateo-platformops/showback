@@ -447,7 +447,7 @@
           "properties": {
             "jwksUrl": {
               "type": "string",
-              "pattern": "^(https?://.+)?$"
+              "pattern": "^(https://.+|[hH][tT][tT][pP]://[^/?#@:]+\\.[sS][vV][cC]([.][cC][lL][uU][sS][tT][eE][rR][.][lL][oO][cC][aA][lL])?(:[0-9]+)?([/?#].*)?)?$"
             },
             "publicKey": {
               "type": "string"

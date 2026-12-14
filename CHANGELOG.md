@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### BREAKING (JWKS URL scheme)
+
+- `auth.jwt.jwksUrl` / `AUTH_JWT_JWKS_URL`: `http://` is accepted only for a cluster-local Service host (hostname ending in `.svc` or
+  `.svc.cluster.local`, case-insensitive, any port); every other host needs `https://`. Enforced by the chart (schema pattern and a render-time
+  failure with a clear message) and by the service, which refuses to start. A JWKS served over http from a non-Service host must move to https.
+
 ### BREAKING (reads across tenants need an admin's JWT)
 
 - A read that names no tenant now needs the signed-in user's JWT (issued by the platform's authn, forwarded by snowplow on an `exportJwt` stage),

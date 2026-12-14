@@ -248,7 +248,7 @@ func TestNewJWTVerifierValidates(t *testing.T) {
 }
 
 func jwksServer(t *testing.T, keys map[string]*rsa.PrivateKey, hits *atomic.Int64, fail *atomic.Bool) *httptest.Server {
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		if fail.Load() {
 			http.Error(w, "down", 503)
@@ -274,7 +274,7 @@ func TestJWKS(t *testing.T) {
 	srv := jwksServer(t, keys, &hits, &down)
 	defer srv.Close()
 	clock := now0
-	v, err := NewJWTVerifier(JWTConfig{JWKSURL: srv.URL, Issuer: "https://issuer.test", Audience: "showback", GroupsClaim: "groups", Now: func() time.Time { return clock }})
+	v, err := NewJWTVerifier(JWTConfig{JWKSURL: srv.URL, HTTP: srv.Client(), Issuer: "https://issuer.test", Audience: "showback", GroupsClaim: "groups", Now: func() time.Time { return clock }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,10 +320,56 @@ func TestJWKSUnreachableAtStart(t *testing.T) {
 	down.Store(true)
 	srv := jwksServer(t, map[string]*rsa.PrivateKey{}, &hits, &down)
 	defer srv.Close()
-	v, _ := NewJWTVerifier(JWTConfig{JWKSURL: srv.URL, Issuer: "https://issuer.test", Audience: "showback", GroupsClaim: "groups", Now: func() time.Time { return now0 }})
+	v, _ := NewJWTVerifier(JWTConfig{JWKSURL: srv.URL, HTTP: srv.Client(), Issuer: "https://issuer.test", Audience: "showback", GroupsClaim: "groups", Now: func() time.Time { return now0 }})
 	a, _ := New(ModeOff, "x", nil, nil, 0)
 	a.SetAdminJWT(v, []string{"platform-admins"})
 	if _, err := a.VerifyAdmin(context.Background(), mint(t, testKey(t), "k", "RS256", good(nil))); !errors.Is(err, ErrInvalidJWT) {
 		t.Fatalf("no key set: %v", err)
+	}
+}
+
+// http is for cluster-local Service DNS only; everything else needs https. Empty is not this function's business (JWT off).
+func TestValidateJWKSURL(t *testing.T) {
+	for _, u := range []string{
+		"http://authn.krateo-system.svc:8082/.well-known/jwks.json",
+		"http://authn.krateo-system.svc/jwks",
+		"http://authn.krateo-system.svc.cluster.local:8082/jwks",
+		"http://AUTHN.Krateo-System.SVC.Cluster.Local/jwks",
+		"https://issuer.example.com/jwks",
+		"https://authn.krateo-system.svc/jwks",
+		"https://127.0.0.1:8443/jwks",
+	} {
+		if err := ValidateJWKSURL(u); err != nil {
+			t.Errorf("%s: refused: %v", u, err)
+		}
+	}
+	for _, u := range []string{
+		"http://issuer.example.com/jwks",
+		"http://127.0.0.1:8080/jwks",
+		"http://localhost/jwks",
+		"http://evil.svc.example.com/jwks",
+		"http://svc.cluster.local.evil.com/jwks",
+		"http://evil.com/x.svc",
+		"http://evil.com/?h=a.svc",
+		"http://a.svc@evil.com/jwks",
+		"http://evil.com:80#a.svc",
+		"http://.svc/jwks",
+		"http://svc/jwks",
+		"http://authn.svc.local/jwks",
+		"ftp://authn.svc/jwks",
+		"authn.svc/jwks",
+	} {
+		if err := ValidateJWKSURL(u); err == nil {
+			t.Errorf("%s: accepted", u)
+		}
+	}
+	// the verifier enforces it at construction (the service refuses to start), and an empty URL with a key is JWT as before
+	base := JWTConfig{Issuer: "i", GroupsClaim: "groups"}
+	for u, want := range map[string]bool{"http://authn.ns.svc/jwks": true, "http://authn.ns.svc.cluster.local:80/jwks": true, "https://x.test/jwks": true, "http://x.test/jwks": false, "http://evil.svc.example.com/jwks": false} {
+		c := base
+		c.JWKSURL = u
+		if _, err := NewJWTVerifier(c); (err == nil) != want {
+			t.Errorf("NewJWTVerifier(%s): err=%v, want accepted=%v", u, err, want)
+		}
 	}
 }

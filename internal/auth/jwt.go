@@ -13,6 +13,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -77,8 +78,10 @@ func NewJWTVerifier(cfg JWTConfig) (*JWTVerifier, error) {
 	case cfg.GroupsClaim == "":
 		return nil, errors.New("jwt: the groups claim name is required")
 	}
-	if cfg.JWKSURL != "" && !strings.HasPrefix(cfg.JWKSURL, "https://") && !strings.HasPrefix(cfg.JWKSURL, "http://") {
-		return nil, errors.New("jwt: the JWKS URL must be http(s)")
+	if cfg.JWKSURL != "" {
+		if err := ValidateJWKSURL(cfg.JWKSURL); err != nil {
+			return nil, err
+		}
 	}
 	if len(cfg.Algs) == 0 {
 		cfg.Algs = []string{"RS256"}
@@ -111,6 +114,29 @@ func NewJWTVerifier(cfg JWTConfig) (*JWTVerifier, error) {
 		v.static = map[string]*rsa.PublicKey{"": k}
 	}
 	return v, nil
+}
+
+// ValidateJWKSURL accepts an https URL for any host, and an http URL only when its host is cluster-local Service DNS: the hostname (port
+// excluded, compared case-insensitively) ends in ".svc" or ".svc.cluster.local" with a non-empty name before it. A host that merely contains
+// ".svc" (evil.svc.example.com) is not cluster-local. Key material fetched over plain http from anywhere else could be forged on the path.
+func ValidateJWKSURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return errors.New("jwt: the JWKS URL is not a valid URL")
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		h := strings.ToLower(u.Hostname())
+		for _, suffix := range []string{".svc.cluster.local", ".svc"} {
+			if strings.HasSuffix(h, suffix) && len(h) > len(suffix) {
+				return nil
+			}
+		}
+		return errors.New("jwt: the JWKS URL must be https, or http only for a cluster-local Service host (ending in .svc or .svc.cluster.local)")
+	}
+	return errors.New("jwt: the JWKS URL must be https, or http for a cluster-local Service host (ending in .svc or .svc.cluster.local)")
 }
 
 func parsePEMKey(s string) (*rsa.PublicKey, error) {
