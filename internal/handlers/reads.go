@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/krateo-platformops/showback/internal/auth"
@@ -64,28 +63,20 @@ func (h *handler) crossTenantRead(w http.ResponseWriter, r *http.Request) bool {
 		writeErr(w, http.StatusUnauthorized, errors.New("a read across tenants needs the signed-in admin's token (an Authorization Bearer header); to read without one, name exactly one tenant with tenant=NAME"))
 		return false
 	}
-	user, err := h.auth.VerifyAdmin(r.Context(), token)
+	_, err := h.auth.VerifyAdmin(r.Context(), token)
 	switch {
 	case err == nil:
 		return true
 	case errors.Is(err, auth.ErrForbidden):
-		h.log.Warn("cross-tenant read denied", slog.String("subject", user), slog.String("path", r.URL.Path))
+		// Nothing derived from the token is logged (not even the subject): the path and the verdict are enough to audit.
+		h.log.Warn("cross-tenant read denied: not an admin", slog.String("path", r.URL.Path))
 		writeErr(w, http.StatusForbidden, errors.New("a read across tenants is for platform admins"))
 	default:
-		h.log.Warn("cross-tenant read: token refused", slog.String("path", r.URL.Path), slog.String("reason", refusalReason(err)))
+		h.log.Warn("cross-tenant read: token refused", slog.String("path", r.URL.Path))
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		writeErr(w, http.StatusUnauthorized, errors.New("invalid token"))
 	}
 	return false
-}
-
-// refusalReason is the short reason of a verification failure (it never contains token material).
-func refusalReason(err error) string {
-	s := err.Error()
-	if i := strings.Index(s, ": "); i >= 0 {
-		return s[i+2:]
-	}
-	return "invalid"
 }
 
 // only refuses any query parameter outside the allowed ones.
