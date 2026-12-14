@@ -142,9 +142,9 @@ jobs:
           helm template t $c -n krateo-system "${base[@]}" > "$RUNNER_TEMP/pages-off.yaml"
           if grep -qE 'showback-tenant-costs|page-showback-admin' "$RUNNER_TEMP/pages-off.yaml"; then echo "::error::the composition pages rendered by default"; exit 1; fi
           out=$(helm template t $c -n krateo-system "${base[@]}" --set portal.composition.enabled=true)
-          echo "$out" | grep -q 'name: showback-tenant-costs'
-          echo "$out" | grep -q 'name: page-showback-admin'
-          echo "$out" | grep -q 'showback-tenant-composition'
+          grep -q 'name: showback-tenant-costs' <<<"$out"
+          grep -q 'name: page-showback-admin' <<<"$out"
+          grep -q 'showback-tenant-composition' <<<"$out"
           for bad in 'portal.composition.bogus=1' 'portal.composition.aiCredit.allowances.trial=-1' 'portal.composition.nav.tenant.path=Costs'; do
             if helm template t $c -n krateo-system "${base[@]}" --set portal.composition.enabled=true --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
           done
