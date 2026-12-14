@@ -15,6 +15,11 @@
 # exactly: its reader is allowed its metric, denied another, 401 without a token; a re-sent
 # window counts once and unpriced usage counts.
 #
+# Reads across tenants (no tenant named: /v1/showback, /v1/pricelists, /v1/feeds, /v1/unattributed) need a token whose
+# user is a reader of every metric: 401 without one, 403 for a metric-limited reader, a writer or a stranger, 200 for the
+# chart's portal reader, whose credential is a service-account-token Secret mounted into a pod (never read here). A read
+# that names exactly one tenant needs no token; two tenants are a 400.
+#
 # Proves: no token / garbage / a token for another audience -> 401; a mapped ServiceAccount
 # writes its own source (202, rows land) and not another (403, nothing stored), also for a
 # mixed batch and for a record without a source; an unmapped ServiceAccount -> 403; admin
@@ -101,19 +106,24 @@ spec:
   selector: {app: clickhouse}
   ports: [{port: 9000}]
 YAML
-for sa in collector intruder ops reaper; do k -n $NS create sa $sa >/dev/null; done
+for sa in collector intruder ops reaper analyst; do k -n $NS create sa $sa >/dev/null; done
 P="system:serviceaccount:$NS"
 WRITERS='[{"user":"'$P':collector","sources":["cmp-usage-collector"]},{"user":"'$P':ops","admin":true}]'
-READERS='[{"user":"'$P':reaper","metrics":["llm_cost_usd"]}]'
+READERS='[{"user":"'$P':reaper","metrics":["llm_cost_usd"]},{"user":"'$P':analyst","metrics":["*"]}]'
 CHART=$(mktemp -d)
 cp -r "$ROOT/helm/showback" "$CHART/" && sed -i.bak 's/CHART_VERSION/0.0.0-e2e/g' "$CHART/showback/Chart.yaml" "$CHART/showback/values.yaml"
-render() { helm template sb "$CHART/showback" -n $NS --set clickhouse.address=clickhouse.$NS.svc:9000 --set-json "auth.writers=$WRITERS" --set-json "auth.readers=$READERS" \
+# tenantView on: the chart then lists its portal reader (every metric) and accepts its ServiceAccount token; only the Deployment env and the
+# reader Secret are applied from this render. The showback namespace is created here.
+KV=(--api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy --set tenantView.enabled=true)
+render() { helm template sb "$CHART/showback" -n $NS "${KV[@]}" --set clickhouse.address=clickhouse.$NS.svc:9000 --set-json "auth.writers=$WRITERS" --set-json "auth.readers=$READERS" \
   --set clickhouse.username=showback_app --set clickhouse.password="$APP_PW" "$@"; }
 render --show-only templates/serviceaccount.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/auth-delegator.yaml | k apply -f - >/dev/null && pass "chart's ServiceAccount + auth-delegator binding applied"
 render --show-only templates/secret.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/deployment.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/service.yaml | k -n $NS apply -f - >/dev/null
+k create ns krateo-showback >/dev/null
+render --show-only templates/tenant-view-reader-endpoint.yaml | k apply -f - >/dev/null && pass "chart's portal reader ServiceAccount + service-account-token Secret applied"
 k -n $NS patch deploy sb-showback --type=json -p '[
  {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"busybox:1.37"},
  {"op":"add","path":"/spec/template/spec/containers/0/command","value":["/opt/showback/showback"]},
@@ -220,9 +230,57 @@ want "no token on the sum"              "$(get reaper "$SUMQ" | tail -1)" 401
 want "a writer is not a reader"         "$(get collector "$SUMQ" $TOK | tail -1)" 403
 want "invalid range is 400"             "$(get reaper "$URL/v1/usage/sum?tenant=sumt&metric=llm_cost_usd&from=$D2&to=$H1" $TOK | tail -1)" 400
 
-step "6. reads are unchanged"
-want "GET /v1/showback without a token" "$(k -n $NS exec collector -- curl -s -o /dev/null -w '%{http_code}' "$URL/v1/showback")" 200
-want "GET /v1/pricelists without a token" "$(k -n $NS exec collector -- curl -s -o /dev/null -w '%{http_code}' "$URL/v1/pricelists")" 200
+step "6. reads: one tenant needs no token, a read across tenants needs a reader of every metric"
+PR=system:serviceaccount:krateo-showback:sb-showback-portal-reader
+k -n $NS get deploy sb-showback -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="AUTH_READERS")].value}' | grep -q "$PR" && pass "the chart lists the portal reader in AUTH_READERS (metrics *)" || fail "AUTH_READERS lacks the portal reader"
+# The portal reader's pod mounts the Secret the control plane fills in: the token is used by curl inside the pod and never printed.
+k -n krateo-showback apply -f - >/dev/null <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata: {name: portal}
+spec:
+  containers:
+    - name: c
+      image: curlimages/curl:8.11.1
+      command: ["sleep", "3600"]
+      volumeMounts: [{name: rd, mountPath: /var/run/reader, readOnly: true}]
+  volumes:
+    - name: rd
+      secret: {secretName: showback-endpoint-reader}
+YAML
+k -n krateo-showback wait --for=condition=Ready pod/portal --timeout=300s >/dev/null || fail "pod portal"
+for _ in $(seq 1 60); do k -n krateo-showback exec portal -- test -s /var/run/reader/token 2>/dev/null && break; sleep 2; done
+k -n krateo-showback exec portal -- test -s /var/run/reader/token && pass "the control plane filled the token into the Secret" || fail "no token in the reader Secret"
+RTOK=/var/run/reader/token
+rget() { # rget <token-file|none> <path>: body and status on the last line, from the portal pod
+  local hdr=""; [ "$1" != none ] && hdr='-H "Authorization: Bearer $(cat '$1')"'
+  k -n krateo-showback exec portal -- sh -c "curl -s -w '\n%{http_code}' $hdr '$URL$2'"; }
+RNG="from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z"
+for path in /v1/showback "/v1/showback?granularity=monthly" /v1/pricelists /v1/feeds "/v1/unattributed?$RNG" "/v1/showback?tenant="; do
+  out=$(rget none "$path"); code=${out##*$'\n'}
+  want "no token across tenants: $path" "$code" 401
+  case "$out" in *"name exactly one tenant"*) pass "...the 401 says how to read without a token";; *) fail "401 body: $out";; esac
+  want "valid token of a metric-limited reader: $path" "$(get reaper "$URL$path" $TOK | tail -1)" 403
+  want "valid token of a writer: $path"        "$(get collector "$URL$path" $TOK | tail -1)" 403
+  want "valid token of a stranger: $path"      "$(get intruder "$URL$path" $TOK | tail -1)" 403
+  want "garbage token: $path"                  "$(k -n $NS exec reaper -- sh -c "curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer nope' '$URL$path'")" 401
+  want "an all-metrics reader (projected token): $path" "$(get analyst "$URL$path" $TOK | tail -1)" 200
+  want "the portal reader (Secret token): $path" "$(rget $RTOK "$path" | tail -1)" 200
+done
+for path in "/v1/showback?tenant=acme" "/v1/showback?tenant=acme&tagKey=composition_id" "/v1/feeds?tenant=acme" "/v1/unattributed?tenant=acme&$RNG" "/v1/resources?tenant=acme&type=composition" "/v1/resources?tenant=acme&composition_id=c1" "/v1/composition-items?tenant=acme&composition_id=c1&from=2026-01-01&to=2026-02-01"; do
+  want "one tenant, no token: $path" "$(rget none "$path" | tail -1)" 200
+done
+for path in "/v1/showback?tenant=acme&tenant=globex" "/v1/feeds?tenant=acme&tenant=globex" "/v1/unattributed?tenant=acme&tenant=globex&$RNG"; do
+  want "two tenants, no token: $path" "$(rget none "$path" | tail -1)" 400
+  want "two tenants, even for the portal reader: $path" "$(rget $RTOK "$path" | tail -1)" 400
+done
+case "$(rget none "/v1/feeds?tenant=acme")" in *'"items":[]'*) pass "an empty feed list is an empty list";; *) fail "feeds body";; esac
+# Planted controls: the portal reader's long-lived token is the API-server audience, accepted for that ONE user and nothing else.
+want "the portal token is not a writer"   "$(k -n krateo-showback exec -i portal -- sh -c "curl -s -o /dev/null -w '%{http_code}' -X POST -H \"Authorization: Bearer \$(cat $RTOK)\" -H 'Content-Type: application/json' --data-binary @- '$URL/v1/usage'" <<<"[$(rec pr1 cmp-usage-collector)]")" 403
+want "the portal reader may sum any metric (it lists *)" "$(rget $RTOK "/v1/usage/sum?tenant=sumt&metric=tokens&from=$H1&to=$D2" | tail -1)" 200
+want "another ServiceAccount's API-audience token is refused (401)" "$(k -n $NS exec intruder -- sh -c "curl -s -o /dev/null -w '%{http_code}' -H \"Authorization: Bearer \$(cat $SATOK)\" '$URL/v1/showback'")" 401
+want "the open ledger read is still the ledger reader's" "$(rget $RTOK "/v1/resources?tenant=acme&open=true" | tail -1)" 403
+want "GET /healthz without a token" "$(k -n $NS exec collector -- curl -s -o /dev/null -w '%{http_code}' "$URL/healthz")" 200
 
 step "7. the token never reaches the logs"
 if k -n $NS logs deploy/sb-showback | grep -q 'eyJ'; then fail "a JWT-shaped string is in the showback log"; else pass "no token in the showback log"; fi

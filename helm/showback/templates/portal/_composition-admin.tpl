@@ -39,7 +39,7 @@ spec:
       continueOnError: true
       errorKey: overviewError
       endpointRef:
-        name: showback-endpoint
+        name: showback-endpoint-reader
         namespace: {{ $ns }}
       path: >-
         ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/showback?granularity=monthly&from=" + $r[0] + "&to=" + $r[1] }
@@ -48,7 +48,7 @@ spec:
       continueOnError: true
       errorKey: feedsError
       endpointRef:
-        name: showback-endpoint
+        name: showback-endpoint-reader
         namespace: {{ $ns }}
       path: /v1/feeds
     - name: unattributed
@@ -56,7 +56,7 @@ spec:
       continueOnError: true
       errorKey: unattributedError
       endpointRef:
-        name: showback-endpoint
+        name: showback-endpoint-reader
         namespace: {{ $ns }}
       path: >-
         ${ "/v1/unattributed?from=" + ((now - 86400) | strftime("%Y-%m-%dT%H:%M:%SZ")) + "&to=" + (now | strftime("%Y-%m-%dT%H:%M:%SZ")) }

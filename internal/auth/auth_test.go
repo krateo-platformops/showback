@@ -182,3 +182,62 @@ func TestReservedSourcesCannotBeGranted(t *testing.T) {
 		t.Errorf("an ordinary list: %v", err)
 	}
 }
+
+// audReviewer accepts a token only for the audience it was minted for ("" = the API server's own).
+type audReviewer map[string]struct{ aud, user string }
+
+func (r audReviewer) Review(_ context.Context, token, audience string) (string, error) {
+	if t, ok := r[token]; ok && t.aud == audience {
+		return t.user, nil
+	}
+	return "", ErrUnauthenticated
+}
+
+// The portal reader's long-lived ServiceAccount token (audience: the API server) is accepted for the listed user only; every other
+// token of that audience, a token for nothing, and a listed user's token for showback itself keep working as before.
+func TestAPIAudienceUsers(t *testing.T) {
+	rv := audReviewer{
+		"projected": {"showback", "writer"},
+		"portal":    {"", "portal"},
+		"stranger":  {"", "stranger"},
+	}
+	a, err := New(ModeEnforce, "showback", rv, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := a.Authenticate(ctx, "portal"); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("PLANTED CONTROL: with nobody listed, an API-audience token is refused: %v", err)
+	}
+	a.SetAPIAudienceUsers([]string{"portal"})
+	if u, err := a.Authenticate(ctx, "portal"); err != nil || u != "portal" {
+		t.Fatalf("the listed user: %q %v", u, err)
+	}
+	if _, err := a.Authenticate(ctx, "stranger"); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("an unlisted ServiceAccount token of the same audience: %v", err)
+	}
+	if _, err := a.Authenticate(ctx, "nothing"); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatalf("garbage: %v", err)
+	}
+	if u, err := a.Authenticate(ctx, "projected"); err != nil || u != "writer" {
+		t.Fatalf("a projected token is unaffected: %q %v", u, err)
+	}
+	// An outage is still an outage, never a verdict.
+	a2, _ := New(ModeEnforce, "showback", &fakeReviewer{err: ErrUnavailable}, nil, 0)
+	a2.SetAPIAudienceUsers([]string{"portal"})
+	if _, err := a2.Authenticate(ctx, "portal"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("outage: %v", err)
+	}
+}
+
+func TestCanReadAll(t *testing.T) {
+	a, _ := New(ModeOff, "showback", nil, nil, 0)
+	if err := a.SetReaders([]Reader{{User: "all", Metrics: []string{"*"}}, {User: "one", Metrics: []string{"llm_cost_usd"}}, {User: "both", Metrics: []string{"llm_cost_usd", "*"}}}); err != nil {
+		t.Fatal(err)
+	}
+	for u, want := range map[string]bool{"all": true, "both": true, "one": false, "nobody": false} {
+		if a.CanReadAll(u) != want {
+			t.Errorf("CanReadAll(%s) = %v", u, !want)
+		}
+	}
+}

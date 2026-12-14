@@ -1,6 +1,9 @@
 # Sample snowplow RESTAction reading monthly showback from the engine.
 # Widgets (tables/charts) can bind to the `items` array it returns.
 #
+# This reads across tenants (no tenant in the path), which showback answers only for a reader of every metric: the Endpoint must carry
+# that reader's token (see the README, "Read authorization"). To read without a token, name exactly one tenant: tenant=<name>.
+#
 # Per-tag semantics: every tag_key is a COMPLETE partitioning of total spend —
 # a usage record with N tag keys appears once under each of its N keys, so
 # summing rows across DIFFERENT tagKey values multiplies cost by N.

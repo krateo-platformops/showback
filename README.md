@@ -70,15 +70,15 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 |---|---|---|
 | `POST` | `/v1/usage` | Ingest UsageRecords (object or array). Idempotent: `recordId` defaults to a deterministic hash of the usage window **and its source** (`source`, org, tenant, blueprint, resource, metric, window start), so two sources never collide on one window. |
 | `POST` | `/v1/pricelists` | Upsert price periods; closes overlapping open periods, reloads the dictionary. |
-| `GET` | `/v1/pricelists` | List price periods. |
-| `GET` | `/v1/showback` | Query rollups. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). |
+| `GET` | `/v1/pricelists` | List price periods. Needs a reader token (see [Read authorization](#read-authorization-breaking-since-the-composition-level-pages)). |
+| `GET` | `/v1/showback` | Query rollups; name one `tenant` or send a reader token. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). |
 | `POST` | `/v1/admin/rerate` | Recompute a window (`from`, `to` required). |
 | `POST` | `/v1/admin/remeter` | Re-derive the ledger windows of a range (`from`, `to` required), then re-rate it. Admin writers only. See [Derivation](#derivation-and-the-checker). |
 | `POST` | `/v1/resources` | Post resource-ledger revisions (`{"revisions": [...]}`), source `ledger-reader`. See [Composition-level showback](#composition-level-showback). |
 | `GET` | `/v1/resources?tenant=<t>&open=true` | The open ledger rows of a tenant (`{"items": [...]}`), readable by the `ledger-reader` writer. |
-| `GET` | `/v1/resources?tenant=<t>&composition_id=<id>` | Page read: one composition's own resource and every resource it owns, current **and ended** (newest revision of each). `type=composition` instead of `composition_id` lists the tenant's compositions. `tenant` is required, once. No token (see below). |
+| `GET` | `/v1/resources?tenant=<t>&composition_id=<id>` | Page read: one composition's own resource and every resource it owns, current **and ended** (newest revision of each). `type=composition` instead of `composition_id` lists the tenant's compositions. `tenant` is required, once. No token, `tenant` required (see Read authorization). |
 | `GET` | `/v1/composition-items?tenant=<t>&composition_id=<id>&from&to` | Page read: what one composition amounted to over `[from, to)` (RFC3339 or `YYYY-MM-DD`, at most 400 days): per `(metric, class)` the quantity, `unitPrice`, `cost` and a `status` (`priced`, `unpriced` with `cost: null`, or `showback_only`). Read from the deduplicated rated records. |
-| `GET` | `/v1/feeds[?tenant=<t>]` | Page read: the freshness of every feed of the tenant (every tenant when none is named): `stale`, the failure `class` (`unreachable`, `unauthorized`, `forbidden_kind`, `no_credential`, `never_observed` or `silent`), `lastObservedAt`, `ageSeconds`, `limitSeconds`. Judged by the checker's limits (`CHECKER_STALE_*`, `CHECKER_NEVER_AFTER`), so the page and the alert agree. |
+| `GET` | `/v1/feeds[?tenant=<t>]` | Page read: the freshness of every feed of the tenant (every tenant when none is named, with a reader token): `stale`, the failure `class` (`unreachable`, `unauthorized`, `forbidden_kind`, `no_credential`, `never_observed` or `silent`), `lastObservedAt`, `ageSeconds`, `limitSeconds`. Judged by the checker's limits (`CHECKER_STALE_*`, `CHECKER_NEVER_AFTER`), so the page and the alert agree. |
 | `GET` | `/v1/unattributed?from&to[&tenant=<t>]` | Page read: the lines of the unattributed view over the closed windows of `[from, to)` (RFC3339, at most 7 days) where what a feed observed and what was attributed differ by more than float noise. |
 | `POST` | `/v1/observed` | Post observed denominators (`{"rows": [...]}`), source `ledger-reader`. |
 | `POST` | `/v1/heartbeat` | Report a feed's state for a tenant, source `ledger-reader`; only `ok` advances the watermark. |
@@ -89,19 +89,34 @@ Snowplow widgets consume `GET /v1/showback` through a `RESTAction`
 
 Write endpoints (`POST /v1/usage`, `POST /v1/pricelists`, `POST /v1/admin/rerate`, `POST /v1/resources`, `POST /v1/observed`, `POST /v1/heartbeat`, and the read `GET /v1/resources`) require a
 ServiceAccount token and a matching writer entry: see [Write authorization](#write-authorization).
-Read endpoints (`GET /v1/showback`, `GET /v1/pricelists`) have no authentication yet, and the
-engine filters only by the parameters a query names. Whoever
-can reach the API, or call a RESTAction pointing at it, sees what that query returns: pin
-`tenant` (and `org`) in the RESTAction for each audience, and restrict who can reach the
-Service.
+### Read authorization (breaking since the composition-level pages)
 
-The page reads (`GET /v1/feeds`, `GET /v1/unattributed`, `GET /v1/composition-items` and the composition modes of `GET /v1/resources`) follow the
-same model as `GET /v1/showback`: no token, strict parameters (nothing unknown, each given once, so a second `tenant` can never be smuggled in
-behind the pinned one), and isolation by who can reach them. A tenant's page reaches them only through a RESTAction in its own namespace
-that the guard policy pins to its tenant ([The composition-level pages](#the-composition-level-pages-portalcomposition)); only a RESTAction
-in the showback namespace (platform admins) leaves the tenant out of `/v1/feeds` and `/v1/unattributed`. `GET /v1/resources?...&open=true`
-stays the `ledger-reader` writer's alone, and `GET /v1/usage/sum` stays authenticated and unchanged. Use `networkPolicy.ingress` to restrict who
-can open a connection.
+A read that names **exactly one tenant** (`tenant=<name>`, given once) needs no token, as before: the guard policy pins a tenant's own RESTAction to
+its tenant, and `networkPolicy.ingress` restricts who can open a connection. A read that names **no tenant** (`tenant` absent or empty) reads every
+tenant, and now needs a token (`Authorization: Bearer <ServiceAccount token>`, audience `showback`) whose user is a **reader of every metric**, an
+`auth.readers` entry with `metrics: ["*"]`. This covers `GET /v1/showback`, `GET /v1/feeds`, `GET /v1/unattributed` and `GET /v1/pricelists` (the
+price list belongs to no tenant, so it is always a read across tenants). Without a token the answer is `401` and says how to read without one;
+with a valid token of a user that is not such a reader (a metric-limited reader, a writer, anyone else) it is `403`; `tenant` given twice is `400`,
+with or without a token. `GET /v1/composition-items` and the composition modes of `GET /v1/resources` always require `tenant`;
+`GET /v1/resources?...&open=true` is the `ledger-reader` writer's alone; `GET /v1/usage/sum` is unchanged. `auth.mode=off` (tests only) checks nothing.
+
+**Breaking** for anyone calling `GET /v1/showback`, `/v1/feeds`, `/v1/unattributed` or `/v1/pricelists` without a tenant and without a token: add
+a reader (`auth.readers: [{user: "system:serviceaccount:<ns>:<sa>", metrics: ["*"]}]`) and send its token, or name the tenant. The sample
+RESTAction in `examples/` reads across tenants and needs a credentialed Endpoint for that reason.
+
+**The portal reader.** With `tenantView.enabled` the chart adds the reader the platform's own RESTActions (the platform pages, in
+`tenantView.namespace`) use: a ServiceAccount `<fullname>-portal-reader` there, listed in `AUTH_READERS` with every metric, and a
+`kubernetes.io/service-account-token` Secret `showback-endpoint-reader` (annotated with that ServiceAccount, plus `server-url`) which is a
+snowplow Endpoint with a bearer `token`. The control plane writes the token into the Secret: it is never in values, in a template or in a Helm
+release, and it does not leave the cluster. Such a long-lived token carries the API server's audience, not `showback`, so showback also reviews it
+for that audience, **only** for the portal reader's user (`AUTH_API_AUDIENCE_USERS`); any other ServiceAccount token of that audience is
+refused. The per-tenant RESTActions keep using `showback-endpoint` (no credential: they name one tenant), and the guard policy refuses
+`showback-endpoint-reader` in any RESTAction outside `tenantView.namespace`.
+
+The page reads (`GET /v1/feeds`, `GET /v1/unattributed`, `GET /v1/composition-items` and the composition modes of `GET /v1/resources`) have strict
+parameters (nothing unknown, each given once, so a second `tenant` can never be smuggled in behind the pinned one). A tenant's page reaches them only
+through a RESTAction in its own namespace that the guard policy pins to its tenant
+([The composition-level pages](#the-composition-level-pages-portalcomposition)).
 
 ### Reserved blueprint names
 

@@ -84,4 +84,9 @@ spec:
         "In a tenant namespace only the RESTAction showback-tenant may use the showback "
         + "endpoint, with the query pinned to tenant " + variables.tenant + "."
 {{- end }}
+    - expression: >-
+        variables.stages.all(s, object.metadata.namespace == "{{ .Values.tenantView.namespace }}" || s.endpointRef.name == "showback-endpoint")
+      message: >-
+        Only RESTActions in {{ .Values.tenantView.namespace }} may use the credentialed endpoint showback-endpoint-reader (reads across tenants);
+        a tenant namespace uses showback-endpoint.
 {{- end }}

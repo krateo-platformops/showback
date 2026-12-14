@@ -261,5 +261,13 @@ func buildAuth(log *slog.Logger) (*auth.Authenticator, error) {
 	if err := az.SetReaders(readers); err != nil {
 		return nil, err
 	}
+	// AUTH_API_AUDIENCE_USERS: a JSON array of usernames (the portal reader) whose long-lived ServiceAccount token is accepted.
+	if raw := os.Getenv("AUTH_API_AUDIENCE_USERS"); raw != "" {
+		var users []string
+		if err := json.Unmarshal([]byte(raw), &users); err != nil {
+			return nil, fmt.Errorf("AUTH_API_AUDIENCE_USERS: %w", err)
+		}
+		az.SetAPIAudienceUsers(users)
+	}
 	return az, nil
 }

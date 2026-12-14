@@ -172,6 +172,10 @@ func (h *handler) upsertPrices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) listPrices(w http.ResponseWriter, r *http.Request) {
+	// The price list is platform-wide: it belongs to no tenant, so reading it is a cross-tenant read.
+	if !h.crossTenantRead(w, r) {
+		return
+	}
 	out, err := h.st.ListPrices(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
@@ -183,6 +187,13 @@ func (h *handler) listPrices(w http.ResponseWriter, r *http.Request) {
 func (h *handler) queryShowback(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Has("service") {
 		writeErr(w, http.StatusBadRequest, errors.New(`query parameter "service" was renamed to "blueprint": use ?blueprint=<name>`))
+		return
+	}
+	if len(r.URL.Query()["tenant"]) > 1 {
+		writeErr(w, http.StatusBadRequest, errors.New("tenant: given more than once"))
+		return
+	}
+	if r.URL.Query().Get("tenant") == "" && !h.crossTenantRead(w, r) {
 		return
 	}
 	q := store.QueryParams{

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### BREAKING (reads across tenants need a reader token)
+
+- A read that names no tenant now needs a token whose user is a reader of every metric (`auth.readers` with `metrics: ["*"]`): `GET /v1/showback`,
+  `GET /v1/feeds`, `GET /v1/unattributed` without `tenant`, and `GET /v1/pricelists` (always across tenants). Without a token: `401` with a message
+  saying how to read without one; a valid token of any other user: `403`. A read that names exactly one tenant needs no token, as before; `tenant`
+  given twice is `400`. Anyone calling `GET /v1/showback` or `GET /v1/pricelists` without a tenant and without a token must add a reader or name the tenant.
+- With `tenantView.enabled` the chart adds the portal reader: a ServiceAccount in `tenantView.namespace`, listed as a reader of every metric, and a
+  `kubernetes.io/service-account-token` Secret `showback-endpoint-reader` the platform RESTActions (`showback-platform` and the new admin page) read
+  through. The token is written by the control plane and never in values or a release; showback reviews it for the API server's audience for that
+  one user only (`AUTH_API_AUDIENCE_USERS`). The guard policy refuses the reader endpoint outside `tenantView.namespace`.
+
 ### Added (composition-level showback: portal pages)
 
 - `portal.composition.enabled` (off by default; the default render is byte-identical): a tenant "Costs" page (month to date, AI credit used against

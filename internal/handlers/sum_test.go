@@ -121,12 +121,13 @@ func TestSumModeOffIsLegacyAndOtherReadsUnchanged(t *testing.T) {
 	if w := do(mux, "GET", sumQ, "", ""); w.Code != 200 {
 		t.Errorf("mode off: %d", w.Code)
 	}
-	// The existing reads keep their (absent) authentication in enforce mode.
+	// A read naming one tenant needs no token; across tenants it needs a reader (TestCrossTenantReadsNeedAReaderToken).
 	mux, _ = server(t, auth.ModeEnforce, tokens)
-	for _, p := range []string{"/v1/showback", "/v1/pricelists"} {
-		if w := do(mux, "GET", p, "", ""); w.Code != http.StatusOK {
-			t.Errorf("%s: %d", p, w.Code)
-		}
+	if w := do(mux, "GET", "/v1/showback?tenant=acme", "", ""); w.Code != http.StatusOK {
+		t.Errorf("one tenant: %d", w.Code)
+	}
+	if w := do(mux, "GET", "/v1/showback", "", ""); w.Code != http.StatusUnauthorized {
+		t.Errorf("all tenants: %d", w.Code)
 	}
 	_ = httptest.NewRecorder
 }

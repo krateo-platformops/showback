@@ -203,3 +203,11 @@ tests:
     documentSelector: {path: metadata.name, value: page-showback}
     asserts:
       - equal: {path: 'metadata.annotations["krateo.io/nav-path"]', value: /showback}
+  - it: the platform RESTAction reads showback through the credentialed endpoint, the resource tabs as the person
+    set: *on
+    template: templates/portal/costs-platform.yaml
+    documentSelector: {path: metadata.name, value: showback-composition-platform}
+    asserts:
+      - equal: {path: "spec.api[0].endpointRef", value: {name: showback-endpoint-reader, namespace: krateo-showback}}
+      - equal: {path: "spec.api[1].endpointRef", value: {name: showback-endpoint-reader, namespace: krateo-showback}}
+      - equal: {path: "spec.api[2].endpointRef", value: {name: showback-endpoint-reader, namespace: krateo-showback}}

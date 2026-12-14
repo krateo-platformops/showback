@@ -43,6 +43,34 @@ func one(q url.Values, k string, required bool) (string, error) {
 	return v, nil
 }
 
+// crossTenantRead gates a read that names no tenant (every tenant, or no tenant at all, as the price list): it needs a token whose user is
+// a reader of every metric (auth.readers with "*"). A read that names exactly one tenant needs none: the tenant RESTAction guard pins it.
+// When it returns false the response is already written: 401 without a token, 403 for another user.
+func (h *handler) crossTenantRead(w http.ResponseWriter, r *http.Request) bool {
+	if h.auth == nil || !h.auth.Enforcing() {
+		if h.auth == nil {
+			writeErr(w, http.StatusServiceUnavailable, errors.New("authentication is not configured"))
+			return false
+		}
+		return true
+	}
+	if _, ok := bearerToken(r); !ok {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeErr(w, http.StatusUnauthorized, errors.New("a read across tenants needs a reader token (an Authorization Bearer header); to read without one, name exactly one tenant with tenant=NAME"))
+		return false
+	}
+	user, ok := h.authenticate(w, r)
+	if !ok {
+		return false
+	}
+	if !h.auth.CanReadAll(user) {
+		h.log.Warn("cross-tenant read denied", slog.String("user", user), slog.String("path", r.URL.Path))
+		writeErr(w, http.StatusForbidden, fmt.Errorf("%s may not read across tenants (it needs an auth.readers entry with metrics \"*\")", user))
+		return false
+	}
+	return true
+}
+
 // only refuses any query parameter outside the allowed ones.
 func only(q url.Values, allowed ...string) error {
 	for k := range q {
@@ -81,6 +109,9 @@ func (h *handler) listFeeds(w http.ResponseWriter, r *http.Request) {
 	tenant, err := one(q, "tenant", false)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if tenant == "" && !h.crossTenantRead(w, r) {
 		return
 	}
 	states, err := h.st.FeedStatesOf(r.Context(), tenant)
@@ -127,6 +158,9 @@ func (h *handler) listUnattributed(w http.ResponseWriter, r *http.Request) {
 	tenant, err := one(q, "tenant", false)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if tenant == "" && !h.crossTenantRead(w, r) {
 		return
 	}
 	var from, to time.Time

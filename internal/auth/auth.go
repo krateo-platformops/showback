@@ -64,7 +64,11 @@ func NewKubeReviewer(c kubernetes.Interface) *KubeReviewer { return &KubeReviewe
 
 // Review implements Reviewer. The token is only ever sent to the API server.
 func (k *KubeReviewer) Review(ctx context.Context, token, audience string) (string, error) {
-	tr := &authnv1.TokenReview{Spec: authnv1.TokenReviewSpec{Token: token, Audiences: []string{audience}}}
+	// An empty audience reviews the token for the API server's own audiences (a long-lived ServiceAccount token Secret).
+	tr := &authnv1.TokenReview{Spec: authnv1.TokenReviewSpec{Token: token}}
+	if audience != "" {
+		tr.Spec.Audiences = []string{audience}
+	}
 	res, err := k.client.AuthenticationV1().TokenReviews().Create(ctx, tr, metav1.CreateOptions{})
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", ErrUnavailable, err)
@@ -75,7 +79,7 @@ func (k *KubeReviewer) Review(ctx context.Context, token, audience string) (stri
 	// The API server answers with the audiences of the token it accepted. Requiring ours here
 	// keeps a token minted for another audience from passing on an old API server that ignores
 	// spec.audiences.
-	ok := false
+	ok := audience == ""
 	for _, a := range res.Status.Audiences {
 		if a == audience {
 			ok = true
@@ -120,6 +124,9 @@ type Authenticator struct {
 	now      func() time.Time
 	writers  map[string]grant
 	readers  map[string]map[string]struct{}
+	// apiAudience lists the users whose token may be a long-lived ServiceAccount token (audience: the API server), which cannot carry the
+	// audience of showback: the portal's own reader, read from a Secret the control plane fills in. Nobody else is accepted that way.
+	apiAudience map[string]struct{}
 
 	mu    sync.Mutex
 	cache map[string]cacheEntry
@@ -195,6 +202,13 @@ func (a *Authenticator) Authenticate(ctx context.Context, token string) (string,
 		}
 	}
 	user, err := a.reviewer.Review(ctx, token, a.Audience)
+	if errors.Is(err, ErrUnauthenticated) && len(a.apiAudience) > 0 {
+		// Not a token for showback: it may be the portal reader's ServiceAccount token. Only the listed users pass this way.
+		u, err2 := a.reviewer.Review(ctx, token, "")
+		if _, listed := a.apiAudience[u]; err2 == nil && listed {
+			user, err = u, nil
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -253,6 +267,24 @@ func (a *Authenticator) SetReaders(readers []Reader) error {
 	}
 	a.readers = m
 	return nil
+}
+
+// SetAPIAudienceUsers lists the users (by username) whose token may be a long-lived ServiceAccount token reviewed against the API
+// server's audience. It never widens who may write: a user still needs a writer or reader entry.
+func (a *Authenticator) SetAPIAudienceUsers(users []string) {
+	m := make(map[string]struct{}, len(users))
+	for _, u := range users {
+		if u != "" {
+			m[u] = struct{}{}
+		}
+	}
+	a.apiAudience = m
+}
+
+// CanReadAll reports whether user may read across tenants: a reader entry that lists "*".
+func (a *Authenticator) CanReadAll(user string) bool {
+	_, all := a.readers[user]["*"]
+	return all
 }
 
 // IsReader reports whether user is listed as a reader at all.

@@ -1,0 +1,31 @@
+{{- if .Values.tenantView.enabled }}
+# The credentialed snowplow Endpoint for the platform's own RESTActions (the ones in the showback namespace: the platform pages). A read that names
+# no tenant (every tenant, or the price list) needs a token whose user is a reader of every metric, so these pages read through this Endpoint and
+# not through the credential-less showback-endpoint the per-tenant RESTActions use (those name exactly one tenant, pinned by the guard policy).
+#
+# The credential is a ServiceAccount token the control plane writes into the Secret: it never appears in values, in a template or in a Helm
+# release, and it does not leave the cluster. Snowplow reads the Secret with its own ServiceAccount when it resolves a STORED RESTAction (a draft
+# sent inline is resolved with the caller's credentials, so a draft naming it fails). The guard policy keeps every RESTAction outside this
+# namespace off it. server-url is the one extra key; the control plane adds token, ca.crt and namespace.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "showback.portalReaderName" . }}
+  namespace: {{ .Values.tenantView.namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: showback-endpoint-reader
+  namespace: {{ .Values.tenantView.namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+  annotations:
+    kubernetes.io/service-account.name: {{ include "showback.portalReaderName" . }}
+type: kubernetes.io/service-account-token
+stringData:
+  server-url: {{ include "showback.url" . | quote }}
+{{- end }}

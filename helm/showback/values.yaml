@@ -36,8 +36,8 @@ clickhouse:
 
 # Write authorization. Write endpoints (POST /v1/usage, POST /v1/pricelists,
 # POST /v1/admin/rerate) need `Authorization: Bearer <ServiceAccount token>`,
-# validated with a Kubernetes TokenReview for the audience below. Read
-# endpoints are not covered yet.
+# validated with a Kubernetes TokenReview for the audience below. A read that
+# names no tenant needs a reader of every metric (auth.readers, metrics "*").
 auth:
   # enforce: authenticate and authorize every write (default).
   # off: NO authentication, any pod that reaches the Service can write any
@@ -56,7 +56,8 @@ auth:
   #     # GET /v1/resources) next to `host-meter` (compute rows), e.g. sources: [host-meter, cmp-usage-collector, ledger-reader]
   writers: []
   # Who may read raw usage (GET /v1/usage/sum): user -> the metrics it may sum ("*" = any).
-  # Anyone not listed gets 403 (401 without a valid token). The other reads are not covered.
+  # Anyone not listed gets 403 (401 without a valid token). A metric "*" also lets the user read across tenants (a read that names no tenant:
+  # /v1/showback, /v1/feeds, /v1/unattributed, /v1/pricelists); with tenantView the chart adds its own portal reader that way.
   #   - user: system:serviceaccount:<namespace>:<serviceaccount>
   #     metrics: [llm_cost_usd]
   readers: []
@@ -92,8 +93,8 @@ affinity: {}
 # chart renders exactly the objects it rendered before they existed.
 # ---------------------------------------------------------------------------------------------
 
-# Who may open a connection to the showback API. showback has no authentication on its reads, and
-# a tenant namespace allows all egress, so without this any tenant pod could read every tenant's
+# Who may open a connection to the showback API. A read that names one tenant needs no token, and
+# a tenant namespace allows all egress, so without this any tenant pod could read any tenant's
 # costs. Needs a CNI that enforces NetworkPolicy (inert otherwise).
 # Each peer is admitted by namespace AND pod label, both narrow: a tenant pod carrying a listed
 # label is still refused, because it does not run in the listed namespace.

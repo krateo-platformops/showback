@@ -4,7 +4,8 @@
 {{- /*
 The platform-wide cost view. It lives in the showback namespace (tenantView.namespace), which is the one place the guard
 policy lets a RESTAction reach the showback endpoint other than the generated per-tenant one, and only read-only (GET).
-So it is allowed by design, not by an exception: the guard is untouched. Snowplow resolves the endpoint with its own
+So it is allowed by design, not by an exception. It reads through the credentialed Endpoint showback-endpoint-reader (the portal reader, see
+tenant-view-reader-endpoint.yaml), because these reads name no tenant and showback refuses such a read without a reader token. Snowplow resolves the endpoint with its own
 ServiceAccount; who may read the RESTAction is decided by the Role in rbac.yaml (platform admins only).
 
 Request extras (the page's query parameters): month (YYYY-MM, default this month, turned into from/to here; "*" = no month filter), tenant,
@@ -27,7 +28,7 @@ spec:
       continueOnError: true
       errorKey: showbackError
       endpointRef:
-        name: showback-endpoint
+        name: showback-endpoint-reader
         namespace: {{ $ns }}
       path: >-
         ${ def nxt($m): ($m[0:4] | tonumber) as $y | ($m[5:7] | tonumber) as $n | (if $n == 12 then [$y + 1, 1] else [$y, $n + 1] end) | (.[0] | tostring) + "-" + (if .[1] < 10 then "0" else "" end) + (.[1] | tostring) + "-01";
@@ -42,7 +43,7 @@ spec:
       continueOnError: true
       errorKey: overviewError
       endpointRef:
-        name: showback-endpoint
+        name: showback-endpoint-reader
         namespace: {{ $ns }}
       path: /v1/showback?granularity=monthly
     - name: prices
@@ -50,7 +51,7 @@ spec:
       continueOnError: true
       errorKey: pricesError
       endpointRef:
-        name: showback-endpoint
+        name: showback-endpoint-reader
         namespace: {{ $ns }}
       path: /v1/pricelists
   filter: >-

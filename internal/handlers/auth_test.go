@@ -268,12 +268,72 @@ func TestAdminEndpoints(t *testing.T) {
 	}
 }
 
-func TestReadEndpointsAreUnchanged(t *testing.T) {
-	mux, _ := server(t, auth.ModeEnforce, tokens)
-	for _, p := range []string{"/v1/pricelists", "/v1/showback", "/healthz", "/readyz"} {
+// A read that names no tenant reads every tenant (the price list belongs to none): it needs a reader of every metric. A read that names
+// exactly one tenant needs no token (the tenant RESTAction guard pins it). Probes and the sum are unchanged.
+func TestCrossTenantReadsNeedAReaderToken(t *testing.T) {
+	const rng = "from=2026-12-14T00:00:00Z&to=2026-12-15T00:00:00Z"
+	cross := []string{"/v1/showback", "/v1/showback?granularity=monthly", "/v1/showback?tenant=", "/v1/pricelists", "/v1/feeds", "/v1/unattributed?" + rng, "/v1/unattributed?tenant=&" + rng}
+	pinned := []string{"/v1/showback?tenant=acme", "/v1/showback?tenant=acme&tagKey=composition_id", "/v1/feeds?tenant=acme", "/v1/unattributed?tenant=acme&" + rng}
+	mux, fb := server(t, auth.ModeEnforce, tokens)
+	for _, p := range cross {
+		if w := do(mux, "GET", p, "", ""); w.Code != 401 || !strings.Contains(w.Body.String(), "name exactly one tenant") || w.Header().Get("WWW-Authenticate") == "" {
+			t.Errorf("%s without a token: %d %s", p, w.Code, w.Body)
+		}
+		for _, tok := range []string{"garbage", "tu"} { // an invalid token, and a valid one of nobody
+			want := 401
+			if tok == "tu" {
+				want = 403
+			}
+			if w := do(mux, "GET", p, tok, ""); w.Code != want {
+				t.Errorf("%s with token %s: %d", p, tok, w.Code)
+			}
+		}
+		// Valid tokens that are not a reader of every metric: a metric-limited reader, a writer, an admin.
+		for _, tok := range []string{"treaper", "tc", "tr", "tlr"} {
+			if w := do(mux, "GET", p, tok, ""); w.Code != 403 {
+				t.Errorf("%s as %s: %d", p, tok, w.Code)
+			}
+		}
+		if w := do(mux, "GET", p, "tanalyst", ""); w.Code != 200 {
+			t.Errorf("%s as the all-metrics reader: %d %s", p, w.Code, w.Body)
+		}
+	}
+	n := len(fb.asked)
+	for _, p := range pinned {
+		if w := do(mux, "GET", p, "", ""); w.Code != 200 {
+			t.Errorf("%s without a token, one tenant: %d %s", p, w.Code, w.Body)
+		}
+	}
+	if len(fb.asked) == n {
+		t.Error("the pinned reads did not reach the store")
+	}
+	// Two tenants are never one: refused before any store call, with or without a token.
+	n = len(fb.asked)
+	for _, p := range []string{"/v1/showback?tenant=acme&tenant=globex", "/v1/feeds?tenant=acme&tenant=globex", "/v1/unattributed?tenant=acme&tenant=globex&" + rng} {
+		for _, tok := range []string{"", "tanalyst"} {
+			if w := do(mux, "GET", p, tok, ""); w.Code != 400 {
+				t.Errorf("%s (token %q): %d", p, tok, w.Code)
+			}
+		}
+	}
+	if len(fb.asked) != n {
+		t.Errorf("a refused read reached the store: %v", fb.asked[n:])
+	}
+	for _, p := range []string{"/healthz", "/readyz"} {
 		if w := do(mux, "GET", p, "", ""); w.Code != 200 {
 			t.Errorf("GET %s without a token: %d", p, w.Code)
 		}
+	}
+	// PLANTED CONTROL: in mode off (tests only) nothing is checked, so the refusals above are the auth, not the route.
+	off, _ := server(t, auth.ModeOff, nil)
+	for _, p := range cross {
+		if w := do(off, "GET", p, "", ""); w.Code != 200 {
+			t.Errorf("mode off %s: %d", p, w.Code)
+		}
+	}
+	// And the token alone is not enough where a tenant is named in the composition reads: those already need one.
+	if w := do(mux, "GET", "/v1/resources?type=composition", "tanalyst", ""); w.Code != 400 {
+		t.Errorf("composition list names a tenant: %d", w.Code)
 	}
 }
 

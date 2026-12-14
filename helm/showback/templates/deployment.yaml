@@ -103,7 +103,11 @@ spec:
             - name: AUTH_CACHE_TTL
               value: {{ .Values.auth.cacheTTL | quote }}
             - name: AUTH_READERS
-              value: {{ .Values.auth.readers | default list | toJson | quote }}
+              value: {{ include "showback.readers" . | quote }}
+            {{- if .Values.tenantView.enabled }}
+            - name: AUTH_API_AUDIENCE_USERS
+              value: {{ list (include "showback.portalReaderUser" .) | toJson | quote }}
+            {{- end }}
             - name: AUTH_WRITERS
               value: {{ include "showback.writers" . | quote }}
           livenessProbe:

@@ -23,14 +23,22 @@ func readServer(t *testing.T) (*http.ServeMux, *fakeBackend) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := a.SetReaders([]auth.Reader{{User: "analyst", Metrics: []string{"*"}}}); err != nil {
+		t.Fatal(err)
+	}
 	fb := &fakeBackend{}
 	mux := http.NewServeMux()
 	Routes(mux, fb, slog.New(slog.NewTextHandler(io.Discard, nil)), a, WithFreshness(checker.Config{}), func(h *handler) { h.now = func() time.Time { return readNow } })
 	return mux, fb
 }
 
+// get reads as a caller with no token, unless the read is across tenants, which only the all-metrics reader may do.
 func get(mux *http.ServeMux, path string) *httptest.ResponseRecorder {
-	return do(mux, "GET", path, "", "")
+	tok := ""
+	if !strings.Contains(path, "tenant=") || strings.Contains(path, "tenant=&") {
+		tok = "tanalyst"
+	}
+	return do(mux, "GET", path, tok, "")
 }
 
 // The page reads carry no credential (like GET /v1/showback): the tenant parameter, not a token, scopes them, so it must be strict.
