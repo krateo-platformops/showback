@@ -94,6 +94,16 @@ spec:
               value: {{ .neverAfter | quote }}
             {{- end }}
             {{- end }}
+            {{- if include "showback.costs.on" . }}
+            {{- with .Values.portal.composition.credit }}
+            - name: CREDIT_STATE_NAMESPACE
+              value: {{ .configMap.namespace | quote }}
+            - name: CREDIT_STATE_NAME
+              value: {{ .configMap.name | quote }}
+            - name: CREDIT_STATE_CACHE_TTL
+              value: {{ .cacheTTL | quote }}
+            {{- end }}
+            {{- end }}
             - name: PORT
               value: "8080"
             - name: AUTH_MODE

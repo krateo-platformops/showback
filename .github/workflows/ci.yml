@@ -145,7 +145,7 @@ jobs:
           grep -q 'name: showback-tenant-costs' <<<"$out"
           grep -q 'name: page-showback-admin' <<<"$out"
           grep -q 'showback-tenant-composition' <<<"$out"
-          for bad in 'portal.composition.bogus=1' 'portal.composition.aiCredit.allowances.trial=-1' 'portal.composition.nav.tenant.path=Costs'; do
+          for bad in 'portal.composition.bogus=1' 'portal.composition.aiCredit.defaultPlan=trial' 'portal.composition.credit.configMap.namespace=Bad_NS' 'portal.composition.nav.tenant.path=Costs'; do
             if helm template t $c -n krateo-system "${base[@]}" --set portal.composition.enabled=true --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
           done
           if helm template t $c "${kv[@]}" --set tenantView.enabled=true --set portal.enabled=true --set portal.composition.enabled=true >/dev/null 2>&1; then echo "::error::composition pages rendered without compositionShowback"; exit 1; fi

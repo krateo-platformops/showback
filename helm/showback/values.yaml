@@ -250,12 +250,17 @@ portal:
         label: Showback
         icon: fa-chart-pie
         order: "37"
-    # The AI credit a tenant may use, for the "used of allowance" line, in USD by plan name. A tenant's plan is the annotation
-    # llm.krateo.io/plan of its namespace, else defaultPlan. A plan with no entry (or an empty defaultPlan) shows the used amount alone.
-    # The amounts are deploy-time configuration of yours; none ships with the chart.
-    aiCredit:
-      defaultPlan: ""
-      allowances: {}
+    # The AI credit bar of the tenant Costs page reads GET /v1/credit, which reads ONE entry of the ConfigMap the credit enforcer (the
+    # trial-reaper) writes: one data key per tenant namespace, a JSON object with the plan, the state, the allowance and the spend. That
+    # ConfigMap is the single source of a tenant's allowance, plan, spend and state: the chart keeps no table of its own, and a tenant with
+    # no entry (or when the ConfigMap does not exist yet) shows "No AI credit limit". The chart grants showback's ServiceAccount get, list and
+    # watch on that one ConfigMap, by name, in its namespace, and nothing else. The defaults are the names the contract documents.
+    credit:
+      configMap:
+        name: llm-credit-state
+        namespace: krateo-system
+      # How long a read of the ConfigMap is reused (the enforcer writes every few minutes).
+      cacheTTL: 10s
     # Blueprints whose compositions are the tenant's own platform (labelled "platform" in the Costs table).
     platformBlueprints:
       - selfservice-krateo

@@ -196,7 +196,7 @@ spec:
       - resourceRefId: stat
   widgetDataTemplate:
     - forPath: items
-      expression: '${ [ { resourceRefId: "stat" } ] + (if (.allowanceUsd // 0) > 0 then [ { resourceRefId: "bar" } ] else [] end) }'
+      expression: '${ [ { resourceRefId: "stat" } ] + (if .creditState == "active" or .creditState == "suspended" then [ { resourceRefId: "bar" } ] else [] end) }'
   resourcesRefs:
     items:
       - {id: stat, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: costs-ai, namespace: {{ $ns }}}
@@ -259,9 +259,14 @@ spec:
     value: 0
   widgetDataTemplate:
     - forPath: value
-      expression: '${ .aiUsed // 0 }'
+      expression: '${ if .creditState == "active" or .creditState == "suspended" then (.creditUsed // 0) else (.aiUsed // 0) end }'
     - forPath: suffix
-      expression: '${ if (.allowanceUsd // 0) > 0 then "USD of " + (.allowanceUsd | tostring) else "USD" end }'
+      expression: >-
+        ${ def why: if . == "trial_exhausted" then "trial credit used up" elif . == "monthly_limit" then "monthly limit reached" else . end;
+        if .creditState == "active" then "USD of " + (.allowanceUsd | tostring)
+        elif .creditState == "suspended" then "USD of " + (.allowanceUsd | tostring) + " - suspended" + (if (.creditReason // "") != "" then " (" + (.creditReason | why) + ")" else "" end)
+        elif .creditState == "error" then "USD - AI credit unavailable"
+        else "USD - No AI credit limit" end }
   resourcesRefs:
     items: []
 ---
@@ -282,9 +287,9 @@ spec:
     status: normal
   widgetDataTemplate:
     - forPath: percent
-      expression: '${ if (.allowanceUsd // 0) > 0 then ((.aiUsed // 0) * 100 / .allowanceUsd | floor | if . > 100 then 100 else . end) else 0 end }'
+      expression: '${ if (.allowanceUsd // 0) > 0 then ((.creditUsed // 0) * 100 / .allowanceUsd | floor | if . > 100 then 100 else . end) elif .creditState == "suspended" then 100 else 0 end }'
     - forPath: status
-      expression: '${ if (.allowanceUsd // 0) > 0 and (.aiUsed // 0) >= .allowanceUsd then "exception" else "normal" end }'
+      expression: '${ if .creditState == "suspended" or ((.allowanceUsd // 0) > 0 and (.creditUsed // 0) >= .allowanceUsd) then "exception" else "normal" end }'
   resourcesRefs:
     items: []
 ---

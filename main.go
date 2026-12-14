@@ -24,6 +24,7 @@ import (
 	"github.com/krateo-platformops/showback/internal/auth"
 	"github.com/krateo-platformops/showback/internal/checker"
 	"github.com/krateo-platformops/showback/internal/controllers"
+	"github.com/krateo-platformops/showback/internal/credit"
 	"github.com/krateo-platformops/showback/internal/derive"
 	"github.com/krateo-platformops/showback/internal/handlers"
 	"github.com/krateo-platformops/showback/internal/store"
@@ -111,8 +112,35 @@ func main() {
 		}
 	}
 
+	opts := []handlers.Option{handlers.WithFreshness(cc)}
+	// GET /v1/credit: the credit state ConfigMap. Unset (the chart sets both with the composition pages), the endpoint answers 503; nothing
+	// here defaults to a cluster's names.
+	if ns, name := os.Getenv("CREDIT_STATE_NAMESPACE"), os.Getenv("CREDIT_STATE_NAME"); ns != "" || name != "" {
+		ttl, err := envDuration("CREDIT_STATE_CACHE_TTL", 10*time.Second)
+		if err != nil {
+			log.Error("credit state settings", slog.Any("err", err))
+			os.Exit(1)
+		}
+		rc, err := rest.InClusterConfig()
+		if err != nil {
+			log.Error("the credit state needs an in-cluster configuration", slog.Any("err", err))
+			os.Exit(1)
+		}
+		dyn, err := dynamic.NewForConfig(rc)
+		if err != nil {
+			log.Error("credit state: dynamic client", slog.Any("err", err))
+			os.Exit(1)
+		}
+		src, err := credit.NewKubeSource(dyn, ns, name, ttl)
+		if err != nil {
+			log.Error("credit state settings: CREDIT_STATE_NAMESPACE and CREDIT_STATE_NAME", slog.Any("err", err))
+			os.Exit(1)
+		}
+		opts = append(opts, handlers.WithCredit(src))
+	}
+
 	mux := http.NewServeMux()
-	handlers.Routes(mux, st, log, az, handlers.WithFreshness(cc))
+	handlers.Routes(mux, st, log, az, opts...)
 
 	srv := &http.Server{
 		Addr:              ":" + envStr("PORT", "8080"),

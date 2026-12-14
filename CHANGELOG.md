@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### BREAKING (AI credit: one source, the credit state ConfigMap)
+
+- `portal.composition.aiCredit` (`allowances`, `defaultPlan`) is REMOVED, and with it the plan annotation logic (`llm.krateo.io/plan` of the tenant
+  namespace): the tenant Costs page's "AI credit used" bar no longer takes its allowance from a deploy-time table. The chart now refuses the removed key
+  (the values schema is closed). Anyone who set it: delete it. The allowance, plan, spend and state of a tenant come from the one place that already
+  holds them, the credit state ConfigMap (`portal.composition.credit.configMap`, default `llm-credit-state` in `krateo-system`).
+- The bar shows the enforcer's own spend over its own window (not the calendar month's gateway cost); a tenant with no entry, or a platform whose
+  ConfigMap does not exist, shows "No AI credit limit"; a suspended tenant shows its reason.
+
+### Added (GET /v1/credit)
+
+- `GET /v1/credit?tenant=<t>`: that tenant's entry of the credit state ConfigMap, `{plan, state, reason?, allowanceUsd, spentUsd, windowStart,
+  windowEnd, checkedAt}`; no entry or no ConfigMap is `{"state":"unmetered"}` (`200`, never an invented allowance); an entry that does not validate is `502`
+  with nothing of it in the answer; unknown fields are ignored. Per tenant only (a read without `tenant` is `400`), no token, like the other tenant
+  reads. New values `portal.composition.credit.configMap.{name,namespace}` and `.cacheTTL`; with the composition pages on, a Role and RoleBinding give
+  showback's ServiceAccount get, list and watch on that one ConfigMap by name. The guard policy admits the new path for `showback-tenant-costs` only,
+  pinned to the tenant. With the pages off the render is unchanged.
+
 ### BREAKING (JWKS URL scheme)
 
 - `auth.jwt.jwksUrl` / `AUTH_JWT_JWKS_URL`: `http://` is accepted only for a cluster-local Service host (hostname ending in `.svc` or
