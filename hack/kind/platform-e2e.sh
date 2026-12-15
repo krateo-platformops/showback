@@ -532,6 +532,18 @@ gone=""; for _ in $(seq 1 12); do gone=$(nocred $NS "$SNOW" "$SBU/v1/credit?tena
 expect "$gone" '{"state":"unmetered"}' "no credit ConfigMap at all: unmetered, not an error"
 
 # The platform RESTActions forward the requester's JWT: a pod standing in for snowplow sends one (signed with the test key above).
+# corrupt_sig prints the token with one character in the MIDDLE of its signature segment replaced by a different base64url character.
+# Never edit the last character: for a 256-byte RS256 signature (342 characters) it carries only 2 significant bits, the other 4 are pad
+# bits that a non-strict base64url decoder ignores, so replacing it leaves the signature byte-identical about 1 run in 4. A middle
+# character is always fully significant. Fails the run if the result equals the input.
+corrupt_sig() {
+  local t=$1 h p s i c n out
+  IFS=. read -r h p s <<<"$t"
+  i=$(( ${#s} / 2 )); c=${s:i:1}; n=A; [ "$c" = A ] && n=B
+  out="$h.$p.${s:0:i}$n${s:i+1}"
+  [ "$out" != "$t" ] || { echo "FAIL corrupt_sig left the token unchanged" >&2; exit 1; }
+  printf '%s' "$out"
+}
 b64u() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 mkjwt() { local h p sig; h=$(printf '{"alg":"RS256","typ":"JWT"}' | b64u); p=$(printf '%s' "$1" | b64u); sig=$(printf '%s.%s' "$h" "$p" | openssl dgst -sha256 -sign "$S/jwt.key" | b64u); printf '%s.%s.%s' "$h" "$p" "$sig"; }
 NOW=$(date +%s)
@@ -551,7 +563,7 @@ for ra in showback-platform showback-composition-platform; do
     expect "$(code -H "Authorization: Bearer $J_USER")" 403 "$ra with a non-admin's JWT: ${rp%%\?*} -> 403"
     expect "$(code -H "Authorization: Bearer $J_SVC")" 403 "$ra with authn's own service token (admin groups, principal service): ${rp%%\?*} -> 403"
     expect "$(code -H "Authorization: Bearer $J_OLD")" 401 "$ra with an expired admin JWT: ${rp%%\?*} -> 401"
-    expect "$(code -H "Authorization: Bearer ${J_ADMIN%?}x")" 401 "$ra with a corrupted signature: ${rp%%\?*} -> 401"
+    expect "$(code -H "Authorization: Bearer $(corrupt_sig "$J_ADMIN")")" 401 "$ra with a corrupted signature: ${rp%%\?*} -> 401"
     expect "$(code)" 401 "$ra without a token (a background call): ${rp%%\?*} -> 401"
   done <<<"$(k -n krateo-showback get restaction $ra -o json | jq -r '.spec.api[] | select(.exportJwt == true) | .path')"
 done
