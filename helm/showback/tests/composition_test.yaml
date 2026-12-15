@@ -263,6 +263,26 @@ tests:
       - equal: {path: spec.interval, value: 15m}
         documentIndex: 1
 
+  - it: every Alert carries its severity (unattributed Low, feed stale Medium)
+    set: {compositionShowback.enabled: true}
+    template: templates/composition-alerts.yaml
+    asserts:
+      - equal: {path: spec.severity, value: Low}
+        documentIndex: 0
+      - equal: {path: spec.severity, value: Medium}
+        documentIndex: 1
+
+  - it: the Alert severities follow their settings, and an unknown one is refused
+    set: {compositionShowback.enabled: true, compositionShowback.alert.stale.severity: High}
+    template: templates/composition-alerts.yaml
+    asserts:
+      - equal: {path: spec.severity, value: High}
+        documentIndex: 1
+  - it: refuses a severity the Alert CRD does not take
+    set: {compositionShowback.enabled: true, compositionShowback.alert.stale.severity: Urgent}
+    template: templates/composition-alerts.yaml
+    asserts: [{failedTemplate: {}}]
+
   - it: the Alerts follow their settings
     set: {compositionShowback.enabled: true, compositionShowback.alert.serviceName: other, compositionShowback.alert.namespace: ops, compositionShowback.alert.stale.threshold: 3, compositionShowback.alert.unattributed.interval: 6h}
     template: templates/composition-alerts.yaml

@@ -28,6 +28,11 @@
             "1d"
           ]
         },
+        "severity": {
+          "type": "string",
+          "enum": ["Critical", "High", "Medium", "Low"],
+          "description": "Rendered as the Alert's spec.severity (alert-provider's Alert CRD), copied to the incidents the alert opens. Optional: absent renders none. The default is in values.yaml."
+        },
         "threshold": {
           "type": "integer",
           "minimum": 1

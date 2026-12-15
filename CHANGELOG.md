@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added (severity on the platform Alerts)
+
+- `compositionShowback.alert.unattributed.severity` (default `Low`) and `compositionShowback.alert.stale.severity` (default `Medium`) render as the
+  Alert's `spec.severity` (`Critical`, `High`, `Medium` or `Low`, the alert-provider Alert CRD enum; needs alert-provider 0.2.94 or later). An incident
+  the Alert opens copies it. Clear the value to render none.
+
 ### Added (startup warning for writer sources that look like typos)
 
 - At start, showback logs one warning per `auth.writers[].sources` entry that is not a built-in source name (`gateway`, `ledger-reader`, `ledger`,

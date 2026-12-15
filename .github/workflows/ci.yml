@@ -85,6 +85,10 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - name: Every rendered Alert carries a severity
+        run: |
+          pip install --quiet pyyaml
+          python3 hack/check-alert-severity.py helm/showback
       - name: Portal page set validates against the real widget CRDs
         # Every widget of the Cost showback page, rendered and resolved over recorded-shape input, against the
         # frontend-crds at the floor in Chart.yaml; a planted undeclared field must fail. Pulls the chart anonymously.
