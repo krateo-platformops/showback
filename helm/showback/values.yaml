@@ -315,10 +315,14 @@ compositionShowback:
     serviceName: showback
     unattributed:
       interval: 1h
+      # spec.severity of the Alert (Critical, High, Medium or Low). Low: rows with no tenant are a hygiene gap, nothing is lost.
+      severity: Low
       # Lines per interval. At least 1 (the alert fires at ">= threshold", so 0 would fire on every evaluation).
       threshold: 1
     stale:
       interval: 15m
+      # Medium: cost data stops arriving and is derived on resume, so it needs attention within a day.
+      severity: Medium
       threshold: 1
   charges:
     # Kyverno policies on Charges (policies.kyverno.io/v1 ValidatingPolicy, MutatingPolicy and GeneratingPolicy must be served, or the
