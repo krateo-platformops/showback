@@ -373,3 +373,31 @@ func TestValidateJWKSURL(t *testing.T) {
 		}
 	}
 }
+
+// A token whose signature differs from the real one in a single byte in the middle is refused, every time. (Replacing the LAST character of
+// the signature is not a reliable corruption: for RS256 it carries 2 significant bits and 4 pad bits that the base64url decoder ignores, so
+// the decoded bytes can be identical and the token still valid. The signature bytes are what is verified, so that is not a bypass.)
+func TestVerifyRefusesSignatureWithOneMiddleByteChanged(t *testing.T) {
+	key := testKey(t)
+	a := verifier(t, key)
+	ctx := context.Background()
+	for i := 0; i < 8; i++ {
+		tok := mint(t, key, "", "RS256", good(map[string]any{"jti": i}))
+		if _, err := a.VerifyAdmin(ctx, tok); err != nil {
+			t.Fatalf("the untouched token: %v", err)
+		}
+		parts := strings.Split(tok, ".")
+		sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+		if err != nil {
+			t.Fatal(err)
+		}
+		sig[len(sig)/2] ^= 0x01
+		forged := parts[0] + "." + parts[1] + "." + b64u(sig)
+		if forged == tok {
+			t.Fatal("the corrupted token equals the original")
+		}
+		if _, err := a.VerifyAdmin(ctx, forged); !errors.Is(err, ErrInvalidJWT) {
+			t.Errorf("one middle byte changed: want invalid, got %v", err)
+		}
+	}
+}
