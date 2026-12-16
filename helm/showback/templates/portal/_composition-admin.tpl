@@ -111,6 +111,8 @@ metadata:
     krateo.io/nav-path: {{ $nav.path | quote }}
     krateo.io/nav-label: {{ $nav.label | quote }}
     krateo.io/nav-group: {{ $nav.group | quote }}
+    krateo.io/nav-group-key: app.portal.nav-group.administration
+    krateo.io/nav-label-key: app.showback.nav.showback
     krateo.io/nav-icon: {{ $nav.icon | quote }}
     krateo.io/nav-order: {{ $nav.order | quote }}
     krateo.io/filter-keys: "month"

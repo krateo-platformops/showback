@@ -26,8 +26,9 @@
 
 ### Added (translation keys on the Cost showback nav entry)
 
-- The Cost showback page root carries `krateo.io/nav-group-key: app.portal.nav-group.administration` and `krateo.io/nav-label-key: app.showback.nav.cost-showback`
-  next to `krateo.io/nav-group`, on the platform page and on the tenant page the policy generates (one define, `showback.portal.set`). Without them a
+- Every page root the chart emits (Cost showback, Costs, Showback admin; static and policy-generated) carries `krateo.io/nav-group-key:
+  app.portal.nav-group.administration` and a `krateo.io/nav-label-key` (`app.showback.nav.cost-showback`, `app.showback.nav.costs`, `app.showback.nav.showback`)
+  next to the literal `nav-group` and `nav-label`, which stay as the fallback. A test fails if any emitter has a `nav-label` without its key. Without them a
   localised sidebar shows the English label and opens a second "Administration" group. Annotations only, no values key.
 
 ### Added (severity on the platform Alerts)

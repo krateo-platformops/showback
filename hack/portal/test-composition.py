@@ -86,6 +86,22 @@ for group, root, path, label in ((admin, "page-showback-admin", "/showback-admin
     check(len(roots) == 1 and roots[0]["kind"] == "Flex" and a.get("krateo.io/nav-path") == path and a.get("krateo.io/nav-label") == label, f"{root}: the page root Flex carries nav-path {path} and label {label}")
     check(not [d for d in group if d is not roots[0] and any(k.startswith("krateo.io/nav-") for k in d["metadata"].get("annotations", {}))], f"{root}: no other widget carries a nav annotation")
 
+# nav translation keys: EVERY emitter of a nav-label (the static pages and every object a policy generates) carries nav-label-key and nav-group-key
+def nav_without_keys(docs):
+    return [d["metadata"]["name"] for d in docs if "krateo.io/nav-label" in d["metadata"].get("annotations", {})
+            and not (d["metadata"]["annotations"].get("krateo.io/nav-label-key") and d["metadata"]["annotations"].get("krateo.io/nav-group-key"))]
+emitters = [d for d in on if d["kind"] == "Flex"]
+for gp in (d for d in on if d["kind"] == "GeneratingPolicy" and "template" in d["spec"]["generate"][0]):
+    emitters += L.template_objects(gp, "acme", "acme")
+labelled = [d for d in emitters if "krateo.io/nav-label" in d["metadata"].get("annotations", {})]
+check(len({d["metadata"]["name"] for d in labelled}) == 3 and len(labelled) >= 5, f"nav emitters found: {sorted({d['metadata']['name'] for d in labelled})}")
+check(not nav_without_keys(emitters), f"every emitter of nav-label also carries nav-label-key and nav-group-key ({nav_without_keys(emitters)})")
+check(all(d["metadata"]["annotations"]["krateo.io/nav-group-key"] == "app.portal.nav-group.administration" for d in labelled), "the group key is the portal's administration group")
+keys = {d["metadata"]["name"]: d["metadata"]["annotations"]["krateo.io/nav-label-key"] for d in labelled}
+check(keys == {"page-showback": "app.showback.nav.cost-showback", "page-showback-admin": "app.showback.nav.showback", "page-costs": "app.showback.nav.costs"}, f"label keys per page ({keys})")
+planted = copy.deepcopy(labelled[0]); del planted["metadata"]["annotations"]["krateo.io/nav-label-key"]
+check(nav_without_keys([planted]) == [planted["metadata"]["name"]], "PLANTED CONTROL: a page with nav-label and no nav-label-key is flagged")
+
 # 3. paths and the guard
 guard = next(d for d in on if d["kind"] == "ValidatingPolicy" and d["metadata"]["name"] == "showback-endpoint-guard")
 gv = {v["name"]: v["expression"] for v in guard["spec"]["variables"]}
