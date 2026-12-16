@@ -24,6 +24,12 @@
   literal `endpointRef` listed in the new `tenantView.exportJwtEndpoints` (default `krateo-system/sse-proxy-internal-endpoint`). Templated and unlisted refs, and the
   showback endpoint, stay refused. Evaluated as CEL over the rendered policy by `hack/guardtest`.
 
+### Added (translation keys on the Cost showback nav entry)
+
+- The Cost showback page root carries `krateo.io/nav-group-key: app.portal.nav-group.administration` and `krateo.io/nav-label-key: app.showback.nav.cost-showback`
+  next to `krateo.io/nav-group`, on the platform page and on the tenant page the policy generates (one define, `showback.portal.set`). Without them a
+  localised sidebar shows the English label and opens a second "Administration" group. Annotations only, no values key.
+
 ### Added (severity on the platform Alerts)
 
 - `compositionShowback.alert.unattributed.severity` (default `Low`) and `compositionShowback.alert.stale.severity` (default `Medium`) render as the

@@ -108,7 +108,8 @@ fi
 helm template f "$FRONTEND_CRDS" | kubectl apply --server-side -f - >/dev/null && pass "frontend-crds $FLOOR" || abort "frontend-crds"
 kubectl -n kyverno rollout restart deploy/kyverno-background-controller >/dev/null
 kubectl -n kyverno rollout status deploy/kyverno-background-controller --timeout=300s >/dev/null || abort "background controller"
-L=$(bglog); grep -q 'setting the background scan interval.*3m' <<<"$L" \
+for _ in $(seq 1 30); do L=$(bglog); grep -q 'setting the background scan interval.*3m' <<<"$L" && break; sleep 2; done
+grep -q 'setting the background scan interval.*3m' <<<"$L" \
   && pass "background scan interval is 3m (the hourly burst, compressed)" || abort "Kyverno must be installed with BACKGROUND_SCAN_INTERVAL=3m on the background controller"
 
 step "2. NEGATIVE CONTROL: the last release's policies, two tenants, then $OLD_TENANTS tenants that exist when the policies are applied"
