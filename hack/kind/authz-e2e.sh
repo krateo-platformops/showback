@@ -61,7 +61,7 @@ trap cleanup EXIT INT TERM
 
 step "0. cluster + binary"
 CREATED=1
-kind create cluster --name "$CLUSTER" --kubeconfig "$KCFG" --wait 120s >/dev/null 2>&1 || { fail "kind create"; exit 1; }
+kind create cluster --name "$CLUSTER" --kubeconfig "$KCFG" --image mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 120s >/dev/null 2>&1 || { fail "kind create"; exit 1; }
 NODE="$CLUSTER-control-plane"
 case "$(docker exec "$NODE" uname -m)" in aarch64 | arm64) GOARCH=arm64 ;; *) GOARCH=amd64 ;; esac
 (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=$GOARCH go build -trimpath -o "$WORK/showback" .) && pass "showback built (linux/$GOARCH)" || { fail "go build"; exit 1; }
@@ -90,7 +90,7 @@ spec:
     spec:
       containers:
         - name: clickhouse
-          image: clickhouse/clickhouse-server:26.8-alpine
+          image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine
           env:
             - {name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}
             - name: ADMIN_PW
@@ -125,7 +125,7 @@ metadata: {name: jwks, labels: {app: jwks}}
 spec:
   containers:
     - name: httpd
-      image: busybox:1.37
+      image: mirror.gcr.io/library/busybox:1.37
       command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
       volumeMounts: [{name: www, mountPath: /www}]
   volumes: [{name: www, configMap: {name: jwks, items: [{key: jwks.json, path: .well-known/jwks.json}]}}]
@@ -166,7 +166,7 @@ spec:
   serviceAccountName: $2
   containers:
     - name: c
-      image: curlimages/curl:8.11.1
+      image: mirror.gcr.io/curlimages/curl:8.11.1
       command: ["sleep", "3600"]
       volumeMounts: [{name: tok, mountPath: /var/run/showback}]
   volumes:

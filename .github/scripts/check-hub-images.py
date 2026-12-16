@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Fail if CI would pull from Docker Hub's anonymous endpoint (429 Too Many Requests on shared runner IPs).
+
+Service containers are pulled by the runner before any step runs, and containerd inside a kind node does not read
+the runner daemon's settings, so a daemon-wide mirror cannot cover them: every image reference is written with the
+public mirror host instead (mirror.gcr.io/<hub path>, the same digests as Docker Hub). This script refuses, in the
+workflows, hack/ and the Dockerfile: an `image:` / `FROM` / `docker run|pull` reference without a registry host, one on
+docker.io, and a `kind create cluster` without --image. Run from the repo root; `--self-test` runs planted controls.
+"""
+import pathlib, re, sys
+
+ROOT = pathlib.Path(".")
+IMG = re.compile(r"""^\s*-?\s*image:\s*["']?([^\s"'$]+)""")
+FROM = re.compile(r"^FROM\s+(?:--\S+\s+)?([^\s$]+)")
+DOCKER = re.compile(r"\bdocker\s+(?:run|pull)\b")
+TOKEN = re.compile(r"(?<![\w./$-])((?:[a-z0-9.-]+(?::\d+)?/)?[a-z0-9][a-z0-9._-]*(?:/[a-z0-9._-]+)*:[A-Za-z0-9._-]+(?:@sha256:[0-9a-f]{64})?)(?![\w/])")
+
+
+def hub(ref):
+    first = ref.split("/")[0]
+    has_host = "/" in ref and ("." in first or ":" in first or first == "localhost")
+    return (not has_host) or first in ("docker.io", "registry-1.docker.io", "index.docker.io")
+
+
+def local(ref):
+    return ref.split(":")[0] in ("showback", "scratch") or ref.startswith(("${", "{"))
+
+
+def problems(path, text):
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        s = line.strip()
+        if s.startswith("#"):
+            continue
+        m = IMG.match(line) or (FROM.match(line) if path.name.startswith("Dockerfile") else None)
+        refs = [m.group(1)] if m else []
+        if DOCKER.search(line):
+            refs += [t for t in TOKEN.findall(line) if "/" in t or ":" in t]
+        for r in refs:
+            if r.startswith("-") or local(r) or re.fullmatch(r"\d+:\d+(/\w+)?", r):
+                continue
+            if hub(r):
+                out.append(f"{path}:{n}: Docker Hub reference {r!r}: write it as mirror.gcr.io/{r.removeprefix('docker.io/') if '/' in r else 'library/' + r}")
+        if re.search(r"\bkind\s+create\s+cluster\b", line) and "--image" not in line:
+            out.append(f"{path}:{n}: kind create cluster without --image (the default node image is pulled from Docker Hub)")
+    return out
+
+
+def files():
+    yield from sorted((ROOT / ".github/workflows").glob("*.y*ml"))
+    yield from sorted((ROOT / "hack").rglob("*.sh"))
+    if (ROOT / "Dockerfile").exists():
+        yield ROOT / "Dockerfile"
+
+
+def main():
+    bad = [p for f in files() for p in problems(f, f.read_text())]
+    for p in bad:
+        print("::error::" + p)
+    return 1 if bad else 0
+
+
+def self_test():
+    P = pathlib.Path
+    assert problems(P("w.yml"), "    image: clickhouse/clickhouse-server:26.8-alpine")
+    assert problems(P("w.yml"), "    image: busybox:1.37")
+    assert problems(P("w.yml"), "    image: docker.io/alpine/k8s:1.36.5")
+    assert not problems(P("w.yml"), "    image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine")
+    assert not problems(P("w.yml"), "    image: ghcr.io/x/y:1")
+    assert problems(P("Dockerfile"), "FROM golang:1.26 AS b")
+    assert not problems(P("Dockerfile"), "FROM mirror.gcr.io/library/golang:1.26 AS b")
+    assert problems(P("a.sh"), "docker run -d clickhouse/clickhouse-server:26.8-alpine")
+    assert not problems(P("a.sh"), "docker run -d -p 9000:9000 mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine")
+    assert problems(P("a.sh"), "kind create cluster --name x")
+    assert not problems(P("a.sh"), "kind create cluster --name x --image mirror.gcr.io/kindest/node:v1.37.0")
+    print("check-hub-images self-test ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(self_test() if "--self-test" in sys.argv else main())

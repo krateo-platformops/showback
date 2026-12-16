@@ -10,13 +10,27 @@ permissions:
   contents: read
 
 jobs:
+  # Docker Hub's anonymous pull limit answers 429 on shared runner IPs. Service containers are pulled before any step
+  # runs and kind nodes have their own containerd, so no daemon setting covers them: every image is written with the
+  # public mirror host (mirror.gcr.io, same digests as Docker Hub) and this job refuses a new bare Docker Hub reference.
+  hub-images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: No Docker Hub reference in CI
+        run: |
+          python3 .github/scripts/check-hub-images.py --self-test
+          python3 .github/scripts/check-hub-images.py
+
   go:
     runs-on: ubuntu-latest
     services:
       clickhouse:
         # The migration tests run against a real ClickHouse (refreshable materialized views, GA
         # since 24.10), the version the platform ships.
-        image: clickhouse/clickhouse-server:26.8-alpine
+        image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine
         env:
           CLICKHOUSE_SKIP_USER_SETUP: "1"
         ports:
@@ -168,7 +182,7 @@ jobs:
         # The ClickHouse the Krateo platform ships (krateo-observability clickstack). showback's
         # DDL uses refreshable materialized views, GA since 24.10. Testing against an older
         # server fails the migration ("experimental"), which says nothing about the platform.
-        image: clickhouse/clickhouse-server:26.8-alpine
+        image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine
         env:
           CLICKHOUSE_SKIP_USER_SETUP: "1"
         ports:
@@ -226,7 +240,7 @@ jobs:
           echo "::add-mask::$ADMIN_PASSWORD"; echo "::add-mask::$APP_PASSWORD"
           mkdir -p "$RUNNER_TEMP/users.d"
           bash hack/clickhouse/users-d.sh "$ADMIN_PASSWORD" "$APP_PASSWORD" noapp > "$RUNNER_TEMP/users.d/users.xml"
-          docker run -d --name ch -p 9000:9000 -v "$RUNNER_TEMP/users.d:/etc/clickhouse-server/users.d:ro" clickhouse/clickhouse-server:26.8-alpine >/dev/null
+          docker run -d --name ch -p 9000:9000 -v "$RUNNER_TEMP/users.d:/etc/clickhouse-server/users.d:ro" mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine >/dev/null
           chlog() { docker cp ch:/var/log/clickhouse-server/clickhouse-server.err.log - 2>/dev/null | grep -a -E "Code:|Exception|CANNOT|rror" | sed -E -f hack/clickhouse/mask.sed | cut -c1-600 | head -20; }
           trap chlog ERR
           for _ in $(seq 1 60); do
@@ -273,7 +287,7 @@ jobs:
           set -euo pipefail
           echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
           export KUBECONFIG="$RUNNER_TEMP/kubeconfig"
-          kind create cluster --name platform-e2e --kubeconfig "$KUBECONFIG" --wait 180s
+          kind create cluster --name platform-e2e --kubeconfig "$KUBECONFIG" --image mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 180s
           kind load docker-image showback:ci --name platform-e2e
       - name: Kyverno 3.9.2, and wait until it serves
         run: |
@@ -386,7 +400,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
-          kind create cluster --name tenant-budget --kubeconfig "$RUNNER_TEMP/kubeconfig" --wait 180s
+          kind create cluster --name tenant-budget --kubeconfig "$RUNNER_TEMP/kubeconfig" --image mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 180s
       - name: Kyverno 3.9.2 (application 1.19.2), background scan every 3 minutes, and wait until it serves
         run: |
           set -euo pipefail

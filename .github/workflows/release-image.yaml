@@ -31,7 +31,7 @@ jobs:
         # The ClickHouse the Krateo platform ships (krateo-observability clickstack). showback's
         # DDL uses refreshable materialized views, GA since 24.10. Testing against an older
         # server fails the migration ("experimental"), which says nothing about the platform.
-        image: clickhouse/clickhouse-server:26.8-alpine
+        image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine
         env:
           CLICKHOUSE_SKIP_USER_SETUP: "1"
         ports:
