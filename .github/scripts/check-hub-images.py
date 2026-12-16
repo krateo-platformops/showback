@@ -10,7 +10,7 @@ docker.io, and a `kind create cluster` without --image. Run from the repo root; 
 import pathlib, re, sys
 
 ROOT = pathlib.Path(".")
-IMG = re.compile(r"""^\s*-?\s*image:\s*["']?([^\s"'$]+)""")
+IMG = re.compile(r"""^\s*-?\s*(?:image|container):\s*["']?([^\s"'$]+)""")
 FROM = re.compile(r"^FROM\s+(?:--\S+\s+)?([^\s$]+)")
 DOCKER = re.compile(r"\bdocker\s+(?:run|pull)\b")
 TOKEN = re.compile(r"(?<![\w./$-])((?:[a-z0-9.-]+(?::\d+)?/)?[a-z0-9][a-z0-9._-]*(?:/[a-z0-9._-]+)*:[A-Za-z0-9._-]+(?:@sha256:[0-9a-f]{64})?)(?![\w/])")
@@ -96,6 +96,10 @@ def main():
 
 def self_test():
     P = pathlib.Path
+    assert problems(P("w.yml"), "jobs:\n  j:\n    services:\n      reg:\n        image: registry:2.8.3\n"), "services image must fail"
+    assert problems(P("w.yml"), "    container: golang:1.26"), "container shorthand must fail"
+    assert problems(P("w.yml"), "    container:\n      image: golang:1.26"), "container image must fail"
+    assert not problems(P("w.yml"), "    container: ${{ matrix.c }}")
     assert problems(P("a.sh"), "docker run -d mirror.gcr.io/library/busybox:1.37"), "a mirror reference needs its digest"
     assert problems(P("w.yml"), "    image: clickhouse/clickhouse-server:26.8-alpine")
     assert problems(P("w.yml"), "    image: busybox:1.37")
