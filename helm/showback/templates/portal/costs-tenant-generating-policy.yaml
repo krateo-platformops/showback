@@ -4,8 +4,8 @@
 {{- include "showback.kyvernoGate" . }}
 {{- /*
 The tenant Costs page is generated in every tenant namespace by two GeneratingPolicies, each from a define of showback.costs.* with the
-namespace and the tenant as placeholders, carried as one JSON document and parsed by json.unmarshal (as tenant-page-generating-policy.yaml
-does), so a change to the page is made once:
+namespace and the tenant as placeholders, carried as the `template` of the generate entry (showback.generateTemplate, as
+tenant-page-generating-policy.yaml does), so a change to the page is made once:
   - showback-tenant-costs:      the two RESTActions the page reads (their paths are the define the guard policy admits, showback.costs.path);
   - showback-tenant-costs-page: the widgets, and the Role and RoleBinding of the tenant's user.
 Two policies, so that no expression grows past what the page policy of the Cost showback page already is.
@@ -16,8 +16,6 @@ Two policies, so that no expression grows past what the page policy of the Cost 
 {{- range $d := regexSplit "\n---\n" (include $p.define (dict "ns" "__NS__" "user" "__USER__" "root" $root)) -1 }}
 {{- if trim $d }}{{ $docs = append $docs (fromYaml $d) }}{{ end }}
 {{- end }}
-{{- $json := toJson $docs }}
-{{- if contains "\"\"\"" $json }}{{ fail "the tenant costs page JSON contains a triple quote: it cannot be carried as a CEL raw string" }}{{ end }}
 ---
 # In every tenant namespace (krateo.io/tenant=true and a non-empty krateo.io/tenant-user label): {{ $p.what }}. The tenant is read from
 # the label, never from the namespace name. synchronize: true, so it follows the namespace and a changed page (a helm upgrade) reaches every tenant.
@@ -51,14 +49,12 @@ spec:
   variables:
     - name: tenant
       expression: 'string(object.metadata.labels["krateo.io/tenant-user"])'
-    # Injection-safe splice: __NS__ and __USER__ are replaced inside a JSON document. The namespace is a DNS label and the user comes
-    # from a LABEL value (only [A-Za-z0-9._-], at most 63 characters), so neither can hold a quote, a backslash or a control character that
-    # would break the JSON or add a field. NEVER switch the user's source to a free-text
-    # value such as an annotation.
-    - name: objects
-      expression: |-
-        json.unmarshal(r"""{{ $json }}""".replace("__NS__", string(object.metadata.name)).replace("__USER__", variables.tenant))
+    # The namespace and the tenant enter the objects as VALUES of the template's placeholders, never as spliced text, so neither can add a
+    # field. The tenant is read from the label, never from a free-text value such as an annotation.
   generate:
-    - expression: generator.Apply(object.metadata.name, variables.objects)
+    - template:
+        interpolate: cel
+        value: |-
+          {{- include "showback.generateTemplate" $docs | nindent 10 }}
 {{- end }}
 {{- end }}

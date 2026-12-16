@@ -3,14 +3,12 @@
 {{- /*
 The objects below are the ones page-tenant.yaml renders for a listed namespace, from the SAME define
 (showback.portal.tenantObjects), with the namespace and the user as placeholders. They are carried as one JSON document
-and parsed by json.unmarshal, so a change to the page is made once and reaches both paths.
+and carried as the `template` of the generate entry (showback.generateTemplate), so a change to the page is made once and reaches both paths.
 */}}
 {{- $docs := list }}
 {{- range $d := regexSplit "\n---\n" (include "showback.portal.tenantObjects" (dict "ns" "__NS__" "user" "__USER__" "root" .)) -1 }}
 {{- if trim $d }}{{ $docs = append $docs (fromYaml $d) }}{{ end }}
 {{- end }}
-{{- $json := toJson $docs }}
-{{- if contains "\"\"\"" $json }}{{ fail "the tenant page JSON contains a triple quote: it cannot be carried as a CEL raw string" }}{{ end }}
 # In every tenant namespace (krateo.io/tenant=true and a non-empty krateo.io/tenant-user label), the tenant variant of the
 # Cost showback page: the widgets, and the namespaced Role and RoleBinding that let that tenant's user read them (the widgets
 # by name and the one RESTAction; never a ClusterRole). The user is read from the label, never from the namespace name.
@@ -54,12 +52,11 @@ spec:
   variables:
     - name: tenant
       expression: 'string(object.metadata.labels["krateo.io/tenant-user"])'
-    # Injection-safe splice: __NS__ and __USER__ are replaced inside a JSON document. The namespace is a DNS label and the user comes
-    # from a LABEL value (only [A-Za-z0-9._-], at most 63 characters), so neither can hold a quote, a backslash or a control character
-    # that would break the JSON or add a field. NEVER switch the user's source to a free-text value such as an annotation.
-    - name: objects
-      expression: |-
-        json.unmarshal(r"""{{ $json }}""".replace("__NS__", string(object.metadata.name)).replace("__USER__", variables.tenant))
+    # The namespace and the user enter the page as VALUES of the template's placeholders (((object.metadata.name)), ((variables.tenant))),
+    # never as spliced text, so neither can add a field. The user is still read from the label, never from a free-text value.
   generate:
-    - expression: generator.Apply(object.metadata.name, variables.objects)
+    - template:
+        interpolate: cel
+        value: |-
+          {{- include "showback.generateTemplate" $docs | nindent 10 }}
 {{- end }}

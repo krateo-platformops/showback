@@ -80,7 +80,6 @@ namespace name; never a ClusterRole. Same shape as the tenant page policy.
 {{- range $d := regexSplit "\n---\n" (include "showback.charges.tenantObjects" (dict "ns" "__NS__" "user" "__USER__" "root" .)) -1 }}
 {{- if trim $d }}{{ $docs = append $docs (fromYaml $d) }}{{ end }}
 {{- end }}
-{{- $json := toJson $docs }}
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
@@ -112,10 +111,10 @@ spec:
   variables:
     - name: tenant
       expression: 'string(object.metadata.labels["krateo.io/tenant-user"])'
-    # Injection-safe splice, as in the tenant page policy: the namespace is a DNS label and the user a LABEL value.
-    - name: objects
-      expression: |-
-        json.unmarshal(r"""{{ $json }}""".replace("__NS__", string(object.metadata.name)).replace("__USER__", variables.tenant))
+    # The namespace and the user enter the objects as VALUES of the template's placeholders, as in the tenant page policy.
   generate:
-    - expression: generator.Apply(object.metadata.name, variables.objects)
+    - template:
+        interpolate: cel
+        value: |-
+          {{- include "showback.generateTemplate" $docs | nindent 10 }}
 {{- end }}

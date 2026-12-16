@@ -344,3 +344,98 @@ jobs:
           name: platform-e2e-diagnostics
           path: ${{ runner.temp }}/diag
           if-no-files-found: warn
+
+  # The per-tenant GeneratingPolicies against Kyverno's per-request CEL cost budget (3,000,000 units for one background request of up to
+  # 100 namespaces): the previous release's policies (a JSON string parsed in CEL, ~277,000 units per namespace) must fail with
+  # "cost budget exceeded" here, or the job proves nothing; this chart's policies (a generate template) must not, with 120 tenants,
+  # across several scan intervals. hack/kind/tenant-policy-budget-e2e.sh creates nothing outside the kind cluster of this job.
+  tenant-policy-budget-kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # The last release whose tenant policies parse the page as a JSON string in CEL: the negative control, fixed on purpose.
+      OLD_RELEASE: 0.12.3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: The previous release's chart (the negative control)
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin "refs/tags/$OLD_RELEASE:refs/tags/$OLD_RELEASE"
+          mkdir -p "$RUNNER_TEMP/old"
+          git archive "$OLD_RELEASE" helm/showback | tar -x -C "$RUNNER_TEMP/old"
+          grep -q 'json.unmarshal' "$RUNNER_TEMP/old/helm/showback/templates/portal/tenant-page-generating-policy.yaml"
+      # Public. Only the RESTAction CRD is used.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: krateo-platformops/snowplow
+          ref: 295c474093ef2fed5d247d981d89f21e15c00290
+          path: snowplow
+          persist-credentials: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v3.19.0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pyyaml
+      - name: Install kind and kubectl
+        uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
+        with:
+          install_only: true
+      - name: Create the kind cluster
+        run: |
+          set -euo pipefail
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+          kind create cluster --name tenant-budget --kubeconfig "$RUNNER_TEMP/kubeconfig" --wait 180s
+      - name: Kyverno 3.9.2 (application 1.19.2), background scan every 3 minutes, and wait until it serves
+        run: |
+          set -euo pipefail
+          # The scan interval is one hour by default: the same burst, compressed, so that several scans fit in the job.
+          helm upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2 -n kyverno --create-namespace \
+            --set-json 'backgroundController.extraEnvVars=[{"name":"BACKGROUND_SCAN_INTERVAL","value":"3m"}]' --set features.logging.verbosity=3 \
+            --set backgroundController.resources.limits.memory=1Gi \
+            --set backgroundController.extraArgs.clientRateLimitQPS=200 --set backgroundController.extraArgs.clientRateLimitBurst=400 --wait --timeout 8m
+          for d in kyverno-admission-controller kyverno-background-controller kyverno-cleanup-controller kyverno-reports-controller; do
+            kubectl -n kyverno rollout status "deployment/$d" --timeout=180s
+          done
+          t0=$SECONDS
+          until kubectl -n kyverno get endpointslices -l kubernetes.io/service-name=kyverno-svc -o jsonpath='{.items[*].endpoints[*].conditions.ready}' | grep -q true; do
+            [ $((SECONDS-t0)) -lt 180 ] || { echo "kyverno-svc has no ready endpoint within 180s"; exit 1; }; sleep 2
+          done
+          until kubectl apply --dry-run=server -f - >/dev/null 2>&1 <<'YAML'
+          apiVersion: policies.kyverno.io/v1
+          kind: ValidatingPolicy
+          metadata: {name: readiness-probe}
+          spec:
+            validationActions: [Audit]
+            matchConstraints: {resourceRules: [{apiGroups: [""], apiVersions: [v1], operations: [CREATE], resources: [configmaps]}]}
+            validations: [{expression: "true", message: "probe"}]
+          YAML
+          do
+            [ $((SECONDS-t0)) -lt 300 ] || { echo "policy webhook did not answer within 300s"; exit 1; }; sleep 2
+          done
+      - name: Tenant policies against the CEL cost budget
+        shell: bash
+        env:
+          SNOWPLOW: ${{ github.workspace }}/snowplow
+        run: |
+          set -o pipefail
+          export OLD_CHART="$RUNNER_TEMP/old/helm/showback"
+          bash hack/kind/tenant-policy-budget-e2e.sh 2>&1 | tee "$RUNNER_TEMP/e2e.log"
+      - name: Summary
+        if: always()
+        run: |
+          [ -f "$RUNNER_TEMP/e2e.log" ] && { echo '```'; grep -E '^(PASS|FAIL|ABORT|==)' "$RUNNER_TEMP/e2e.log" | cut -c1-300; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Collect diagnostics
+        if: failure() || cancelled()
+        run: |
+          d="$RUNNER_TEMP/diag"; mkdir -p "$d"
+          kubectl get generatingpolicies,updaterequests -A -o wide > "$d/objects.txt" 2>&1 || true
+          for n in admission background cleanup reports; do kubectl -n kyverno logs "deploy/kyverno-$n-controller" --tail=3000 > "$d/kyverno-$n.log" 2>&1 || true; done
+          cp "$RUNNER_TEMP/e2e.log" "$d/e2e.log" || true
+      - name: Upload diagnostics
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tenant-policy-budget-diagnostics
+          path: ${{ runner.temp }}/diag

@@ -80,6 +80,30 @@ Fail unless Kyverno's policy API is served (tenantView). Never skips silently.
 {{- end }}
 
 {{/*
+The `template` of a GeneratingPolicy generate entry (interpolate: cel) for the objects of ONE tenant namespace.
+Call: include "showback.generateTemplate" $docs, where $docs is the list of decoded objects rendered with the placeholders
+__NS__ (the namespace) and __USER__ (the tenant user).
+
+Why not json.unmarshal of the page as a CEL string: Kyverno charges every CEL evaluation of a background request to ONE budget
+(3,000,000 units for the whole UpdateRequest, up to 100 namespaces), and parsing a 20 KB JSON string plus a string replace over
+it costs ~277,000 units: the eleventh namespace of the request is refused ("cel: per-request cost budget exceeded") and nothing
+is generated or put back for it. The template is parsed once, when the policy is compiled; per namespace Kyverno copies the static
+tree and evaluates only the placeholders (`((object.metadata.name))`, `((variables.tenant))`), a few units each.
+A placeholder is a value, never spliced text: a namespace or user cannot add a field. Literal `((` in the page (a jq expression) is
+escaped as `\((`, the template's own escape, before the placeholders are put in. Needs Kyverno 1.19.0 or later (policies.kyverno.io/v1
+`generate[].template`).
+*/}}
+{{- define "showback.generateTemplate" -}}
+{{- $j := toJson . -}}
+{{- $j = replace "((" `\\((` $j -}}
+{{- $j = replace "__NS__" "((object.metadata.name))" $j -}}
+{{- $j = replace "__USER__" "((variables.tenant))" $j -}}
+{{- $out := list -}}
+{{- range $d := fromJsonArray $j }}{{ $out = append $out (toYaml $d) }}{{ end -}}
+{{- join "\n---\n" $out -}}
+{{- end }}
+
+{{/*
 In-cluster URL of the showback Service.
 */}}
 {{- define "showback.url" -}}

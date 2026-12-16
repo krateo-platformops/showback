@@ -2,12 +2,34 @@
 
 ## Unreleased
 
+### Fixed (per-tenant pages not generated for all tenants: Kyverno's CEL cost budget)
+
+- The GeneratingPolicies `showback-tenant-page`, `showback-tenant-costs`, `showback-tenant-costs-page` and `showback-tenant-charges` built the objects of a
+  tenant with `json.unmarshal(r"""<JSON>""".replace("__NS__", ...).replace("__USER__", ...))`. Parsing and replacing over the 20 KB page cost about 277,000
+  CEL units per namespace, and Kyverno's background controller charges every evaluation of one UpdateRequest (up to 100 namespaces: the existing tenants at
+  policy creation, and again at every background scan, hourly by default) to ONE budget of 3,000,000 units. From the eleventh namespace of a request the
+  controller logged `failed to evaluate policy: cel: per-request cost budget exceeded`, a deleted page object was not put back and a changed page (an
+  upgrade) did not reach those tenants. The objects are now the `template` of the `generate` entry (`interpolate: cel`): Kyverno parses it once, copies the
+  static tree per namespace and evaluates only the placeholders `((object.metadata.name))` and `((variables.tenant))`, as values, so a namespace or user can
+  not add a field. About 120 units per namespace for the page (a full request of 100 namespaces uses under 1% of the budget; more tenants only mean more
+  requests), 2,000 times less. What is generated is unchanged field for field (compared by the end-to-end job against the previous release's objects).
+  **Needs Kyverno 1.19.0 or later** (CI runs Kyverno 3.9.2, application 1.19.2): an older Kyverno has no `generate[].template` and refuses the policy.
+  Tested by `hack/kind/tenant-policy-budget-e2e.sh` (120 tenants, scan interval 1m, with the previous release's policies as the negative control that does log
+  the budget error) and, per namespace, by `hack/guardtest/cost_test.go`.
+
 ### Fixed (guard: exportJwt on a RESTAction that does not call showback)
 
 - The guard policy refused `exportJwt` in every RESTAction outside `tenantView.namespace`, so the first update of an unrelated RESTAction that forwards the
   requester's token to its own endpoint (the portal's event feed) was refused. The token may now leave a RESTAction outside the showback namespace only toward a
   literal `endpointRef` listed in the new `tenantView.exportJwtEndpoints` (default `krateo-system/sse-proxy-internal-endpoint`). Templated and unlisted refs, and the
   showback endpoint, stay refused. Evaluated as CEL over the rendered policy by `hack/guardtest`.
+
+### Added (translation keys on the Cost showback nav entry)
+
+- Every page root the chart emits (Cost showback, Costs, Showback admin; static and policy-generated) carries `krateo.io/nav-group-key:
+  app.portal.nav-group.administration` and a `krateo.io/nav-label-key` (`app.showback.nav.cost-showback`, `app.showback.nav.costs`, `app.showback.nav.showback`)
+  next to the literal `nav-group` and `nav-label`, which stay as the fallback. A test fails if any emitter has a `nav-label` without its key. Without them a
+  localised sidebar shows the English label and opens a second "Administration" group. Annotations only, no values key.
 
 ### Added (severity on the platform Alerts)
 

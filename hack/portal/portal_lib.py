@@ -114,3 +114,35 @@ def tenant_filter(docs):
 def tenant_out(docs, daily_items, month, error=None):
     """What showback-tenant returns for a month: the filter run over the stage output."""
     return json.loads(run("jq", "-c", tenant_filter(docs), inp=json.dumps({"month": month, "showback": {"items": daily_items}, "showbackError": error})).stdout)
+
+
+def template_objects(policy, ns, user):
+    """The objects a GeneratingPolicy generates for one tenant, from its generate[].template (interpolate: cel), as Kyverno
+    renders it (pkg/cel/policies/gpol/template): `\\((` is a literal `((`, `((expr))` is replaced by the value of expr. Only the two
+    expressions the chart uses are known; any other placeholder is a failure, never a silent pass."""
+    gen = policy["spec"]["generate"]
+    assert len(gen) == 1 and "expression" not in gen[0] and gen[0]["template"]["interpolate"] == "cel", "the policy generates through one cel template"
+    values = {"object.metadata.name": ns, "variables.tenant": user}
+
+    def scan(s):
+        out, i = [], 0
+        while i < len(s):
+            if s.startswith("\\((", i):
+                out.append("(("); i += 3
+            elif s.startswith("((", i):
+                j = s.index("))", i)
+                out.append(values[s[i + 2:j].strip()]); i = j + 2
+            else:
+                out.append(s[i]); i += 1
+        return "".join(out)
+
+    def walk(v):
+        if isinstance(v, dict):
+            for k in v:
+                assert "((" not in k, f"a placeholder in the key {k!r} (not supported by Kyverno)"
+            return {k: walk(x) for k, x in v.items()}
+        if isinstance(v, list):
+            return [walk(x) for x in v]
+        return scan(v) if isinstance(v, str) else v
+
+    return [walk(d) for d in yaml.safe_load_all(gen[0]["template"]["value"]) if d]
