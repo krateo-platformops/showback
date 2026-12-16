@@ -59,6 +59,25 @@ def buildx_problems(path, text):
     return out
 
 
+def kind_action_problems(path, text):
+    # helm/kind-action creates its cluster from kindest/node on Docker Hub unless node_image says otherwise.
+    out = []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r"^( *)(- )?uses:\s*helm/kind-action@", line)
+        if not m:
+            continue
+        indent = len(m.group(1)) + (2 if m.group(2) else 0)
+        block = []
+        for nxt in lines[i + 1:]:
+            if nxt.strip() and (len(nxt) - len(nxt.lstrip())) < indent:
+                break
+            block.append(nxt)
+        if not any(re.fullmatch(r"\s*node_image:\s*mirror\.gcr\.io/kindest/node:\S+@sha256:[0-9a-f]{64}\s*", b) for b in block):
+            out.append(f"{path}:{i + 1}: helm/kind-action without `node_image: mirror.gcr.io/kindest/node:<tag>@sha256:<digest>`")
+    return out
+
+
 def files():
     yield from sorted((ROOT / ".github/workflows").glob("*.y*ml"))
     for f in sorted(ROOT.rglob("*")):
@@ -69,7 +88,7 @@ def files():
 
 
 def main():
-    bad = [p for f in files() for p in problems(f, f.read_text()) + (buildx_problems(f, f.read_text()) if f.suffix in (".yml", ".yaml") else [])]
+    bad = [p for f in files() for p in problems(f, f.read_text()) + (buildx_problems(f, f.read_text()) + kind_action_problems(f, f.read_text()) if f.suffix in (".yml", ".yaml") else [])]
     for p in bad:
         print("::error::" + p)
     return 1 if bad else 0
@@ -92,6 +111,10 @@ def self_test():
     assert not problems(P("a.sh"), "kind create cluster --name x --image mirror.gcr.io/kindest/node:v1.37.0@sha256:0000000000000000000000000000000000000000000000000000000000000000")
     assert buildx_problems(P("w.yml"), "      - uses: docker/setup-buildx-action@v4\n      - run: x\n")
     assert not buildx_problems(P("w.yml"), "      - uses: docker/setup-buildx-action@v4\n        with:\n          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:0000000000000000000000000000000000000000000000000000000000000000\n      - run: x\n")
+    ka = "      - name: Install kind\n        uses: helm/kind-action@abc # v1\n        with:\n          install_only: true\n"
+    assert kind_action_problems(P("w.yml"), ka), "kind-action without node_image must fail"
+    assert kind_action_problems(P("w.yml"), ka + "          node_image: kindest/node:v1.37.0\n"), "a bare node_image must fail"
+    assert not kind_action_problems(P("w.yml"), ka + "          node_image: mirror.gcr.io/kindest/node:v1.37.0@sha256:" + "0" * 64 + "\n      - run: x\n")
     print("check-hub-images self-test ok")
     return 0
 
