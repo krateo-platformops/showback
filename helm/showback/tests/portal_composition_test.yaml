@@ -22,7 +22,7 @@ tests:
     asserts:
       - notMatchRegex: {path: 'spec.validations[3].expression', pattern: 'showback-tenant-costs'}
         template: templates/tenant-view-guard-policy.yaml
-      - lengthEqual: {path: spec.variables, count: 3}
+      - lengthEqual: {path: spec.variables, count: 4}
         template: templates/tenant-view-guard-policy.yaml
       - notMatchRegex: {path: 'spec.validations[3].messageExpression', pattern: 'showback-tenant-costs'}
         template: templates/tenant-view-guard-policy.yaml

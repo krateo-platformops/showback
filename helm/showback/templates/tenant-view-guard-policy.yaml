@@ -34,10 +34,6 @@ spec:
       expression: >-
         object.spec.?api.orValue([]).filter(s,
           s.?endpointRef.namespace.orValue("") == "{{ .Values.tenantView.namespace }}")
-    # The only destinations a RESTAction outside the showback namespace may send the requester's own token to (exportJwt).
-    - name: jwtEndpoints
-      expression: >-
-        {{ .Values.tenantView.exportJwtEndpoints | toJson }}
     - name: tenant
       expression: >-
         namespaceObject.metadata.?labels["krateo.io/tenant"].orValue("") == "true"
@@ -57,6 +53,10 @@ spec:
       expression: >-
         {{ include "showback.costs.pathsCEL" "composition" }}
 {{- end }}
+    # The only destinations a RESTAction outside the showback namespace may send the requester's own token to (exportJwt).
+    - name: jwtEndpoints
+      expression: >-
+        {{ .Values.tenantView.exportJwtEndpoints | toJson }}
   validations:
     - expression: >-
         size(variables.stages) == 0
