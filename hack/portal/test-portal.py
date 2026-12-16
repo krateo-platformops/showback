@@ -49,10 +49,9 @@ check(len(ten) == 15, f"tenant page: 15 widgets, a month filter but no tenant Se
 # 1b. the GeneratingPolicy generates exactly what the static path renders (same define, placeholders substituted as the policy does)
 import re
 pol = next(d for d in gen if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-page")
-expr = next(v["expression"] for v in pol["spec"]["variables"] if v["name"] == "objects")
-raw = re.fullmatch(r'json\.unmarshal\(r"""(.*)"""\.replace\("__NS__", string\(object\.metadata\.name\)\)\.replace\("__USER__", variables\.tenant\)\)', expr, re.S)
-check(raw is not None, "the policy's objects variable is json.unmarshal of one raw JSON string with the two placeholders substituted")
-generated = json.loads(raw.group(1).replace("__NS__", "acme").replace("__USER__", "acme"))
+check(not any(v["name"] == "objects" for v in pol["spec"]["variables"]) and "json.unmarshal" not in json.dumps(pol["spec"]), "the policy parses no JSON string in CEL: the page is a generate template (Kyverno charges every CEL evaluation of a background request to one shared budget)")
+generated = L.template_objects(pol, "acme", "acme")
+check(len(pol["spec"]["generate"][0]["template"]["value"]) > 1000 and "((object.metadata.name))" in pol["spec"]["generate"][0]["template"]["value"], "the namespace enters through the placeholder ((object.metadata.name))")
 static = [d for d in on if d["metadata"].get("namespace") == "acme" and d["kind"] != "GeneratingPolicy"]
 key = lambda d: (d["kind"], d["metadata"]["name"])
 check(len(generated) == len(static) == 17 and sorted(map(key, generated)) == sorted(map(key, static)), f"generated and static render the same objects ({len(generated)} and {len(static)}: 15 widgets, Role, RoleBinding)")

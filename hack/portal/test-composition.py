@@ -58,10 +58,8 @@ check(len(admin) == 15, f"admin page: 15 widgets ({len(admin)})")
 def carried(name):
     """The JSON document a generating policy carries, with its placeholders substituted as the policy does."""
     pol = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
-    expr = next(v["expression"] for v in pol["spec"]["variables"] if v["name"] == "objects")
-    raw = re.fullmatch(r'json\.unmarshal\(r"""(.*)"""\.replace\("__NS__", string\(object\.metadata\.name\)\)\.replace\("__USER__", variables\.tenant\)\)', expr, re.S)
-    check(raw is not None, f"{name}: the objects variable is json.unmarshal of one raw JSON string with its placeholders substituted")
-    return pol, json.loads(raw.group(1).replace("__NS__", "acme").replace("__USER__", "acme"))
+    check(not any(v["name"] == "objects" for v in pol["spec"]["variables"]) and "json.unmarshal" not in json.dumps(pol["spec"]), f"{name}: no JSON string is parsed in CEL: the objects are a generate template")
+    return pol, L.template_objects(pol, "acme", "acme")
 
 
 pol, gen_ra = carried("showback-tenant-costs")

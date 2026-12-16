@@ -476,6 +476,13 @@ Three blocks of `helm/showback/values.yaml`, all off by default (the default ren
 - `tenantView`: needs Kyverno serving `policies.kyverno.io/v1`. The chart ships the grants for Kyverno's background controller
   (create/update/patch/delete RESTActions) and reports controller (read them) as aggregated ClusterRoles
   (`rbac.aggregateToKyverno`, default true). One release per cluster (the policies and ClusterRoles have fixed names).
+  **Kyverno 1.19.0 or later**: the per-tenant policies (`showback-tenant-page`, `showback-tenant-costs`,
+  `showback-tenant-costs-page`, `showback-tenant-charges`) carry the objects of a tenant as the `template` of a `generate` entry
+  (`interpolate: cel`), not as a JSON string parsed in CEL. Kyverno charges every CEL evaluation of one background request (up to
+  100 namespaces) to one budget of 3,000,000 units, and parsing the page cost about 277,000 units per namespace, so from the
+  eleventh namespace of a request nothing was generated or put back. A template is parsed once, and per namespace only its
+  placeholders (`((object.metadata.name))`, `((variables.tenant))`) are evaluated: about 120 units for the page. Older Kyverno
+  refuses the policy (no `template` field) instead of generating less.
 - `priceList.load`: one POST of a price list. Give `configMapName` (key `pricelist.json`, in the release
   namespace) or `inline`. A changed list or `revision` is a new Job; the old one is pruned.
 

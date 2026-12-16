@@ -172,11 +172,17 @@ tests:
       - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {krateo.io/tenant: "true"}}
         documentIndex: 2
       # The tenant's read access: get and list on charges, in its own namespace, to the user of the label, never a ClusterRole.
-      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"verbs":\["get","list"\]'}
+      - equal: {path: 'spec.generate[0].template.interpolate', value: cel}
         documentIndex: 2
-      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"kind":"Role"'}
+      - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'json.unmarshal'}
         documentIndex: 2
-      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: 'ClusterRole'}
+      - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'verbs:\n  - get\n  - list'}
+        documentIndex: 2
+      - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'kind: Role\n'}
+        documentIndex: 2
+      - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'namespace: \(\(object.metadata.name\)\)'}
+        documentIndex: 2
+      - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'ClusterRole'}
         documentIndex: 2
 
   - it: ships the grants Kyverno's background controller needs for the tenant Role
