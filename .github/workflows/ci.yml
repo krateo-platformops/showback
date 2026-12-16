@@ -95,6 +95,11 @@ jobs:
         run: |
           python -m pip install pyyaml jsonschema
           python -I hack/portal/test-portal.py
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: hack/guardtest/go.mod
+      - name: Guard policy exportJwt rule (CEL over the rendered policy)
+        run: cd hack/guardtest && go test ./...
       - name: Composition-level portal pages validate against the real widget CRDs
         # The tenant Costs page and the admin Showback page (and the guard's allow-list of the tenant RESTActions, string for string), rendered
         # and resolved over recorded-shape input against the frontend-crds at the floor; planted undeclared fields must fail.

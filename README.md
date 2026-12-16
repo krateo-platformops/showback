@@ -133,7 +133,8 @@ stages and call showback through `showback-endpoint`, an Endpoint Secret that ho
 authn JWT, unchanged. A call snowplow makes in the background (a prewarm) carries snowplow's own identity or no token, and is refused: that identity
 is in no admin group (`403` or `401`), and snowplow keeps its good cached answer. The response is fetched with the requester's token, but cached
 and gated by snowplow's RBAC on the RESTAction, which only platform admins can read. The guard policy refuses `exportJwt` in any RESTAction outside
-`tenantView.namespace`. Nothing else is rendered for this: no ServiceAccount, no token Secret.
+`tenantView.namespace`, except on a stage whose `endpointRef` is a literal `namespace/name` listed in `tenantView.exportJwtEndpoints` (default: the portal's
+event feed, `krateo-system/sse-proxy-internal-endpoint`, which authorizes with the caller's own token); a templated ref, an unlisted one and the showback endpoint are refused. Nothing else is rendered for this: no ServiceAccount, no token Secret.
 
 The page reads (`GET /v1/feeds`, `GET /v1/unattributed`, `GET /v1/composition-items` and the composition modes of `GET /v1/resources`) have strict
 parameters (nothing unknown, each given once, so a second `tenant` can never be smuggled in behind the pinned one). A tenant's page reaches them only
