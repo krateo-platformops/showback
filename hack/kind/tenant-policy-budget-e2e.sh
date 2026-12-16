@@ -31,7 +31,7 @@ HERE="$(cd "$(dirname "$0")/../.." && pwd)"
 : "${KUBECONFIG:?point KUBECONFIG at a disposable kind cluster}" "${SNOWPLOW:?snowplow checkout}" "${OLD_CHART:?chart directory of the last release}"
 TENANTS=${TENANTS:-120}
 OLD_TENANTS=${OLD_TENANTS:-15}
-S="$(mktemp -d)"; trap 'rm -rf "$S"' EXIT
+S="$(mktemp -d)"; trap 'kill "${FOLLOW_PID:-0}" 2>/dev/null; rm -rf "$S"' EXIT
 export KUBECONFIG
 FAILS=0
 pass() { echo "PASS  $*"; }
@@ -39,7 +39,18 @@ fail() { echo "FAIL  $*"; FAILS=$((FAILS+1)); }
 step() { echo; echo "== $* =="; }
 abort() { echo "ABORT $*"; echo "$FAILS check(s) failed"; exit 1; }
 PY() { python3 -I "$HERE/hack/kind/tenant_objects.py" "$@"; }
-bglog() { kubectl -n kyverno logs deploy/kyverno-background-controller --since=24h 2>&1; }
+# The kubelet rotates a container log at 10 MiB and the background controller logs far more than that while it generates, so a `kubectl
+# logs` read at the end would miss old lines (a budget error among them). The log of the current pod is followed into a file from the
+# moment the pod starts; `follow` is called after every restart of the pod and starts a new file.
+FOLLOW=0
+follow() {
+  [ -n "${FOLLOW_PID:-}" ] && kill "$FOLLOW_PID" 2>/dev/null
+  FOLLOW=$((FOLLOW+1)); : > "$S/bg.$FOLLOW.log"
+  local pod; pod=$(kubectl -n kyverno get pods -l app.kubernetes.io/component=background-controller --sort-by=.metadata.creationTimestamp -o name | tail -1)
+  kubectl -n kyverno logs -f --tail=-1 "$pod" >> "$S/bg.$FOLLOW.log" 2>&1 &
+  FOLLOW_PID=$!
+}
+bglog() { cat "$S/bg.$FOLLOW.log"; }
 budget_errors() { bglog | grep -c 'cost budget' || true; }
 
 render() {  # render CHART_DIR OUT [extra helm args]: the ClusterRoles Kyverno aggregates and every GeneratingPolicy of the chart
@@ -82,6 +93,7 @@ reset() {  # delete the policies, the tenants and what they generated; a fresh b
   kubectl delete clusterrole -l app.kubernetes.io/name=showback >/dev/null 2>&1
   kubectl -n kyverno rollout restart deploy/kyverno-background-controller >/dev/null
   kubectl -n kyverno rollout status deploy/kyverno-background-controller --timeout=300s >/dev/null
+  follow
 }
 apply_policies() {  # apply_policies RENDERED: Kyverno checks the grants when a policy is created, so the ClusterRoles go first
   kubectl apply --server-side --force-conflicts -f "$1" >/dev/null 2>"$S/apply.err" && return 0
@@ -108,6 +120,7 @@ fi
 helm template f "$FRONTEND_CRDS" | kubectl apply --server-side -f - >/dev/null && pass "frontend-crds $FLOOR" || abort "frontend-crds"
 kubectl -n kyverno rollout restart deploy/kyverno-background-controller >/dev/null
 kubectl -n kyverno rollout status deploy/kyverno-background-controller --timeout=300s >/dev/null || abort "background controller"
+follow
 for _ in $(seq 1 30); do L=$(bglog); grep -q 'setting the background scan interval.*3m' <<<"$L" && break; sleep 2; done
 grep -q 'setting the background scan interval.*3m' <<<"$L" \
   && pass "background scan interval is 3m (the hourly burst, compressed)" || abort "Kyverno must be installed with BACKGROUND_SCAN_INTERVAL=3m on the background controller"
