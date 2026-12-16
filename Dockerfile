@@ -1,6 +1,6 @@
 # Build environment
 # -----------------
-FROM mirror.gcr.io/library/golang:1.26-trixie AS builder
+FROM mirror.gcr.io/library/golang:1.26-trixie@sha256:d4ca7b1da911392371dfaa6475e733b7a6426da36ab8d28ccc7b0899c8191cf9 AS builder
 LABEL stage=builder
 
 WORKDIR /src

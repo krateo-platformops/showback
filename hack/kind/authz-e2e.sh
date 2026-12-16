@@ -90,7 +90,7 @@ spec:
     spec:
       containers:
         - name: clickhouse
-          image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine
+          image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine@sha256:fc7552f46e4372269d0869b67717a077e7186a7b14719d302f97efac39a3c1f5
           env:
             - {name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}
             - name: ADMIN_PW
@@ -125,7 +125,7 @@ metadata: {name: jwks, labels: {app: jwks}}
 spec:
   containers:
     - name: httpd
-      image: mirror.gcr.io/library/busybox:1.37
+      image: mirror.gcr.io/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
       command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
       volumeMounts: [{name: www, mountPath: /www}]
   volumes: [{name: www, configMap: {name: jwks, items: [{key: jwks.json, path: .well-known/jwks.json}]}}]
@@ -166,7 +166,7 @@ spec:
   serviceAccountName: $2
   containers:
     - name: c
-      image: mirror.gcr.io/curlimages/curl:8.11.1
+      image: mirror.gcr.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
       command: ["sleep", "3600"]
       volumeMounts: [{name: tok, mountPath: /var/run/showback}]
   volumes:

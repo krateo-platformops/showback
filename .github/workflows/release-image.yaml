@@ -31,7 +31,7 @@ jobs:
         # The ClickHouse the Krateo platform ships (krateo-observability clickstack). showback's
         # DDL uses refreshable materialized views, GA since 24.10. Testing against an older
         # server fails the migration ("experimental"), which says nothing about the platform.
-        image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine
+        image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine@sha256:fc7552f46e4372269d0869b67717a077e7186a7b14719d302f97efac39a3c1f5
         env:
           CLICKHOUSE_SKIP_USER_SETUP: "1"
         ports:
@@ -45,7 +45,7 @@ jobs:
       - uses: docker/setup-buildx-action@v4
         with:
           # the buildkit image is pulled from docker.io by default (429 on shared runner IPs)
-          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - name: Log in to GHCR
         uses: docker/login-action@v4
         with:
