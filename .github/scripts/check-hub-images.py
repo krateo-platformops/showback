@@ -46,6 +46,15 @@ def problems(path, text):
     return out
 
 
+def buildx_problems(path, text):
+    # docker/setup-buildx-action pulls moby/buildkit from docker.io unless told otherwise.
+    out = []
+    for m in re.finditer(r"uses:\s*docker/setup-buildx-action@\S+[^\n]*\n((?:[ ]+[^\n]*\n)*)", text):
+        if "driver-opts: image=mirror.gcr.io/" not in m.group(1):
+            out.append(f"{path}: docker/setup-buildx-action without `driver-opts: image=mirror.gcr.io/moby/buildkit:...` (buildkit comes from Docker Hub)")
+    return out
+
+
 def files():
     yield from sorted((ROOT / ".github/workflows").glob("*.y*ml"))
     yield from sorted((ROOT / "hack").rglob("*.sh"))
@@ -54,7 +63,7 @@ def files():
 
 
 def main():
-    bad = [p for f in files() for p in problems(f, f.read_text())]
+    bad = [p for f in files() for p in problems(f, f.read_text()) + (buildx_problems(f, f.read_text()) if f.suffix in (".yml", ".yaml") else [])]
     for p in bad:
         print("::error::" + p)
     return 1 if bad else 0
@@ -73,6 +82,8 @@ def self_test():
     assert not problems(P("a.sh"), "docker run -d -p 9000:9000 mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine")
     assert problems(P("a.sh"), "kind create cluster --name x")
     assert not problems(P("a.sh"), "kind create cluster --name x --image mirror.gcr.io/kindest/node:v1.37.0")
+    assert buildx_problems(P("w.yml"), "      - uses: docker/setup-buildx-action@v4\n      - run: x\n")
+    assert not buildx_problems(P("w.yml"), "      - uses: docker/setup-buildx-action@v4\n        with:\n          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1\n      - run: x\n")
     print("check-hub-images self-test ok")
     return 0
 
