@@ -264,7 +264,7 @@ EXPECT = [
 ]
 got = [" ".join(v["expression"].split()) for v in guard["spec"]["validations"]]
 check(got[:4] == EXPECT, "the guard's first four validation rules are exactly the 0.6.0 ones")
-check(len(got) == 5 and got[4] == 'object.metadata.namespace == "krateo-showback" || object.spec.?api.orValue([]).all(s, s.?exportJwt.orValue(false) == false)', "the fifth keeps exportJwt to the showback namespace")
+check(len(got) == 5 and got[4] == 'object.metadata.namespace == "krateo-showback" || object.spec.?api.orValue([]).all(s, s.?exportJwt.orValue(false) == false || (!s.?endpointRef.name.orValue("").contains("${") && !s.?endpointRef.namespace.orValue("").contains("${") && s.?endpointRef.namespace.orValue("") + "/" + s.?endpointRef.name.orValue("") in variables.jwtEndpoints))', "the fifth keeps exportJwt to the showback namespace and the listed endpoints (hack/guardtest evaluates it)")
 check(" ".join(guard_vars["stages"].split()) == 'object.spec.?api.orValue([]).filter(s, s.?endpointRef.namespace.orValue("") == "krateo-showback")', "the guard still selects stages by the showback endpoint namespace")
 bad = list(EXPECT); bad[3] = bad[3].replace("== variables.path", "!= \"\"")
 check(got != bad, "PLANTED CONTROL: a weakened fourth rule is not what the chart renders")
