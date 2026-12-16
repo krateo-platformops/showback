@@ -186,7 +186,10 @@ SCANS=$(( $(bglog | grep -c 'reconciling generate and mutateExisting policies') 
 [ "$SCANS" -ge 3 ] && pass "the background controller re-queued every policy $SCANS times (scan interval 3m) since the policies were applied" || fail "only $SCANS scan intervals observed"
 sleep 60
 E=$(budget_errors); [ "$E" = 0 ] && pass "zero 'cost budget' errors in the background controller log for the whole run ($TENANTS+ namespaces, $SCANS scans)" || { fail "$E cost budget errors"; bglog | grep 'cost budget' | head -3; }
-E=$(bglog | grep -c 'failed to evaluate policy' || true); [ "$E" = 0 ] && pass "zero 'failed to evaluate policy' lines" || { fail "$E 'failed to evaluate policy' lines"; bglog | grep 'failed to evaluate policy' | head -3; }
+# Two requests may write the same object at once (the scan's and the policy update's): "the object has been modified" is Kubernetes'
+# optimistic concurrency, retried by Kyverno, and has nothing to do with the budget. Any other evaluation failure is a failure here.
+E=$(bglog | grep 'failed to evaluate policy' | grep -vc 'the object has been modified' || true)
+[ "$E" = 0 ] && pass "zero 'failed to evaluate policy' lines (apart from write conflicts: $(bglog | grep -c 'the object has been modified' || true))" || { fail "$E 'failed to evaluate policy' lines"; bglog | grep 'failed to evaluate policy' | grep -v 'the object has been modified' | head -3; }
 m=$(missing "$S/new2.yaml"); [ "$m" = 0 ] && pass "after the scans every namespace still holds every object" || fail "$m objects missing after the scans"
 
 echo; echo "$FAILS check(s) failed"
