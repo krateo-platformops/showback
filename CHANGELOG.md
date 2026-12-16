@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Retracted
+
+- 0.12.4 is listed in `retracted-versions.yaml`: its chart was published but its container image `showback:0.12.4` never was (the anonymous manifest request returns 404), so a pin on it deploys a missing image. Use 0.12.5.
+
 ### Fixed (per-tenant pages not generated for all tenants: Kyverno's CEL cost budget)
 
 - The GeneratingPolicies `showback-tenant-page`, `showback-tenant-costs`, `showback-tenant-costs-page` and `showback-tenant-charges` built the objects of a

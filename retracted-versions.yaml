@@ -4,7 +4,7 @@
 # how a release is marked bad where a pinning session will see it. installer's CI reads it (from this
 # repo's root, see installer's .github/retraction-sources.yaml) and refuses a pin on a listed version.
 #
-# Nothing is retracted today. An entry is a claim this repo makes about its OWN release, so its reason
+# An entry is a claim this repo makes about its OWN release, so its reason
 # must say what was measured and what was inferred; a version that is merely superseded does not belong.
 #
 #   retracted:
@@ -15,4 +15,14 @@
 #         ...
 #
 # .github/scripts/check-retracted-versions.py guards the file with installer's own rules.
-retracted: []
+retracted:
+  - version: 0.12.4
+    charts: [showback]
+    use: 0.12.5
+    reason: >-
+      MEASURED: tag 0.12.4 (commit 0f3401fc18e5c51ca314492f33fd6dc3b7800526) published the Helm chart
+      showback (ghcr.io/krateo-platformops/charts/showback, digest sha256:827d7182...), but its container image
+      ghcr.io/krateo-platformops/showback:0.12.4 was never published: an anonymous manifest request returns 404.
+      INFERRED: the image build failed because a CI service container pull from Docker Hub was rate-limited
+      (HTTP 429); a re-run uses the workflow at the tag, so the image cannot be rebuilt for 0.12.4. Pinning the
+      0.12.4 chart would deploy an image that does not exist. 0.12.5 carries the same fix plus the CI change.
