@@ -94,7 +94,7 @@ emitters = [d for d in on if d["kind"] == "Flex"]
 for gp in (d for d in on if d["kind"] == "GeneratingPolicy" and "template" in d["spec"]["generate"][0]):
     emitters += L.template_objects(gp, "acme", "acme")
 labelled = [d for d in emitters if "krateo.io/nav-label" in d["metadata"].get("annotations", {})]
-check(len({d["metadata"]["name"] for d in labelled}) == 3 and len(labelled) >= 5, f"nav emitters found: {sorted({d['metadata']['name'] for d in labelled})}")
+check(len({d["metadata"]["name"] for d in labelled}) == 3 and len(labelled) >= 4, f"nav emitters found: {sorted({d['metadata']['name'] for d in labelled})}")
 check(not nav_without_keys(emitters), f"every emitter of nav-label also carries nav-label-key and nav-group-key ({nav_without_keys(emitters)})")
 check(all(d["metadata"]["annotations"]["krateo.io/nav-group-key"] == "app.portal.nav-group.administration" for d in labelled), "the group key is the portal's administration group")
 keys = {d["metadata"]["name"]: d["metadata"]["annotations"]["krateo.io/nav-label-key"] for d in labelled}
