@@ -75,7 +75,7 @@ spec:
     spec:
       containers:
         - name: clickhouse
-          image: clickhouse/clickhouse-server:26.8-alpine
+          image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine@sha256:fc7552f46e4372269d0869b67717a077e7186a7b14719d302f97efac39a3c1f5
           env: [{name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}]
           ports: [{containerPort: 9000}, {containerPort: 8123}]
           readinessProbe: {httpGet: {path: /ping, port: 8123}, periodSeconds: 2, failureThreshold: 60}
@@ -248,7 +248,7 @@ SB=http://showback.$NS.svc:8080
 q() { # q NAMESPACE LABELS_JSON CURL_ARGS...: one curl from a throwaway pod; a pod with the projected token sends it
   local ns=$1 lbl=$2 p="q-$RANDOM" ovr
   ovr=$(jq -nc --arg p "$p" --arg sa "${QSA:-default}" --argjson l "$lbl" '{metadata:{labels:$l},spec:{serviceAccountName:$sa,
-    containers:[{name:$p,image:"curlimages/curl:8.11.1",volumeMounts:[{name:"showback-token",mountPath:"/var/run/showback",readOnly:true}]}],
+    containers:[{name:$p,image:"mirror.gcr.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69",volumeMounts:[{name:"showback-token",mountPath:"/var/run/showback",readOnly:true}]}],
     volumes:[{name:"showback-token",projected:{sources:[{serviceAccountToken:{audience:"showback",expirationSeconds:3600,path:"token"}}]}}]}}')
   k -n "$ns" run "$p" --restart=Never --image=curlimages/curl:8.11.1 --overrides="$ovr" --override-type=strategic -- \
     sh -c 'if [ -r /var/run/showback/token ]; then set -- -H "Authorization: Bearer $(cat /var/run/showback/token)" "$@"; fi; curl -sS --max-time 10 "$@" 2>&1; true' curl "${@:3}" >/dev/null
