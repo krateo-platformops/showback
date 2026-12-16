@@ -184,6 +184,11 @@ tenantView:
   namespace: krateo-showback
   # false: the namespace already exists (it is not adopted by Helm).
   createNamespace: true
+  # Endpoints (`<namespace>/<name>`, literal) that a RESTAction OUTSIDE the showback namespace may send the requester's own token to
+  # (`exportJwt: true`). Anything else is refused by the guard policy; so is a templated endpointRef. The showback endpoint is never
+  # allowed from outside its namespace. The default is the portal's event feed, which authorizes with the caller's own token.
+  exportJwtEndpoints:
+    - krateo-system/sse-proxy-internal-endpoint
 
 priceList:
   # A Job that POSTs a price list to showback's own API (admin writer). Give exactly ONE source,

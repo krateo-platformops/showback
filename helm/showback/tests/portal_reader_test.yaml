@@ -111,5 +111,6 @@ tests:
     set: {tenantView.enabled: true}
     template: templates/tenant-view-guard-policy.yaml
     asserts:
-      - matchRegex: {path: "spec.validations[4].expression", pattern: 'object.metadata.namespace == "krateo-showback"\s+\|\| object.spec.\?api.orValue\(\[\]\).all\(s, s.\?exportJwt.orValue\(false\) == false\)'}
+      - matchRegex: {path: "spec.validations[4].expression", pattern: 'object.metadata.namespace == "krateo-showback"\s+\|\| object.spec.\?api.orValue\(\[\]\).all\(s, s.\?exportJwt.orValue\(false\) == false\s+\|\| \(!s.\?endpointRef.name.orValue\(""\).contains\("\$\{"\)'}
+      - equal: {path: 'spec.variables[?(@.name=="jwtEndpoints")].expression', value: '["krateo-system/sse-proxy-internal-endpoint"]'}
       - matchRegex: {path: "spec.validations[4].message", pattern: 'exportJwt'}

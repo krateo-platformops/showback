@@ -5,6 +5,8 @@
 # to write a RESTAction could otherwise read another tenant's costs. For every stage whose endpointRef
 # names the showback namespace: in that namespace read-only (GET); in a tenant namespace only the
 # RESTAction showback-tenant with exactly the path the generating policy writes; anywhere else refused.
+# exportJwt forwards the requester's own token to the stage's endpoint: outside the showback namespace it is allowed only to a literal
+# endpointRef on tenantView.exportJwtEndpoints (never the showback endpoint, never a templated ref).
 # Background evaluation needs Kyverno's reports controller to read RESTActions.
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy
@@ -51,6 +53,10 @@ spec:
       expression: >-
         {{ include "showback.costs.pathsCEL" "composition" }}
 {{- end }}
+    # The only destinations a RESTAction outside the showback namespace may send the requester's own token to (exportJwt).
+    - name: jwtEndpoints
+      expression: >-
+        {{ .Values.tenantView.exportJwtEndpoints | toJson }}
   validations:
     - expression: >-
         size(variables.stages) == 0
@@ -86,8 +92,11 @@ spec:
 {{- end }}
     - expression: >-
         object.metadata.namespace == "{{ .Values.tenantView.namespace }}"
-        || object.spec.?api.orValue([]).all(s, s.?exportJwt.orValue(false) == false)
+        || object.spec.?api.orValue([]).all(s, s.?exportJwt.orValue(false) == false
+          || (!s.?endpointRef.name.orValue("").contains("${")
+              && !s.?endpointRef.namespace.orValue("").contains("${")
+              && s.?endpointRef.namespace.orValue("") + "/" + s.?endpointRef.name.orValue("") in variables.jwtEndpoints))
       message: >-
-        exportJwt (the requester's own token, for reads across tenants) may be used only by RESTActions in
-        {{ .Values.tenantView.namespace }}, which only platform admins can read.
+        exportJwt (the requester's own token) may be used outside {{ .Values.tenantView.namespace }} only by a stage whose
+        endpointRef is a literal namespace/name listed in tenantView.exportJwtEndpoints. The showback endpoint is never listed.
 {{- end }}

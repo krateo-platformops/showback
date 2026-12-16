@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed (guard: exportJwt on a RESTAction that does not call showback)
+
+- The guard policy refused `exportJwt` in every RESTAction outside `tenantView.namespace`, so the first update of an unrelated RESTAction that forwards the
+  requester's token to its own endpoint (the portal's event feed) was refused. The token may now leave a RESTAction outside the showback namespace only toward a
+  literal `endpointRef` listed in the new `tenantView.exportJwtEndpoints` (default `krateo-system/sse-proxy-internal-endpoint`). Templated and unlisted refs, and the
+  showback endpoint, stay refused. Evaluated as CEL over the rendered policy by `hack/guardtest`.
+
 ### Added (severity on the platform Alerts)
 
 - `compositionShowback.alert.unattributed.severity` (default `Low`) and `compositionShowback.alert.stale.severity` (default `Medium`) render as the
