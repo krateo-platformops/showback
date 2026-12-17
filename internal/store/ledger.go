@@ -251,6 +251,9 @@ type FeedState struct {
 	Detail         string
 	FirstSeenAt    time.Time
 	UpdatedAt      time.Time
+	// Retired is set on read: the tenant is absent from the latest roster, so the feed is no longer expected to report. False when no
+	// roster has ever been received.
+	Retired bool
 }
 
 // Never reports whether the feed has never completed a snapshot.
@@ -304,8 +307,72 @@ func (s *Store) writeFeedState(ctx context.Context, f FeedState) error {
 // FeedStates lists every feed state.
 func (s *Store) FeedStates(ctx context.Context) ([]FeedState, error) { return s.FeedStatesOf(ctx, "") }
 
-// FeedStatesOf lists the feed states of one tenant ("" = every tenant).
+// MaxRosterTenants bounds one roster.
+const MaxRosterTenants = 10000
+
+// Roster is the set of tenants the reader found alive in one complete listing.
+type Roster struct {
+	Tenants []string  `json:"tenants"`
+	At      time.Time `json:"observed_at"`
+}
+
+// Validate checks a roster: the listing time is required, the tenant list must be present (an empty one is a complete listing of no
+// tenant), and every name is non-empty and unique.
+func (r *Roster) Validate() error {
+	if r.At.IsZero() {
+		return fmt.Errorf("observed_at is required")
+	}
+	if r.Tenants == nil {
+		return fmt.Errorf("tenants is required (an empty list means no tenant is alive)")
+	}
+	if len(r.Tenants) > MaxRosterTenants {
+		return fmt.Errorf("at most %d tenants", MaxRosterTenants)
+	}
+	seen := make(map[string]bool, len(r.Tenants))
+	for _, t := range r.Tenants {
+		if t == "" {
+			return fmt.Errorf("a tenant name is empty")
+		}
+		if seen[t] {
+			return fmt.Errorf("tenant %q is listed twice", t)
+		}
+		seen[t] = true
+	}
+	return nil
+}
+
+// RecordRoster stores the roster as the latest one, unless a newer one is already stored. Feed states and usage are not touched.
+func (s *Store) RecordRoster(ctx context.Context, r Roster) error {
+	return s.conn.Exec(ctx, fmt.Sprintf(`INSERT INTO %s.tenant_roster (id, tenants, roster_at) VALUES (1, ?, ?)`, s.db), r.Tenants, r.At.UTC())
+}
+
+// latestRoster returns the tenants of the latest roster; ok is false when no roster has ever been received.
+func (s *Store) latestRoster(ctx context.Context) (alive map[string]bool, ok bool, err error) {
+	rows, err := s.conn.Query(ctx, fmt.Sprintf(`SELECT tenants FROM %s.tenant_roster FINAL`, s.db))
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, false, rows.Err()
+	}
+	var tenants []string
+	if err := rows.Scan(&tenants); err != nil {
+		return nil, false, err
+	}
+	alive = make(map[string]bool, len(tenants))
+	for _, t := range tenants {
+		alive[t] = true
+	}
+	return alive, true, rows.Err()
+}
+
+// FeedStatesOf lists the feed states of one tenant ("" = every tenant), each marked Retired when the latest roster does not list its tenant.
 func (s *Store) FeedStatesOf(ctx context.Context, tenant string) ([]FeedState, error) {
+	alive, haveRoster, err := s.latestRoster(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.conn.Query(ctx, fmt.Sprintf(
 		`SELECT feed, tenant, last_observed_at, last_window_end, status, detail, first_seen_at, updated_at
 		   FROM %s.feed_state FINAL WHERE ? = '' OR tenant = ? ORDER BY feed, tenant`, s.db), tenant, tenant)
@@ -319,6 +386,7 @@ func (s *Store) FeedStatesOf(ctx context.Context, tenant string) ([]FeedState, e
 		if err := rows.Scan(&f.Feed, &f.Tenant, &f.LastObservedAt, &f.LastWindowEnd, &f.Status, &f.Detail, &f.FirstSeenAt, &f.UpdatedAt); err != nil {
 			return nil, err
 		}
+		f.Retired = haveRoster && !alive[f.Tenant]
 		out = append(out, f)
 	}
 	return out, rows.Err()

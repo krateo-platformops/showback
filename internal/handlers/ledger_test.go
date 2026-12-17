@@ -19,6 +19,7 @@ func TestLedgerWritesNeedTheLedgerReaderSource(t *testing.T) {
 		{"/v1/resources", `{"revisions":[` + revision + `]}`},
 		{"/v1/observed", `{"rows":[{"feed":"compute","tenant":"acme","metric":"compute.cpu","window_start":"2026-12-01T10:00:00Z","window_end":"2026-12-01T10:05:00Z","quantity":2,"unit":"core"}]}`},
 		{"/v1/heartbeat", `{"feed":"compute","tenant":"acme","observed_at":"2026-12-01T10:05:00Z","status":"ok"}`},
+		{"/v1/roster", `{"observed_at":"2026-12-01T10:05:00Z","tenants":["acme"]}`},
 	}
 	for _, p := range posts {
 		if w := do(mux, "POST", p.path, "", p.body); w.Code != 401 {
@@ -34,7 +35,7 @@ func TestLedgerWritesNeedTheLedgerReaderSource(t *testing.T) {
 			t.Errorf("%s as the ledger reader: %d %s", p.path, w.Code, w.Body)
 		}
 	}
-	if len(fb.revisions) != 1 || fb.revisionSource != "ledger-reader" || len(fb.observed) != 1 || len(fb.heartbeats) != 1 {
+	if len(fb.revisions) != 1 || fb.revisionSource != "ledger-reader" || len(fb.observed) != 1 || len(fb.heartbeats) != 1 || len(fb.rosters) != 1 {
 		t.Errorf("stored %d revisions (%s), %d observed, %d heartbeats", len(fb.revisions), fb.revisionSource, len(fb.observed), len(fb.heartbeats))
 	}
 	if r := fb.revisions[0]; r.Org != "default" || r.CompositionID != "c1" || r.EndedAt != nil || r.Attributes["name"] != "x" {
@@ -58,6 +59,11 @@ func TestLedgerPayloadsAreStrict(t *testing.T) {
 		"heartbeat bad status": {"/v1/heartbeat", `{"feed":"compute","tenant":"a","observed_at":"2026-12-01T10:05:00Z","status":"fine"}`},
 		"heartbeat no time":    {"/v1/heartbeat", `{"feed":"compute","tenant":"a","status":"ok"}`},
 		"heartbeat unknown":    {"/v1/heartbeat", `{"feed":"compute","tenant":"a","observed_at":"2026-12-01T10:05:00Z","status":"ok","x":1}`},
+		"roster no time":       {"/v1/roster", `{"tenants":["a"]}`},
+		"roster no tenants":    {"/v1/roster", `{"observed_at":"2026-12-01T10:05:00Z"}`},
+		"roster empty name":    {"/v1/roster", `{"observed_at":"2026-12-01T10:05:00Z","tenants":[""]}`},
+		"roster duplicate":     {"/v1/roster", `{"observed_at":"2026-12-01T10:05:00Z","tenants":["a","a"]}`},
+		"roster unknown":       {"/v1/roster", `{"observed_at":"2026-12-01T10:05:00Z","tenants":["a"],"x":1}`},
 		"trailing content":     {"/v1/heartbeat", `{"feed":"compute","tenant":"a","observed_at":"2026-12-01T10:05:00Z","status":"ok"} {}`},
 	}
 	for name, c := range bad {
@@ -65,7 +71,7 @@ func TestLedgerPayloadsAreStrict(t *testing.T) {
 			t.Errorf("%s: %d %s", name, w.Code, w.Body)
 		}
 	}
-	if len(fb.revisions)+len(fb.observed)+len(fb.heartbeats) != 0 {
+	if len(fb.revisions)+len(fb.observed)+len(fb.heartbeats)+len(fb.rosters) != 0 {
 		t.Error("a refused payload reached the store")
 	}
 }
@@ -168,5 +174,21 @@ func TestRemeterIsAdminOnlyAndValidatesTheRange(t *testing.T) {
 	fb.rawMonths = 1
 	if w := do(mux, "POST", "/v1/admin/remeter?from=2020-01-01&to=2020-01-02", "tr", ""); w.Code != 400 {
 		t.Errorf("older than the retention: %d", w.Code)
+	}
+}
+
+// An empty list is a valid roster (a complete listing that found no tenant); a roster is stored as posted.
+func TestRosterIsStoredAsPosted(t *testing.T) {
+	mux, fb := server(t, auth.ModeEnforce, tokens)
+	for _, body := range []string{
+		`{"observed_at":"2026-12-01T10:05:00Z","tenants":["acme","globex"]}`,
+		`{"observed_at":"2026-12-01T10:06:00Z","tenants":[]}`,
+	} {
+		if w := do(mux, "POST", "/v1/roster", "tlr", body); w.Code != 202 {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
+		}
+	}
+	if len(fb.rosters) != 2 || len(fb.rosters[0].Tenants) != 2 || fb.rosters[0].Tenants[1] != "globex" || fb.rosters[1].Tenants == nil || len(fb.rosters[1].Tenants) != 0 {
+		t.Errorf("%+v", fb.rosters)
 	}
 }

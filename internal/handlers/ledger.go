@@ -223,6 +223,29 @@ func (h *handler) heartbeat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"feed": hb.Feed, "tenant": hb.Tenant, "status": hb.Status})
 }
 
+// POST /v1/roster: the tenants the reader found alive in one complete listing. A tenant absent from the latest roster is retired: its
+// feeds are no longer expected to report, so they are never stale. A reader posts it only from a successful, complete listing.
+func (h *handler) roster(w http.ResponseWriter, r *http.Request) {
+	if !h.requireLedgerReader(w, r) {
+		return
+	}
+	var ro store.Roster
+	if err := decodeBody(r, &ro); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := ro.Validate(); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if err := h.st.RecordRoster(r.Context(), ro); err != nil {
+		h.log.Error("roster failed", slog.Any("err", err))
+		writeErr(w, http.StatusInternalServerError, errors.New("roster failed"))
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"tenants": len(ro.Tenants)})
+}
+
 // POST /v1/admin/remeter?from&to: re-derive the ledger windows of the range (after a ledger correction, or an outage longer than the
 // derivation lookback), then re-rate it. Admin writers only. The range is refused beyond the raw retention, as for rerate.
 func (h *handler) remeter(w http.ResponseWriter, r *http.Request) {
