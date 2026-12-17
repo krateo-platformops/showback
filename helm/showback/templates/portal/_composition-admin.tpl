@@ -131,7 +131,7 @@ spec:
         name: showback-endpoint
         namespace: {{ $ns }}
       path: >-
-        ${ {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} ((.tenant // "") | tostring | if . == "*" then "" else . end) as $t | "/v1/utilization?series=false&range=" + $rg + (if $t != "" then "&tenant=" + ($t | @uri) else "" end) }
+        ${ {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} ((.tenant // "") | tostring | if . == "*" then "" else . end) as $t | "/v1/utilization?series=false&" + $win + (if $t != "" then "&tenant=" + ($t | @uri) else "" end) }
     - name: byComposition
       verb: GET
       continueOnError: true
@@ -141,7 +141,7 @@ spec:
         name: showback-endpoint
         namespace: {{ $ns }}
       path: >-
-        ${ {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} ((.tenant // "") | tostring | if . == "*" then "" else . end) as $t | "/v1/utilization?series=false&range=" + $rg + (if $t != "" then "&by=composition&tenant=" + ($t | @uri) else "" end) }
+        ${ {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} ((.tenant // "") | tostring | if . == "*" then "" else . end) as $t | "/v1/utilization?series=false&" + $win + (if $t != "" then "&by=composition&tenant=" + ($t | @uri) else "" end) }
     - name: namespaces
       verb: GET
       continueOnError: true
@@ -156,8 +156,8 @@ spec:
 {{- $ns := .Values.tenantView.namespace -}}
 {{- $nav := .Values.portal.composition.nav.platform -}}
 {{- $ke := "[month]" -}}
-{{- $keR := "[month, range, tenant]" -}}
-{{- $keU := "[range, tenant]" -}}
+{{- $keR := "[month, range, from, to, tenant]" -}}
+{{- $keU := "[range, from, to, tenant]" -}}
 {{- $defs := include "showback.costs.defs" . | replace "\n" " " -}}
 {{ include "showback.costs.adminRESTAction" . }}
 ---
@@ -176,7 +176,7 @@ metadata:
     krateo.io/nav-label-key: app.showback.nav.showback
     krateo.io/nav-icon: {{ $nav.icon | quote }}
     krateo.io/nav-order: {{ $nav.order | quote }}
-    krateo.io/filter-keys: "month,range,tenant"
+    krateo.io/filter-keys: "month,range,from,to,tenant"
     krateo.io/verbose: "true"
 spec:
   keyExtras: {{ $keR }}
@@ -543,15 +543,17 @@ metadata:
 spec:
   keyExtras: {{ $keU }}
   widgetData:
-    allowedResources: [selects]
+    allowedResources: [selects, rangepickers]
     gap: middle
     wrap: true
     items:
       - resourceRefId: range
+      - resourceRefId: dates
       - resourceRefId: tenant
   resourcesRefs:
     items:
       - {id: range, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sba-range, namespace: {{ $ns }}}
+      - {id: dates, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rangepickers, verb: GET, name: sba-dates, namespace: {{ $ns }}}
       - {id: tenant, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sba-tenant, namespace: {{ $ns }}}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -573,6 +575,24 @@ spec:
       - {label: Last day, value: 1d}
       - {label: Last 7 days, value: 7d}
       - {label: Last 30 days, value: 30d}
+  resourcesRefs:
+    items: []
+---
+# A custom window (whole days, RFC 3339 in the viewer's zone) in ?from= and ?to=; when set it wins over the range Select. Needs frontend >= 1.8.221.
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: RangePicker
+metadata:
+  name: sba-dates
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    placeholder: [From, To]
+    format: YYYY-MM-DD
+    size: middle
+    allowClear: true
+    queryParamFrom: from
+    queryParamTo: to
   resourcesRefs:
     items: []
 ---

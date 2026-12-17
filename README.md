@@ -417,8 +417,9 @@ Raw rows are kept for a configurable time, the daily rollups forever.
 `GET /v1/utilization` answers "how much of each metric was used over a range", from the windows showback already stores and nothing else: an
 average, a peak and the latest value per metric, and a series bucketed for the range.
 
-**Query.** Exactly one of `range` (a preset: `1h`, `1d`, `7d`, `30d`, ending now) or both `from` and `to` (RFC3339, `from` before `to`, at most
-400 days). `bucket` is `5m`, `1h` or `1d`; unset, it is `5m` for a range up to a day, `1h` up to a week and `1d` beyond. At most 1000 buckets
+**Query.** `range` (a preset: `1h`, `1d`, `7d`, `30d`, ending now) or both `from` and `to` (RFC3339, `from` before `to`, at most
+400 days). When `from` and `to` are both given they win over `range`, which is then ignored (a page that keeps a preset Select next to a date picker
+sends both); `from` without `to`, or `to` without `from`, is `400`, and so is none of the three. `bucket` is `5m`, `1h` or `1d`; unset, it is `5m` for a range up to a day, `1h` up to a week and `1d` beyond. At most 1000 buckets
 (range / bucket) are served, whether or not the series is asked for: a range that holds more is `400` (use a larger bucket or a shorter range).
 A `from` older than the raw retention (`retention.rawMonths`, when not 0) is `400`: the rows it names have been deleted, so the answer would be
 silently partial. Unknown or repeated parameters are `400`, and so is an empty `tenant`.
@@ -450,13 +451,20 @@ unless `series=false`; a read across tenants returns the summary only (`series=t
 path, so a tenant's page can only name its own tenant); a read across tenants (no `tenant`) needs the signed-in admin's token, as `GET /v1/feeds`
 does: `401` without a token or with one that does not verify, `403` for a user that is not an admin. `composition_id` and `by` need a `tenant`.
 
-**Pages.** The tenant **Costs** page has a *Utilization range* Select (last hour, day, 7 days, 30 days; `?range=`, a day by default), a table per
+**Pages.** The tenant **Costs** page has a *Utilization range* Select (last hour, day, 7 days, 30 days; `?range=`, a day by default) and, next to it, a
+date range picker for a custom window (`?from=` and `?to=`, whole days as RFC 3339 times in the viewer's time zone; set, they win over the Select; clearing
+the picker returns to the preset), a table per
 metric (average, peak, latest, windows) and a table per composition; a composition's detail view shows that composition's rows. The admin
-**Showback** page has a **Utilization** tab with the same range Select and a tenant Select (clear it for every tenant), a row per tenant and
+**Showback** page has a **Utilization** tab with the same range Select and date picker and a tenant Select (clear it for every tenant), a row per tenant and
 metric, and, once a tenant is picked, its compositions. Both read through their own RESTAction (`showback-tenant-utilization` in each tenant
 namespace, pinned by the guard policy like the other two; `showback-utilization-platform` in the showback namespace, which forwards the admin's
-token). Values are shown to four decimals; the API's are exact. **Not in the pages yet:** a custom `from`/`to` (the frontend's RangePicker declares no
-query parameter a RESTAction can read; only the presets are selectable) and a chart of the series (the API serves it).
+token). Values are shown to four decimals; the API's are exact. The RESTActions pass `from` and `to` to the API unchanged
+(URL-encoded, so a value can never add a parameter: the tenant stays the one fixed from the namespace, once, in the path the guard policy pins) and
+the API validates them (RFC 3339, `from` before `to`, at most 400 days, not older than the raw retention); its error is what the page shows. The date
+picker is the RangePicker widget with `queryParamFrom: from` and `queryParamTo: to`, which needs **frontend and frontend-crds 1.8.221 or later**
+(the chart's `krateo.io/requires-frontend` and `requires-frontend-crd` annotations, which the installer enforces as a floor on the pin; older, the
+CRD prunes the two fields and the picker writes epoch seconds plus `range=custom`, which the API refuses). **Not in the pages yet:** a chart of the series
+(the API serves it).
 
 ## ClickHouse user
 
@@ -577,7 +585,7 @@ The service reads the resources with a dynamic client; with more than one replic
 
 ### The Cost showback portal page (`portal`)
 
-A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds 1.8.194 or later, the chart's
+A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds 1.8.221 or later, the chart's
 `krateo.io/requires-frontend-crd`) and `tenantView.enabled`.
 
 - Platform page (sidebar: Administration, "Cost showback"): month and tenant filters, the AI cost (USD) and

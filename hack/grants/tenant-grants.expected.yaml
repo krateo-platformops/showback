@@ -116,6 +116,14 @@ showback-tenant-costs-page:
     - apiGroups:
       - widgets.templates.krateo.io
       resourceNames:
+      - costs-dates
+      resources:
+      - rangepickers
+      verbs:
+      - get
+    - apiGroups:
+      - widgets.templates.krateo.io
+      resourceNames:
       - costs-empty
       resources:
       - results
