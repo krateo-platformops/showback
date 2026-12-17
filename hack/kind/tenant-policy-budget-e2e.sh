@@ -158,11 +158,16 @@ if wait_all "$S/new.yaml" 900; then pass "all $TENANTS namespaces hold all $(PY 
 E=$(budget_errors); [ "$E" = 0 ] && pass "zero 'cost budget' errors in the background controller log after the first generation" || { fail "$E cost budget errors"; bglog | grep 'cost budget' | head -3; }
 
 step "4. Carrier fidelity: what Kyverno generated for two tenants is what the policies declare"
-# The reference is the policies' own text expanded offline (templates as Kyverno renders them; the RESTAction literal evaluated), passed
-# through the apiserver (server-side dry run) so CRD defaulting and pruning apply to it exactly as to the live objects. Nothing is excluded.
-declared() {  # declared OUT [USER_OF_TENANT_A]: the declared objects of tenant-a and tenant-b, as the apiserver would store them
-  PY objects "$S/new.yaml" tenant-a "${2:-alice}" tenant-b bob > "$S/declared.raw.json" || return 1
-  kubectl apply --server-side --force-conflicts --dry-run=server -f "$S/declared.raw.json" -o json > "$1" 2>"$S/declared.err" || { cat "$S/declared.err"; return 1; }
+# The reference is the policies' own text expanded offline (templates as Kyverno renders them; the RESTAction literal evaluated), created in
+# two scratch namespaces that no policy matches (ref-a, ref-b) so the apiserver stores them as it stores any object (CRD defaulting and
+# pruning apply), and read back as tenant-a and tenant-b. Nothing is excluded. (A server-side dry run on the tenants' own objects is refused:
+# Kyverno protects its generate labels.)
+declared() {  # declared OUT [USER_OF_TENANT_A]: the declared objects of tenant-a and tenant-b, as the apiserver stores them
+  PY objects "$S/new.yaml" ref-a "${2:-alice}" ref-b bob > "$S/declared.raw.json" || return 1
+  for n in ref-a ref-b; do kubectl get ns "$n" >/dev/null 2>&1 || kubectl create ns "$n" >/dev/null || return 1; done
+  kubectl apply --server-side --force-conflicts -f "$S/declared.raw.json" >/dev/null 2>"$S/declared.err" || { cat "$S/declared.err"; return 1; }
+  kubectl get "$KINDS" -A -o json > "$S/declared.live.json" 2>"$S/declared.err" || { cat "$S/declared.err"; return 1; }
+  PY rename "$S/declared.live.json" ref-a=tenant-a ref-b=tenant-b > "$1"
 }
 live
 if declared "$S/declared.json"; then
@@ -189,6 +194,7 @@ PYEOF
 PY compare "$S/declared-rule.json" "$S/live.json" tenant-a tenant-b > "$S/control-b.diff" \
   && fail "CONTROL (b): a reference with one more verb in one Role rule compared equal: the comparison cannot fail" \
   || { pass "CONTROL (b): one extra verb in one tenant Role rule FAILS the comparison"; head -12 "$S/control-b.diff"; }
+kubectl delete ns ref-a ref-b --wait=false >/dev/null 2>&1 || true
 
 step "5. A namespace created after the policies; a deleted object comes back"
 mkns late-1 late-user-1 && mkns late-2 late-user-2 && echo "late-1 late-user-1" >> "$S/tenants.tsv" && echo "late-2 late-user-2" >> "$S/tenants.tsv"

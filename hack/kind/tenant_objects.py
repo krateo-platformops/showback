@@ -9,6 +9,7 @@
   objects   RENDERED.yaml NS USER [NS USER]...
                                     what the chart's policies declare for those tenants, expanded offline from the policies' own text
                                     (generate templates as Kyverno renders them, the RESTAction literal evaluated), as a JSON List
+  rename    LIST.json OLD=NEW...    the objects of the namespaces OLD with every string equal to OLD replaced by NEW
   compare   EXPECTED.json LIVE.json NS...
                                     the objects of those namespaces in both lists, without what differs by run (uid, timestamps,
                                     resourceVersion, managedFields, the trigger and policy labels Kyverno adds), field for field:
@@ -83,6 +84,18 @@ def main():
     elif cmd == "objects":
         pairs = sys.argv[3:]
         print(json.dumps({"apiVersion": "v1", "kind": "List", "items": declared(sys.argv[2], list(zip(pairs[::2], pairs[1::2])))}))
+    elif cmd == "rename":  # rename LIST.json OLD=NEW...: the objects of the OLD namespaces, as if they had been created in NEW
+        ren = dict(a.split("=", 1) for a in sys.argv[3:])
+        def sub(v):
+            if isinstance(v, str):
+                return ren.get(v, v)
+            if isinstance(v, list):
+                return [sub(x) for x in v]
+            if isinstance(v, dict):
+                return {k: sub(x) for k, x in v.items()}
+            return v
+        items = [sub(i) for i in json.load(open(sys.argv[2]))["items"] if i["metadata"].get("namespace") in ren]
+        print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))
     elif cmd == "compare":
         want = set(sys.argv[4:])
         ia, ib = (json.load(open(f))["items"] for f in sys.argv[2:4])
