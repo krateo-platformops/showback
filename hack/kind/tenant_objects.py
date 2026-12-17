@@ -9,12 +9,73 @@
   normalize NS... < LIVE.json       the live objects of those namespaces without what differs by run (uid, timestamps,
                                     resourceVersion, managedFields, the trigger and policy labels Kyverno adds), as sorted YAML
 """
-import json, os, sys
+import json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "portal"))
 import yaml  # noqa: E402
 import portal_lib as L  # noqa: E402
+
+
+# Added on purpose after the release the e2e compares with (the utilization range of the tenant Costs page). Only what was added is removed before
+# the comparison, from both sides: the objects themselves, and, in the three objects that list them, only the entries that name them. Every other
+# object, entry, verb, resource and apiGroup (the tenant Role's included) is still compared field for field.
+ADDED = {"showback-tenant-utilization", "costs-range", "costs-heading-utilization", "costs-heading-utilization-compositions", "costs-utilization",
+         "costs-utilization-compositions"}
+ADDED_IDS = {"range"}  # the ids and keys the added entries carry in the page's lists
+
+
+def _strip_plan(s):
+    """The page root's plan is a jq string; remove the parts of it that list the added widgets, and collapse whitespace."""
+    s = re.sub(r"def util: \[.*?\];\s*", "", s, flags=re.S)
+    s = re.sub(r',\s*\{ id: "util-comps-heading"[^}]*\},\s*\{ id: "util-comps"[^}]*\}', "", s)
+    s = re.sub(r"\s*\+ util end;", " end;", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _strip_added(o):
+    if isinstance(o, str):
+        return _strip_plan(o)
+    if isinstance(o, list):
+        return [_strip_added(x) for x in o]
+    if isinstance(o, dict):
+        return {k: _strip_added(v) for k, v in o.items()}
+    return o
+
+
+def _names(x):
+    return json.dumps(x)
+
+
+def remove_added(i):
+    """Remove from one live object only what the added widgets contribute."""
+    m = i["metadata"]
+    if i["kind"] == "Role" and m["name"] == "showback-costs-reader":
+        rules = []
+        for r in i.get("rules", []):
+            if "resourceNames" in r:
+                keep = [n for n in r["resourceNames"] if n not in ADDED]
+                if not keep:
+                    continue
+                r = {**r, "resourceNames": keep}
+            rules.append(r)
+        i["rules"] = rules
+    if i["kind"] == "Flex" and m["name"] in ("page-costs", "costs-filters"):
+        sp = i.setdefault("spec", {})
+        ann = m.get("annotations", {})
+        if "krateo.io/filter-keys" in ann:
+            ann["krateo.io/filter-keys"] = ",".join(k for k in ann["krateo.io/filter-keys"].split(",") if k not in ADDED_IDS)
+        if "keyExtras" in sp:
+            sp["keyExtras"] = [k for k in sp["keyExtras"] if k not in ADDED_IDS]
+        wd = sp.get("widgetData", {})
+        if "items" in wd:
+            wd["items"] = [x for x in wd["items"] if not (isinstance(x, dict) and x.get("resourceRefId") in ADDED_IDS)]
+        rr = sp.get("resourcesRefs", {})
+        if "items" in rr:
+            rr["items"] = [x for x in rr["items"] if x.get("name") not in ADDED]
+        for k in ("widgetDataTemplate", "resourcesRefsTemplate"):
+            if k in sp:
+                sp[k] = _strip_added(sp[k])
 
 
 def policies(path):
@@ -61,7 +122,7 @@ def main():
             print("missing", *m, file=sys.stderr)
     elif cmd == "normalize":
         want = set(sys.argv[2:])
-        items = [i for i in json.load(sys.stdin)["items"] if i["metadata"].get("namespace") in want]
+        items = [i for i in json.load(sys.stdin)["items"] if i["metadata"].get("namespace") in want and i["metadata"]["name"] not in ADDED]
         for i in items:
             m = i["metadata"]
             for f in ("uid", "resourceVersion", "creationTimestamp", "managedFields", "generation", "selfLink"):
@@ -73,6 +134,8 @@ def main():
             # Added on purpose after the release the e2e compares with (translation keys of the nav entry): not a difference to catch.
             for k in ("krateo.io/nav-group-key", "krateo.io/nav-label-key"):
                 m.get("annotations", {}).pop(k, None)
+        for i in items:
+            remove_added(i)
         items.sort(key=lambda i: (i["metadata"]["namespace"], i["kind"], i["metadata"]["name"]))
         print(yaml.safe_dump(items, sort_keys=True))
     else:

@@ -34,6 +34,8 @@ type fakeBackend struct {
 	items      []store.CompositionItem
 	feedStates []store.FeedState
 	unattrib   []store.UnattributedRow
+	util       []store.UtilItem
+	utilAsked  []store.UtilParams
 }
 
 func (f *fakeBackend) Ping(context.Context) error { return nil }
@@ -87,6 +89,10 @@ func (f *fakeBackend) FeedStatesOf(_ context.Context, tenant string) ([]store.Fe
 func (f *fakeBackend) UnattributedOf(_ context.Context, tenant string, from, to time.Time) ([]store.UnattributedRow, error) {
 	f.asked = append(f.asked, "unattributed:"+tenant+":"+from.Format(time.RFC3339)+":"+to.Format(time.RFC3339))
 	return f.unattrib, nil
+}
+func (f *fakeBackend) Utilization(_ context.Context, p store.UtilParams) ([]store.UtilItem, error) {
+	f.utilAsked = append(f.utilAsked, p)
+	return f.util, nil
 }
 func (f *fakeBackend) InsertObserved(_ context.Context, r []store.Observed, _ string) error {
 	f.observed = append(f.observed, r...)

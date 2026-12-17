@@ -1,7 +1,7 @@
 {{/*
 The tenant "Costs" page for ONE tenant namespace, in two parts, each carried by its own GeneratingPolicy (so no policy expression grows past
 what the page policy of the Cost showback page already is):
-  - showback.costs.tenantRESTActions: the two RESTActions that read showback for that tenant only (their paths are the ones the guard
+  - showback.costs.tenantRESTActions: the three RESTActions that read showback for that tenant only (their paths are the ones the guard
     policy admits, see _composition-paths.tpl); the AI credit is read at /call from GET /v1/credit, the credit state ConfigMap's one tenant entry;
   - showback.costs.tenantPage: the widgets, and the namespaced Role and RoleBinding that let the tenant's user read exactly those and the two
     RESTActions (never a ClusterRole).
@@ -69,6 +69,22 @@ pick(.month // "") as $m | ((.composition // "") | tostring) as $c
     error: (.itemsError // .resourcesError // .compositionsError) }
 {{- end }}
 
+{{/*
+Output of the utilization view: the range (a preset), the composition the page selected ("" = the list), one row per metric of the tenant
+(feed, unit, how many stored windows, and their average, peak and latest value) and one row per (composition, metric) of the tenant's
+compositions, the selected composition's alone on the detail view. The numbers are the API's, shown to four decimals and not changed otherwise.
+*/}}
+{{- define "showback.costs.filterUtilization" -}}
+{{ include "showback.costs.filterDefs" . }}
+{{ include "showback.costs.rangePrelude" . | replace "\n" " " }} ((.composition // "") | tostring) as $c
+| ((.compositions.items // []) | map({ key: .resource_id, value: ((.attributes // {}).name // .resource_id) }) | from_entries) as $names
+| def row: { feed: (.feed // ""), metric: .metric, unit: (.unit // ""), windows: (.windows // 0), avg: (.avg | r4), peak: (.peak | r4), latest: (.latest | r4), latestAt: (.latestAt // "") };
+  { range: $rg, composition: $c,
+    metrics: [ (.utilization.items // [])[] | row ],
+    compositions: [ (.byComposition.items // [])[] | select($c == "" or .composition == $c) | { composition: .composition, name: ($names[.composition] // .composition) } + row ],
+    error: (.utilizationError // .byCompositionError // .compositionsError) }
+{{- end }}
+
 {{- define "showback.costs.tenantRESTActions" -}}
 {{- $ns := .ns -}}
 {{- $root := .root -}}
@@ -119,6 +135,30 @@ spec:
     {{- end }}
   filter: >-
     {{ include "showback.costs.filterComposition" (dict "root" $root) | replace "\n" " " }}
+---
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: showback-tenant-utilization
+  namespace: {{ $ns }}
+  labels:
+    krateo.io/showback-tenant: {{ .user | quote }}
+    {{- include "showback.labels" $root | nindent 4 }}
+spec:
+  api:
+    {{- range $p := list (dict "n" "utilization" "p" "utilization") (dict "n" "byComposition" "p" "utilizationByComposition") (dict "n" "compositions" "p" "compositions") }}
+    - name: {{ $p.n }}
+      verb: GET
+      continueOnError: true
+      errorKey: {{ $p.n }}Error
+      endpointRef:
+        name: showback-endpoint
+        namespace: {{ $root.Values.tenantView.namespace }}
+      path: >-
+        {{ include "showback.costs.path" $p.p | replace "__TENANT__" $.user }}
+    {{- end }}
+  filter: >-
+    {{ include "showback.costs.filterUtilization" (dict "root" $root) | replace "\n" " " }}
 {{- end }}
 
 {{- define "showback.costs.tenantPage" -}}
@@ -147,11 +187,11 @@ rules:
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["selects"]
-    resourceNames: ["costs-month"]
+    resourceNames: ["costs-month", "costs-range"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["paragraphs"]
-    resourceNames: ["costs-heading-compositions", "costs-heading-items", "costs-heading-resources"]
+    resourceNames: ["costs-heading-compositions", "costs-heading-items", "costs-heading-resources", "costs-heading-utilization", "costs-heading-utilization-compositions"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["rows"]
@@ -179,7 +219,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["tables"]
-    resourceNames: ["costs-compositions", "costs-items", "costs-resources"]
+    resourceNames: ["costs-compositions", "costs-items", "costs-resources", "costs-utilization", "costs-utilization-compositions"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["results"]
@@ -187,7 +227,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["templates.krateo.io"]
     resources: ["restactions"]
-    resourceNames: ["showback-tenant-costs", "showback-tenant-composition"]
+    resourceNames: ["showback-tenant-costs", "showback-tenant-composition", "showback-tenant-utilization"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

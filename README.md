@@ -80,6 +80,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 | `GET` | `/v1/composition-items?tenant=<t>&composition_id=<id>&from&to` | Page read: what one composition amounted to over `[from, to)` (RFC3339 or `YYYY-MM-DD`, at most 400 days): per `(metric, class)` the quantity, `unitPrice`, `cost` and a `status` (`priced`, `unpriced` with `cost: null`, or `showback_only`). Read from the deduplicated rated records. |
 | `GET` | `/v1/feeds[?tenant=<t>]` | Page read: the freshness of every feed of the tenant (every tenant when none is named, with a reader token): `stale`, the failure `class` (`unreachable`, `unauthorized`, `forbidden_kind`, `no_credential`, `never_observed` or `silent`), `lastObservedAt`, `ageSeconds`, `limitSeconds`. Judged by the checker's limits (`CHECKER_STALE_*`, `CHECKER_NEVER_AFTER`), so the page and the alert agree. |
 | `GET` | `/v1/unattributed?from&to[&tenant=<t>]` | Page read: the lines of the unattributed view over the closed windows of `[from, to)` (RFC3339, at most 7 days) where what a feed observed and what was attributed differ by more than float noise. |
+| `GET` | `/v1/utilization?(range=1h\|1d\|7d\|30d \| from&to)[&tenant=<t>][&composition_id=<id> \| by=composition][&bucket=5m\|1h\|1d][&series=true\|false]` | Page read: utilization over a range, see [Utilization](#utilization). Per metric the average, peak and latest of the stored windows, and (with a tenant named) the series per bucket. A tenant named: no token (the tenant RESTAction guard pins it). No tenant: the signed-in admin's token. |
 | `GET` | `/v1/credit?tenant=<t>` | Page read: the tenant's AI credit from the credit state ConfigMap (`CREDIT_STATE_NAMESPACE`, `CREDIT_STATE_NAME`, `CREDIT_STATE_CACHE_TTL` (10s); the chart sets them with `portal.composition`): `{plan, state, reason?, allowanceUsd, spentUsd, windowStart, windowEnd, checkedAt}`, `state` being `active` or `suspended` (any state the enforcer writes that is not `active` reads as suspended). The tenant is the tenant label's value or the namespace name. No entry, or no ConfigMap: `{"state":"unmetered"}` with `200` (no credit applies). An entry that is not valid JSON of the documented types: `502`, with nothing of it in the answer. Unknown fields are ignored. Per tenant only (`tenant` is required, once, `400` otherwise) and, like the other tenant reads, no token: the tenant RESTAction guard pins the path. `503` when no ConfigMap is configured. |
 | `POST` | `/v1/observed` | Post observed denominators (`{"rows": [...]}`), source `ledger-reader`. |
 | `POST` | `/v1/heartbeat` | Report a feed's state for a tenant, source `ledger-reader`; only `ok` advances the watermark. |
@@ -411,6 +412,52 @@ Raw rows are kept for a configurable time, the daily rollups forever.
   re-rated by any means; they keep the cost they had when the raw rows were deleted.
 - `GET /v1/usage/sum` reads `usage_records`, so a range older than the retention sums only what is left.
 
+## Utilization
+
+`GET /v1/utilization` answers "how much of each metric was used over a range", from the windows showback already stores and nothing else: an
+average, a peak and the latest value per metric, and a series bucketed for the range.
+
+**Query.** Exactly one of `range` (a preset: `1h`, `1d`, `7d`, `30d`, ending now) or both `from` and `to` (RFC3339, `from` before `to`, at most
+400 days). `bucket` is `5m`, `1h` or `1d`; unset, it is `5m` for a range up to a day, `1h` up to a week and `1d` beyond. At most 1000 buckets
+(range / bucket) are served, whether or not the series is asked for: a range that holds more is `400` (use a larger bucket or a shorter range).
+A `from` older than the raw retention (`retention.rawMonths`, when not 0) is `400`: the rows it names have been deleted, so the answer would be
+silently partial. Unknown or repeated parameters are `400`, and so is an empty `tenant`.
+
+**What is read.**
+
+| Query | Table | One item per |
+|---|---|---|
+| none of `composition_id`, `by` | `usage_observed` (what each feed saw per window, before classification) | `(tenant, feed, metric, unit)` |
+| `tenant` and `composition_id=<id>` | `usage_records` that name that composition | `(composition, metric, unit)` |
+| `tenant` and `by=composition` | the same, every composition of the tenant | `(composition, metric, unit)` |
+
+No new table or DDL: both are sorted by `(.., metric, window_start)` and partitioned by month, so a range read prunes to its months, and a tenant's
+rows are read with a `tenant =` filter. (`usage_observed` has no TTL: the retention check above applies to it too, for one rule.)
+
+**Values.** Over the stored windows that **start** in `[from, to)`: `windows` is how many there are, `avg` their mean, `peak` their maximum,
+`latest` the value of the newest and `latestAt` its start. A window nobody stored is absent, never zero, and nothing is interpolated or smoothed:
+the average is over windows, not over bucket averages, and a bucket's `avg`, `peak` and `latest` are the same three over the windows that start
+in it (a 5-minute bucket of a 5-minute window is that window's own value). Buckets are aligned to the epoch (an hour bucket starts on the hour, a
+day bucket at UTC midnight). For a composition, the quantities of its resources in the same window are added into the composition's value for
+that window first (a composition has several resources); `usage_records` is read deduplicated (`FINAL`), as are the observed rows, so a re-posted
+window counts once with its newest value. The gateway's `*` total is not a tenant and is left out of a read across tenants.
+
+**Answer.** `{"from", "to", "bucketSeconds", "items": [{"tenant", "composition"?, "feed"?, "metric", "unit", "windows", "avg", "peak", "latest",
+"latestAt", "series"?: [{"start", "windows", "avg", "peak", "latest"}]}]}`. `series` is returned when a tenant is named (and not `by=composition`)
+unless `series=false`; a read across tenants returns the summary only (`series=true` without a tenant is `400`, to bound the answer).
+
+**Who may read.** Like the other per-tenant reads: a read that names one `tenant` needs no token (the tenant RESTAction guard allow-lists the exact
+path, so a tenant's page can only name its own tenant); a read across tenants (no `tenant`) needs the signed-in admin's token, as `GET /v1/feeds`
+does: `401` without a token or with one that does not verify, `403` for a user that is not an admin. `composition_id` and `by` need a `tenant`.
+
+**Pages.** The tenant **Costs** page has a *Utilization range* Select (last hour, day, 7 days, 30 days; `?range=`, a day by default), a table per
+metric (average, peak, latest, windows) and a table per composition; a composition's detail view shows that composition's rows. The admin
+**Showback** page has a **Utilization** tab with the same range Select and a tenant Select (clear it for every tenant), a row per tenant and
+metric, and, once a tenant is picked, its compositions. Both read through their own RESTAction (`showback-tenant-utilization` in each tenant
+namespace, pinned by the guard policy like the other two; `showback-utilization-platform` in the showback namespace, which forwards the admin's
+token). Values are shown to four decimals; the API's are exact. **Not in the pages yet:** a custom `from`/`to` (the frontend's RangePicker declares no
+query parameter a RESTAction can read; only the presets are selectable) and a chart of the series (the API serves it).
+
 ## ClickHouse user
 
 showback connects with the username and password in its configuration (`clickhouse.username`,
@@ -583,7 +630,7 @@ frontend-crds floor of the chart (the widgets used are all declared there).
   which creates a `Charge` in the chosen tenant namespace. The resource tabs and the form run **as the signed-in person**: they are read and created
   with that person's own RBAC (`compositionShowback.admin.groups` hold it) and the Charge admission policies, so a non-admin sees the page chrome and
   is refused. The creator is never typed: Kyverno stamps it from the request (`compositionShowback.charges.policies.enabled`).
-- **Isolation.** The tenant page reads showback through two generated RESTActions, `showback-tenant-costs` and `showback-tenant-composition`, in the
+- **Isolation.** The tenant page reads showback through three generated RESTActions, `showback-tenant-costs`, `showback-tenant-composition` and `showback-tenant-utilization`, in the
   tenant's namespace. The guard policy admits each of them only with every stage's `path` equal to one of an allow-list of paths with the tenant
   spliced in from the namespace label, the tenant first and once, every request extra `@uri`-encoded or matched against a fixed pattern. The
   generating policy and the guard include the same template (`showback.costs.path`), so the two cannot drift; the existing `showback-tenant` rule is
