@@ -50,7 +50,9 @@ def normalized(items, want):
         m = i["metadata"]
         for f in ("uid", "resourceVersion", "creationTimestamp", "managedFields", "generation", "selfLink"):
             m.pop(f, None)
-        m["labels"] = {k: v for k, v in m.get("labels", {}).items() if not k.startswith("generate.kyverno.io/")}
+        # What Kyverno itself adds to everything it generates: its generate.* labels and managed-by=kyverno.
+        m["labels"] = {k: v for k, v in m.get("labels", {}).items()
+                       if not k.startswith("generate.kyverno.io/") and (k, v) != ("app.kubernetes.io/managed-by", "kyverno")}
         if not m["labels"]:
             m.pop("labels")
         i.pop("status", None)
