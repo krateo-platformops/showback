@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed (the AI cost tile never rendered: a fractional number in a Statistic value)
+
+- The Statistic widgets `showback-ai-cost` (platform and tenant Cost showback pages), `costs-total` and `costs-ai` (tenant Costs page) wrote a JSON number
+  into `value`. The frontend's Statistic CRD declares `value` as integer-or-string, so the portal's cache refused the widget whenever the amount had a
+  fraction (`value in body must be of type integer,string: "number"`) and the tile never rendered. `value` is now the amount as a string with two decimals
+  (`"1.75"`, `fix2`, the formatting the tables' cost cells already use), never rounded to an integer. The same source data is shown.
+- The portal tests could not see this: the CRD validator ignored `x-kubernetes-int-or-string`. It now treats it as integer-or-string, and the tests
+  resolve every Statistic over fractional, zero, missing, null and large inputs.
+
 ### Fixed (a deleted tenant's feeds logged showback.feed.stale forever)
 
 - The freshness check judged every `(feed, tenant)` that had ever sent a heartbeat. When a tenant's platform was deleted its feeds stopped, so the check

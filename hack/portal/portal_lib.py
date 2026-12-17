@@ -60,6 +60,10 @@ def strict(schema):
     them and snowplow rejects them)."""
     if isinstance(schema, dict):
         s = dict(schema)
+        if s.pop("x-kubernetes-int-or-string", False):
+            # the apiserver's int-or-string: an integer or a string, never a JSON number with a fraction. jsonschema does not know the
+            # extension, so without this a fractional number validates against a field that declares no type at all.
+            s["anyOf"] = [{"type": "integer"}, {"type": "string"}]
         if s.get("type") == "object" and "properties" in s and not s.get("x-kubernetes-preserve-unknown-fields"):
             s.setdefault("additionalProperties", False)
         if "properties" in s:

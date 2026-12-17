@@ -240,7 +240,7 @@ spec:
     - forPath: title
       expression: '${ {{ $defs }} if .month == (now | strftime("%Y-%m")) then "Month to date" else "Total for " + mlabel(.month) end }'
     - forPath: value
-      expression: '${ .total // 0 }'
+      expression: '${ {{ $defs }} (.total // 0) | fix2 }'
   resourcesRefs:
     items: []
 ---
@@ -261,7 +261,7 @@ spec:
     value: 0
   widgetDataTemplate:
     - forPath: value
-      expression: '${ if .creditState == "active" or .creditState == "suspended" then (.creditUsed // 0) else (.aiUsed // 0) end }'
+      expression: '${ {{ $defs }} (if .creditState == "active" or .creditState == "suspended" then (.creditUsed // 0) else (.aiUsed // 0) end) | fix2 }'
     - forPath: suffix
       expression: >-
         ${ def why: if . == "trial_exhausted" then "trial credit used up" elif . == "monthly_limit" then "monthly limit reached" else . end;
