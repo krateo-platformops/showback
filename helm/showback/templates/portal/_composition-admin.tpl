@@ -94,13 +94,74 @@ spec:
     {{ include "showback.costs.adminFilter" . | replace "\n" " " }}
 {{- end }}
 
+{{/*
+The utilization tab reads its own RESTAction (in the showback namespace, like the one above): a range (a preset) and optionally one tenant. The
+summary is one row per (tenant, feed, metric) over every tenant, or over the tenant picked; with a tenant picked, the same by composition.
+The two utilization stages are `exportJwt: true`: a read across tenants is the admin's, answered only for a token in an admin group. The
+tenants offered are the tenant users of the tenant namespaces, read from the Kubernetes API as the signed-in person.
+*/}}
+{{- define "showback.costs.adminUtilFilter" -}}
+{{ include "showback.costs.filterDefs" . }}
+{{ include "showback.costs.rangePrelude" . | replace "\n" " " }} ((.tenant // "") | tostring | if . == "*" then "" else . end) as $t
+| def row: { feed: (.feed // ""), metric: .metric, unit: (.unit // ""), windows: (.windows // 0), avg: (.avg | r4), peak: (.peak | r4), latest: (.latest | r4) };
+  { range: $rg, tenant: $t,
+    tenants: ([ (.namespaces.items // [])[] | ((.metadata.labels // {})["krateo.io/tenant-user"] // "") | select(. != "") ] | unique),
+    metrics: [ (.utilization.items // [])[] | { tenant: .tenant } + row ],
+    compositions: (if $t == "" then [] else [ (.byComposition.items // [])[] | { composition: .composition } + row ] end),
+    errors: [ .utilizationError, (if $t == "" then null else .byCompositionError end), .namespacesError ] | map(select(. != null)) }
+{{- end }}
+
+{{- define "showback.costs.adminUtilRESTAction" -}}
+{{- $ns := .Values.tenantView.namespace -}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: showback-utilization-platform
+  namespace: {{ $ns }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+spec:
+  api:
+    - name: utilization
+      verb: GET
+      continueOnError: true
+      errorKey: utilizationError
+      exportJwt: true
+      endpointRef:
+        name: showback-endpoint
+        namespace: {{ $ns }}
+      path: >-
+        ${ {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} ((.tenant // "") | tostring | if . == "*" then "" else . end) as $t | "/v1/utilization?series=false&range=" + $rg + (if $t != "" then "&tenant=" + ($t | @uri) else "" end) }
+    - name: byComposition
+      verb: GET
+      continueOnError: true
+      errorKey: byCompositionError
+      exportJwt: true
+      endpointRef:
+        name: showback-endpoint
+        namespace: {{ $ns }}
+      path: >-
+        ${ {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} ((.tenant // "") | tostring | if . == "*" then "" else . end) as $t | "/v1/utilization?series=false&range=" + $rg + (if $t != "" then "&by=composition&tenant=" + ($t | @uri) else "" end) }
+    - name: namespaces
+      verb: GET
+      continueOnError: true
+      errorKey: namespacesError
+      path: /api/v1/namespaces?labelSelector=krateo.io%2Ftenant%3Dtrue
+  filter: >-
+    {{ include "showback.costs.adminUtilFilter" . | replace "\n" " " }}
+{{- end }}
+
 {{- define "showback.costs.admin" -}}
 {{- $root := . -}}
 {{- $ns := .Values.tenantView.namespace -}}
 {{- $nav := .Values.portal.composition.nav.platform -}}
 {{- $ke := "[month]" -}}
+{{- $keR := "[month, range, tenant]" -}}
+{{- $keU := "[range, tenant]" -}}
 {{- $defs := include "showback.costs.defs" . | replace "\n" " " -}}
 {{ include "showback.costs.adminRESTAction" . }}
+---
+{{ include "showback.costs.adminUtilRESTAction" . }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
@@ -115,10 +176,10 @@ metadata:
     krateo.io/nav-label-key: app.showback.nav.showback
     krateo.io/nav-icon: {{ $nav.icon | quote }}
     krateo.io/nav-order: {{ $nav.order | quote }}
-    krateo.io/filter-keys: "month"
+    krateo.io/filter-keys: "month,range,tenant"
     krateo.io/verbose: "true"
 spec:
-  keyExtras: {{ $ke }}
+  keyExtras: {{ $keR }}
   widgetData:
     allowedResources: [pageheaders, flexes, tabs]
     vertical: true
@@ -139,7 +200,7 @@ metadata:
   name: sba-header
   namespace: {{ $ns }}
 spec:
-  keyExtras: {{ $ke }}
+  keyExtras: {{ $keR }}
   widgetData:
     title: {{ $nav.label | quote }}
     subtitle: Who spends what, the price list and meters behind it, and the charges added by hand.
@@ -204,12 +265,14 @@ spec:
       - {label: Price list, resourceRefId: prices}
       - {label: Meter catalog, resourceRefId: meters}
       - {label: Charges, resourceRefId: charges}
+      - {label: Utilization, resourceRefId: utilization}
   resourcesRefs:
     items:
       - {id: tenants, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-tenants, namespace: {{ $ns }}}
       - {id: prices, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-prices, namespace: {{ $ns }}}
       - {id: meters, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-meters, namespace: {{ $ns }}}
       - {id: charges, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-charges, namespace: {{ $ns }}}
+      - {id: utilization, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-utilization, namespace: {{ $ns }}}
 {{- range $t := list (dict "n" "tenants" "w" "tables" "r" "sba-tenants") (dict "n" "prices" "w" "tables" "r" "sba-prices") (dict "n" "meters" "w" "tables" "r" "sba-meters") }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -445,6 +508,201 @@ spec:
              cell("validTo"; .validTo),
              cell("createdBy"; .createdBy),
              cell("billedThrough"; .billedThrough)
+           ] ] }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: sba-tab-utilization
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    allowedResources: [flexes, tables, paragraphs]
+    vertical: true
+    gap: middle
+    items:
+      - resourceRefId: filters
+      - resourceRefId: tenants
+      - resourceRefId: heading
+      - resourceRefId: compositions
+  resourcesRefs:
+    items:
+      - {id: filters, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-util-filters, namespace: {{ $ns }}}
+      - {id: tenants, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: sba-util-tenants, namespace: {{ $ns }}}
+      - {id: heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sba-heading-util-compositions, namespace: {{ $ns }}}
+      - {id: compositions, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: sba-util-compositions, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: sba-util-filters
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    allowedResources: [selects]
+    gap: middle
+    wrap: true
+    items:
+      - resourceRefId: range
+      - resourceRefId: tenant
+  resourcesRefs:
+    items:
+      - {id: range, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sba-range, namespace: {{ $ns }}}
+      - {id: tenant, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sba-tenant, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Select
+metadata:
+  name: sba-range
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    name: range
+    prefix: Range
+    placeholder: Last day
+    queryParam: range
+    size: middle
+    defaultValue: 1d
+    options:
+      - {label: Last hour, value: 1h}
+      - {label: Last day, value: 1d}
+      - {label: Last 7 days, value: 7d}
+      - {label: Last 30 days, value: 30d}
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Select
+metadata:
+  name: sba-tenant
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  apiRef:
+    name: showback-utilization-platform
+    namespace: {{ $ns }}
+  widgetData:
+    name: tenant
+    prefix: Tenant
+    placeholder: All tenants
+    queryParam: tenant
+    allowClear: true
+    size: middle
+    options: []
+  widgetDataTemplate:
+    - forPath: options
+      expression: '${ [ (.tenants // [])[] | { label: ., value: . } ] }'
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: sba-heading-util-compositions
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    text: By composition (pick a tenant)
+    level: 4
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: sba-util-tenants
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  apiRef:
+    name: showback-utilization-platform
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    pagination:
+      defaultPageSize: 10
+      hideOnSinglePage: true
+    columns:
+      - valueKey: tenant
+        title: Tenant
+      - valueKey: metric
+        title: Metric
+      - valueKey: unit
+        title: Unit
+      - valueKey: avg
+        title: Average
+      - valueKey: peak
+        title: Peak
+      - valueKey: latest
+        title: Latest
+      - valueKey: windows
+        title: Windows
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${ {{ $defs }} [ (.metrics // [])[] | [
+             cell("tenant"; .tenant),
+             cell("metric"; .metric),
+             cell("unit"; .unit),
+             cell("avg"; .avg),
+             cell("peak"; .peak),
+             cell("latest"; .latest),
+             cell("windows"; .windows)
+           ] ] }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: sba-util-compositions
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  apiRef:
+    name: showback-utilization-platform
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    pagination:
+      defaultPageSize: 10
+      hideOnSinglePage: true
+    columns:
+      - valueKey: composition
+        title: Composition
+      - valueKey: metric
+        title: Metric
+      - valueKey: unit
+        title: Unit
+      - valueKey: avg
+        title: Average
+      - valueKey: peak
+        title: Peak
+      - valueKey: latest
+        title: Latest
+      - valueKey: windows
+        title: Windows
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${ {{ $defs }} [ (.compositions // [])[] | [
+             cell("composition"; .composition),
+             cell("metric"; .metric),
+             cell("unit"; .unit),
+             cell("avg"; .avg),
+             cell("peak"; .peak),
+             cell("latest"; .latest),
+             cell("windows"; .windows)
            ] ] }
   resourcesRefs:
     items: []

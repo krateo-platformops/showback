@@ -130,7 +130,7 @@ grep -q 'setting the background scan interval.*3m' <<<"$L" \
 step "2. NEGATIVE CONTROL: the last release's policies, two tenants, then $OLD_TENANTS tenants that exist when the policies are applied"
 tenants_file 2; create_tenants
 apply_policies "$S/old.yaml" || abort "old policies"
-wait_all "$S/new.yaml" 300 && pass "last release: two tenants get every object (the policies work while the request is small)" || fail "last release: two tenants did not get their objects"
+wait_all "$S/old.yaml" 300 && pass "last release: two tenants get every object (the policies work while the request is small)" || fail "last release: two tenants did not get their objects"
 # A namespace created AFTER the policy is generated from its own one-trigger request (admission), which is cheap and works. What fails is
 # the request that carries many namespaces at once: the policy created or updated while tenants exist, and every background scan.
 reset

@@ -45,6 +45,7 @@ showback-tenant-costs-page:
       resourceNames:
       - showback-tenant-composition
       - showback-tenant-costs
+      - showback-tenant-utilization
       resources:
       - restactions
       verbs:
@@ -98,6 +99,8 @@ showback-tenant-costs-page:
       - costs-heading-compositions
       - costs-heading-items
       - costs-heading-resources
+      - costs-heading-utilization
+      - costs-heading-utilization-compositions
       resources:
       - paragraphs
       verbs:
@@ -130,6 +133,7 @@ showback-tenant-costs-page:
       - widgets.templates.krateo.io
       resourceNames:
       - costs-month
+      - costs-range
       resources:
       - selects
       verbs:
@@ -149,6 +153,8 @@ showback-tenant-costs-page:
       - costs-compositions
       - costs-items
       - costs-resources
+      - costs-utilization
+      - costs-utilization-compositions
       resources:
       - tables
       verbs:
