@@ -53,6 +53,8 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 	mux.HandleFunc("GET /v1/feeds", h.listFeeds)
 	mux.HandleFunc("GET /v1/unattributed", h.listUnattributed)
 	mux.HandleFunc("GET /v1/composition-items", h.compositionItems)
+	// Utilization over a range (average, peak and latest of the stored windows, bucketed): see utilization.go. Like the reads above.
+	mux.HandleFunc("GET /v1/utilization", h.utilization)
 	// The tenant's AI credit, from the credit state ConfigMap (see credit.go): per tenant only, no token, like the reads above.
 	mux.HandleFunc("GET /v1/credit", h.creditRead)
 }
@@ -88,6 +90,7 @@ type Backend interface {
 	CompositionItems(ctx context.Context, tenant, compositionID string, from, to time.Time) ([]store.CompositionItem, error)
 	FeedStatesOf(ctx context.Context, tenant string) ([]store.FeedState, error)
 	UnattributedOf(ctx context.Context, tenant string, from, to time.Time) ([]store.UnattributedRow, error)
+	Utilization(ctx context.Context, p store.UtilParams) ([]store.UtilItem, error)
 	InsertObserved(ctx context.Context, rows []store.Observed, source string) error
 	RecordHeartbeat(ctx context.Context, h store.Heartbeat) error
 	RecordRoster(ctx context.Context, r store.Roster) error
