@@ -31,7 +31,14 @@ def shape(path):
     """(Kind.group, name) of every object one tenant gets: the same for every namespace, so read the policies once."""
     out = set()
     for p in policies(path):
-        for d in L.policy_objects(p, "ns", "user"):
+        if "json.unmarshal" in json.dumps(p["spec"]):
+            # The last release's policies (the negative control) build the page by parsing a JSON string in CEL: not expandable offline. Only
+            # the RESTAction they write is known by name; the control needs no more.
+            docs = [{"apiVersion": "templates.krateo.io/v1", "kind": "RESTAction", "metadata": {"name": "showback-tenant", "namespace": "ns"}}] \
+                if "RESTAction" in json.dumps(p["spec"]) else []
+        else:
+            docs = L.policy_objects(p, "ns", "user")
+        for d in docs:
             assert d["metadata"]["namespace"] == "ns", f'{d["kind"]}/{d["metadata"]["name"]} is not in the tenant namespace'
             group = d["apiVersion"].split("/")[0] if "/" in d["apiVersion"] else ""
             out.add((f'{d["kind"]}.{group}'.rstrip("."), d["metadata"]["name"]))
