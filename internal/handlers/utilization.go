@@ -15,6 +15,8 @@ import (
 // three per bucket. Guarded like the other per-tenant reads: a read that names a tenant needs no token (the tenant RESTAction guard pins
 // it), a read across tenants needs the signed-in admin's token (crossTenantRead).
 
+// The window is range (a preset, ending now) or from and to (RFC 3339); when from and to are both given they win over range.
+
 // Presets of the range parameter, and the buckets of the series.
 var utilPresets = map[string]time.Duration{"1h": time.Hour, "1d": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "30d": 30 * 24 * time.Hour}
 var utilBuckets = map[string]time.Duration{"5m": 5 * time.Minute, "1h": time.Hour, "1d": 24 * time.Hour}
@@ -81,16 +83,12 @@ func (h *handler) parseUtilization(q map[string][]string) (store.UtilParams, err
 		return p, err
 	}
 	now := h.now().UTC()
+	// from and to together win over range, which is then ignored (not validated): a page that keeps a preset Select next to a date picker
+	// sends both. One of the two alone is refused, with or without range.
 	switch {
-	case rng != "" && (fromS != "" || toS != ""):
-		return p, errors.New("give range or from and to, not both")
-	case rng != "":
-		d, ok := utilPresets[rng]
-		if !ok {
-			return p, errors.New("range must be 1h, 1d, 7d or 30d")
-		}
-		p.From, p.To = now.Add(-d), now
-	case fromS != "" && toS != "":
+	case (fromS != "") != (toS != ""):
+		return p, errors.New("give both from and to, or range")
+	case fromS != "":
 		for _, f := range []struct {
 			name, v string
 			dst     *time.Time
@@ -101,6 +99,12 @@ func (h *handler) parseUtilization(q map[string][]string) (store.UtilParams, err
 			}
 			*f.dst = t.UTC()
 		}
+	case rng != "":
+		d, ok := utilPresets[rng]
+		if !ok {
+			return p, errors.New("range must be 1h, 1d, 7d or 30d")
+		}
+		p.From, p.To = now.Add(-d), now
 	default:
 		return p, errors.New("give range (1h, 1d, 7d, 30d) or both from and to")
 	}

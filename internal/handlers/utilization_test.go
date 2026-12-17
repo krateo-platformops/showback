@@ -30,7 +30,10 @@ func TestUtilizationValidation(t *testing.T) {
 	bad := map[string]string{
 		"no range":              uQ,
 		"unknown preset":        uQ + "&range=2d",
-		"range and from":        uQ + "&range=1d&from=2026-12-14T00:00:00Z&to=2026-12-14T06:00:00Z",
+		"range and from only":   uQ + "&range=1d&from=2026-12-14T00:00:00Z",
+		"range and to only":     uQ + "&range=1d&to=2026-12-14T06:00:00Z",
+		"range with bad from":   uQ + "&range=1d&from=yesterday&to=2026-12-14T06:00:00Z",
+		"empty from, to set":    uQ + "&range=1d&from=&to=2026-12-14T06:00:00Z",
 		"from only":             uQ + "&from=2026-12-14T00:00:00Z",
 		"to only":               uQ + "&to=2026-12-14T00:00:00Z",
 		"bad from":              uQ + "&from=yesterday&to=2026-12-14T00:00:00Z",
@@ -63,6 +66,30 @@ func TestUtilizationValidation(t *testing.T) {
 	}
 	if len(fb.utilAsked) != n {
 		t.Errorf("a refused read reached the store: %v", fb.utilAsked[n:])
+	}
+}
+
+// from and to together win over range: the window is theirs, a preset next to them (even one that is not a preset) is ignored, the tenant stays
+// the one named, and the answer's window is the custom one.
+func TestUtilizationFromToWinOverRange(t *testing.T) {
+	mux, fb := readServer(t)
+	const win = "&from=2026-12-14T00:00:00%2B01:00&to=2026-12-14T06:00:00%2B01:00" // an RFC 3339 offset, URL-encoded as a RESTAction sends it
+	for _, rng := range []string{"1h", "1d", "7d", "30d", "2d", "garbage"} {
+		w := get(t, mux, uQ+"&range="+rng+win)
+		if w.Code != 200 {
+			t.Fatalf("range=%s with from/to: %d %s", rng, w.Code, w.Body)
+		}
+		p := fb.utilAsked[len(fb.utilAsked)-1]
+		if !p.From.Equal(time.Date(2026, 12, 13, 23, 0, 0, 0, time.UTC)) || !p.To.Equal(time.Date(2026, 12, 14, 5, 0, 0, 0, time.UTC)) || p.Tenant != "acme" {
+			t.Errorf("range=%s: from/to must win, with the tenant kept: %+v", rng, p)
+		}
+	}
+	if w := get(t, mux, uQ+"&range=7d"+win); w.Code != 200 || !strings.Contains(w.Body.String(), `"from":"2026-12-13T23:00:00Z"`) {
+		t.Errorf("the answer carries the custom window: %d %s", w.Code, w.Body)
+	}
+	// A second tenant cannot ride in with a window.
+	if w := get(t, mux, uQ+"&tenant=globex&range=1d"+win); w.Code != 400 {
+		t.Errorf("two tenants with a window: %d", w.Code)
 	}
 }
 

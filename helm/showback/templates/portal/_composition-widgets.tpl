@@ -26,8 +26,8 @@ def plan: if (.composition // "") != "" then [ { id: "detail-header", resource: 
 {{- $root := .root -}}
 {{- $nav := $root.Values.portal.composition.nav.tenant -}}
 {{- $ke := "[month, composition]" -}}
-{{- $keR := "[month, composition, range]" -}}
-{{- $keU := "[range, composition]" -}}
+{{- $keR := "[month, composition, range, from, to]" -}}
+{{- $keU := "[range, from, to, composition]" -}}
 {{- $defs := include "showback.costs.defs" . | replace "\n" " " -}}
 {{- $plan := include "showback.costs.plan" . | replace "\n" " " -}}
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -43,7 +43,7 @@ metadata:
     krateo.io/nav-label-key: app.showback.nav.costs
     krateo.io/nav-icon: {{ $nav.icon | quote }}
     krateo.io/nav-order: {{ $nav.order | quote }}
-    krateo.io/filter-keys: "month,composition,range"
+    krateo.io/filter-keys: "month,composition,range,from,to"
     krateo.io/verbose: "true"
 spec:
   keyExtras: {{ $keR }}
@@ -114,16 +114,18 @@ metadata:
 spec:
   keyExtras: {{ $keR }}
   widgetData:
-    allowedResources: [selects]
+    allowedResources: [selects, rangepickers]
     gap: middle
     wrap: true
     items:
       - resourceRefId: month
       - resourceRefId: range
+      - resourceRefId: dates
   resourcesRefs:
     items:
       - {id: month, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: costs-month, namespace: {{ $ns }}}
       - {id: range, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: costs-range, namespace: {{ $ns }}}
+      - {id: dates, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rangepickers, verb: GET, name: costs-dates, namespace: {{ $ns }}}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Select
@@ -557,6 +559,24 @@ spec:
       - {label: Last day, value: 1d}
       - {label: Last 7 days, value: 7d}
       - {label: Last 30 days, value: 30d}
+  resourcesRefs:
+    items: []
+---
+# A custom window (whole days, RFC 3339 in the viewer's zone) in ?from= and ?to=; when set it wins over the range Select. Needs frontend >= 1.8.221.
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: RangePicker
+metadata:
+  name: costs-dates
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    placeholder: [From, To]
+    format: YYYY-MM-DD
+    size: middle
+    allowClear: true
+    queryParamFrom: from
+    queryParamTo: to
   resourcesRefs:
     items: []
 ---

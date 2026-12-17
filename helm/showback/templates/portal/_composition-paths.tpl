@@ -11,10 +11,13 @@ def nxt($m): ($m[0:4] | tonumber) as $y | ($m[5:7] | tonumber) as $n | (if $n ==
 {{- end }}
 
 {{/*
-The range of the utilization reads: one of the four presets, anything else (or none) is a day. The Select of the page writes `range`.
+The window of the utilization reads. `from` and `to` (the RangePicker of the page writes them, RFC 3339) are passed to the API unchanged but
+@uri-encoded, so a value can never add a parameter (a tenant least of all); the API validates them and the page shows its error. When either
+is set they win over `range` (the API ignores a range next to both). Otherwise the range is one of the four presets, anything else (or none) is
+a day: the Select of the page writes `range`. $rg is the preset, $win the query fragment of the window.
 */}}
 {{- define "showback.costs.rangePrelude" -}}
-((.range // "") | tostring | if test("^(1h|1d|7d|30d)$") then . else "1d" end) as $rg |
+((.range // "") | tostring | if test("^(1h|1d|7d|30d)$") then . else "1d" end) as $rg | ((.from // "") | tostring) as $wf | ((.to // "") | tostring) as $wt | (if $wf != "" or $wt != "" then "from=" + ($wf | @uri) + "&to=" + ($wt | @uri) else "range=" + $rg end) as $win |
 {{- end }}
 
 {{/* Call: include "showback.costs.path" "rows|byComposition|compositions|feeds|credit|items|resources|utilization|utilizationByComposition" */}}
@@ -34,9 +37,9 @@ ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/composi
 {{- else if eq . "resources" -}}
 ${ "/v1/resources?tenant=__TENANT__&composition_id=" + ((.composition // "") | tostring | @uri) }
 {{- else if eq . "utilization" -}}
-${ {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} "/v1/utilization?tenant=__TENANT__&series=false&range=" + $rg }
+${ {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} "/v1/utilization?tenant=__TENANT__&series=false&" + $win }
 {{- else if eq . "utilizationByComposition" -}}
-${ {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} "/v1/utilization?tenant=__TENANT__&by=composition&range=" + $rg }
+${ {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} "/v1/utilization?tenant=__TENANT__&by=composition&" + $win }
 {{- else -}}
 {{- fail (printf "showback.costs.path: unknown path %q" .) -}}
 {{- end -}}

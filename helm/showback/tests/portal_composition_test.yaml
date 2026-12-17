@@ -230,8 +230,10 @@ tests:
       - matchRegex: {path: 'spec.validations[3].expression', pattern: 'name == "showback-tenant-composition"\s+&& variables.stages.all\(s, s.\?path.orValue\(""\) in variables.compositionPaths\)'}
       - matchRegex: {path: 'spec.validations[3].expression', pattern: 'name == "showback-tenant-utilization"\s+&& variables.stages.all\(s, s.\?path.orValue\(""\) in variables.utilizationPaths\)'}
       - equal: {path: 'spec.variables[5].name', value: utilizationPaths}
-      - matchRegex: {path: 'spec.variables[5].expression', pattern: '/v1/utilization\?tenant=__TENANT__&series=false&range='}
-      - matchRegex: {path: 'spec.variables[5].expression', pattern: "by=composition&range="}
+      - matchRegex: {path: 'spec.variables[5].expression', pattern: '/v1/utilization\?tenant=__TENANT__&series=false&"\s+\+ \$win'}
+      - matchRegex: {path: 'spec.variables[5].expression', pattern: "by=composition&\"\\s+\\+ \\$win"}
+      - matchRegex: {path: 'spec.variables[5].expression', pattern: '\(\.from // ""\) \| tostring\) as \$wf'}
+      - matchRegex: {path: 'spec.variables[5].expression', pattern: '"from=" \+ \(\$wf \| @uri\) \+ "&to=" \+ \(\$wt \| @uri\)'}
       - notMatchRegex: {path: 'spec.variables[5].expression', pattern: "/v1/feeds|/v1/credit"}
       - matchRegex: {path: 'spec.validations[3].messageExpression', pattern: 'showback-tenant-composition and showback-tenant-utilization'}
   - it: the guard keeps its other rules with the pages on (showback namespace read-only, literal endpoint name)
@@ -241,12 +243,12 @@ tests:
       - matchRegex: {path: 'spec.validations[0].expression', pattern: 'object.metadata.namespace == "krateo-showback"'}
       - matchRegex: {path: 'spec.validations[1].expression', pattern: 'contains\("\$\{"\)'}
       - matchRegex: {path: 'spec.validations[2].expression', pattern: '\["", "GET", "get"\]'}
-  - it: Kyverno's background grant adds exactly the three widget kinds of the tenant page
+  - it: Kyverno's background grant adds exactly the four widget kinds of the tenant page
     set: *on
     template: templates/kyverno-rbac.yaml
     documentIndex: 0
     asserts:
-      - equal: {path: "rules[2]", value: {apiGroups: [widgets.templates.krateo.io], resources: [progresses, tags, buttons], verbs: [get, list, watch, create, update, patch, delete]}}
+      - equal: {path: "rules[2]", value: {apiGroups: [widgets.templates.krateo.io], resources: [progresses, tags, buttons, rangepickers], verbs: [get, list, watch, create, update, patch, delete]}}
   - it: the existing platform page is unchanged by the composition pages
     set: *on
     template: templates/portal/page-platform.yaml
@@ -277,7 +279,7 @@ tests:
     documentSelector: {path: metadata.name, value: showback-tenant-costs}
     asserts:
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'name: showback-tenant-utilization\n  namespace: \(\(object.metadata.name\)\)'}
-      - matchRegex: {path: 'spec.generate[0].template.value', pattern: '/v1/utilization\?tenant=\(\(variables.tenant\)\)&series=false&range='}
+      - matchRegex: {path: 'spec.generate[0].template.value', pattern: '/v1/utilization\?tenant=\(\(variables.tenant\)\)&series=false&"\s+\+ \$win'}
       - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'showback-tenant-utilization[^$]*exportJwt'}
   - it: the tenant page carries the range Select and the utilization tables, readable by the tenant Role only by name
     set: *on
@@ -286,10 +288,13 @@ tests:
     asserts:
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'name: costs-range'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'queryParam: range'}
+      - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'kind: RangePicker\nmetadata:\n  name: costs-dates'}
+      - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'queryParamFrom: from\n\s+queryParamTo: to'}
+      - matchRegex: {path: 'spec.generate[0].template.value', pattern: '- costs-dates\n\s+resources:\n\s+- rangepickers'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'name: costs-utilization\n'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'name: costs-utilization-compositions'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: '- showback-tenant-composition\n\s+- showback-tenant-utilization'}
-      - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'krateo.io/filter-keys: month,composition,range'}
+      - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'krateo.io/filter-keys: month,composition,range,from,to'}
   - it: the admin page has a Utilization tab with a range and a tenant filter, read through its own RESTAction in the showback namespace
     set: *on
     template: templates/portal/costs-platform.yaml
@@ -300,7 +305,9 @@ tests:
       - equal: {path: 'spec.api[0].exportJwt', value: true}
       - equal: {path: 'spec.api[1].exportJwt', value: true}
       - isNull: {path: 'spec.api[2].endpointRef'}
-      - matchRegex: {path: 'spec.api[0].path', pattern: '/v1/utilization\?series=false&range='}
+      - matchRegex: {path: 'spec.api[0].path', pattern: '/v1/utilization\?series=false&"\s+\+ \$win'}
+      - matchRegex: {path: 'spec.api[1].path', pattern: '/v1/utilization\?series=false&"\s+\+ \$win'}
+      - matchRegex: {path: 'spec.api[0].path', pattern: '"from=" \+ \(\$wf \| @uri\) \+ "&to=" \+ \(\$wt \| @uri\)'}
       - notMatchRegex: {path: 'spec.api[0].path', pattern: 'tenant=__TENANT__'}
   - it: the admin Utilization tab widgets exist
     set: *on
@@ -310,6 +317,23 @@ tests:
       - isKind: {of: Select}
       - equal: {path: spec.widgetData.queryParam, value: range}
       - equal: {path: spec.widgetData.defaultValue, value: 1d}
+  - it: the admin Utilization tab has a RangePicker writing from and to, next to the range Select
+    set: *on
+    template: templates/portal/costs-platform.yaml
+    documentSelector: {path: metadata.name, value: sba-dates}
+    asserts:
+      - isKind: {of: RangePicker}
+      - equal: {path: spec.widgetData.queryParamFrom, value: from}
+      - equal: {path: spec.widgetData.queryParamTo, value: to}
+      - equal: {path: spec.widgetData.format, value: YYYY-MM-DD}
+  - it: the admin utilization filters row lists the RangePicker, and its Role names it
+    set: *on
+    template: templates/portal/costs-platform.yaml
+    documentSelector: {path: metadata.name, value: sba-util-filters}
+    asserts:
+      - equal: {path: 'spec.widgetData.allowedResources', value: [selects, rangepickers]}
+      - equal: {path: 'spec.widgetData.items[1].resourceRefId', value: dates}
+      - equal: {path: 'spec.keyExtras', value: [range, from, to, tenant]}
   - it: the admin tenant filter is a URL-bound Select that can be cleared
     set: *on
     template: templates/portal/costs-platform.yaml

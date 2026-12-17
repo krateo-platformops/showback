@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Added (a custom from/to on the Utilization pages)
+
+- The tenant Costs page and the admin Showback **Utilization** tab get a date range picker (the frontend's RangePicker, `queryParamFrom: from`,
+  `queryParamTo: to`) next to the range Select, which keeps its presets. The picker writes `?from=` and `?to=` (whole days as RFC 3339 times in the
+  viewer's zone); `showback-tenant-utilization` and `showback-utilization-platform` pass them to `GET /v1/utilization` unchanged (URL-encoded) and the
+  page shows the API's error when it refuses them. The tenant stays fixed from the namespace: a `from` or `to` that carries `&tenant=...` is one
+  encoded value, and the guard policy's pinned paths are unchanged in shape. New widgets `costs-dates` (tenant, in the Role by name) and `sba-dates`
+  (admin); the Kyverno background grant and `tenant-grants.expected.yaml` gain the `rangepickers` kind and `costs-dates`.
+- **Requires frontend and frontend-crds 1.8.221 or later** (the RangePicker `queryParamFrom` / `queryParamTo` fields): the chart's
+  `krateo.io/requires-frontend` and `requires-frontend-crd` floors move from 1.8.194 to 1.8.221, so the installer refuses a pin below it, and
+  `hack/portal/test-portal.py` validates every widget against the 1.8.221 CRDs.
+
+### Changed (GET /v1/utilization: from and to win over range)
+
+- A request with both `from` and `to` and also `range` used to be `400` ("give range or from and to, not both"). Now `from` and `to` win and `range`
+  is ignored, because a page that keeps a preset Select next to a date picker sends both. `from` alone or `to` alone is still `400`, with or without
+  `range`.
+
 ### Fixed (the AI cost tile never rendered: a fractional number in a Statistic value)
 
 - The Statistic widgets `showback-ai-cost` (platform and tenant Cost showback pages), `costs-total` and `costs-ai` (tenant Costs page) wrote a JSON number
@@ -35,8 +53,8 @@
   (`401` without, `403` for a non-admin). No DDL.
 - The tenant Costs page gets a *Utilization range* Select (the four presets) with a per-metric and a per-composition table (also on a composition's
   detail view); the admin Showback page gets a **Utilization** tab with the range and a tenant filter. New RESTActions `showback-tenant-utilization` (per
-  tenant, admitted by the guard policy only against its pinned paths) and `showback-utilization-platform`. A custom from/to and a chart are not on
-  the pages yet: the frontend's RangePicker declares no query parameter a RESTAction can read.
+  tenant, admitted by the guard policy only against its pinned paths) and `showback-utilization-platform`. A chart is not on the pages yet. (A custom
+  from/to is: see the entry above.)
 
 ### Fixed (a deleted tenant's feeds logged showback.feed.stale forever)
 
