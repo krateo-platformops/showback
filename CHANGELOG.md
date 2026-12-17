@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Changed (tests: the tenant policy e2e compares with what the policies declare; tenant grants are reviewed in one file)
+
+- `hack/kind/tenant-policy-budget-e2e.sh` step 4 asserted that what Kyverno generates for a tenant equals what the LAST RELEASE generated. That was right
+  for the release that changed the carrier, and wrong as a standing check: every intended change to a tenant page failed it, and passing it meant hiding
+  objects from the comparison. It now checks carrier fidelity: what Kyverno generated for two tenants equals, field for field, what this chart's own
+  policies declare (their templates expanded offline as Kyverno renders them, the RESTAction literal evaluated, then passed through the apiserver in a
+  server-side dry run so CRD defaulting applies to both sides). Nothing is excluded by name. Two planted controls (a reference for another user, a
+  reference with one more verb in one Role rule) must fail in the same step. The budget negative control against the last release, and "a changed page
+  template reaches every namespace", are unchanged.
+- New check in the `grants` job: `hack/grants/check-tenant-grants.py` expands the Roles and RoleBindings every tenant policy generates and requires them
+  to equal `hack/grants/tenant-grants.expected.yaml` exactly (every rule: apiGroups, resources, resourceNames, verbs). An intended permission change
+  edits that file in the same pull request, where it is reviewed; an unintended one fails. A planted control (`--plant`, one extra `delete`) must fail.
+
 ### Fixed (a deleted tenant's feeds logged showback.feed.stale forever)
 
 - The freshness check judged every `(feed, tenant)` that had ever sent a heartbeat. When a tenant's platform was deleted its feeds stopped, so the check

@@ -439,6 +439,13 @@ with no `default` user the whole lifecycle passes with these privileges, and fai
 of them removed (`CREATE VIEW` and `DROP VIEW` were in the first list and the proof showed them
 unneeded, so they are not granted).
 
+### Tenant grants
+
+The tenant policies create Roles and RoleBindings in every tenant namespace. Every rule they grant (apiGroups, resources, resourceNames, verbs) is listed in
+`hack/grants/tenant-grants.expected.yaml`, and CI (job `grants`, `hack/grants/check-tenant-grants.py`) requires the policies' expanded Roles to equal it
+exactly. Changing a tenant permission means editing that file in the same pull request (`--write` regenerates it); review the diff as a grant to every tenant.
+`hack/kind/tenant-policy-budget-e2e.sh` is a different question: it checks that Kyverno generates what the policies declare, not whether the content is right.
+
 ## Deploy
 
 Helm chart in `chart/showback` (values validated by
