@@ -148,6 +148,23 @@ func TestFeedsReportFreshnessWithTheCheckersLimits(t *testing.T) {
 	}
 }
 
+// A feed of a retired tenant (absent from the latest roster) is reported not stale, and flagged retired, however old it is.
+func TestFeedsReportRetiredTenantsNotStale(t *testing.T) {
+	mux, fb := readServer(t)
+	fb.feedStates = []store.FeedState{
+		{Feed: "compute", Tenant: "gone", LastObservedAt: readNow.Add(-72 * time.Hour), Status: "ok", FirstSeenAt: readNow.Add(-96 * time.Hour), Retired: true},
+		{Feed: "compute", Tenant: "alive", LastObservedAt: readNow.Add(-72 * time.Hour), Status: "ok", FirstSeenAt: readNow.Add(-96 * time.Hour)},
+	}
+	w := get(t, mux, "/v1/feeds")
+	var body struct{ Items []feedItem }
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || len(body.Items) != 2 {
+		t.Fatalf("%v %s", err, w.Body)
+	}
+	if g, a := body.Items[0], body.Items[1]; g.Stale || !g.Retired || g.Class != "" || !a.Stale || a.Retired {
+		t.Errorf("gone %+v, alive %+v", g, a)
+	}
+}
+
 func TestReadsShapeTheStoreAnswer(t *testing.T) {
 	mux, fb := readServer(t)
 	cost, price := 20.0, 0.5

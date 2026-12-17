@@ -25,6 +25,7 @@ type fakeBackend struct {
 	revisionSource                         string
 	observed                               []store.Observed
 	heartbeats                             []store.Heartbeat
+	rosters                                []store.Roster
 	open                                   []store.ResourceRevision
 	openTenant                             string
 	// page reads: what was asked, and what to answer
@@ -93,6 +94,11 @@ func (f *fakeBackend) InsertObserved(_ context.Context, r []store.Observed, _ st
 }
 func (f *fakeBackend) RecordHeartbeat(_ context.Context, h store.Heartbeat) error {
 	f.heartbeats = append(f.heartbeats, h)
+	return nil
+}
+
+func (f *fakeBackend) RecordRoster(_ context.Context, r store.Roster) error {
+	f.rosters = append(f.rosters, r)
 	return nil
 }
 

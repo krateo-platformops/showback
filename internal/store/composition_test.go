@@ -229,6 +229,61 @@ func TestFeedState_OnlyOKAdvancesTheWatermark(t *testing.T) {
 	}
 }
 
+// The roster retires feeds on read: none before a roster exists, only tenants absent from the latest one after, the newest listing wins
+// whatever the order of arrival, and history (the feed rows) is never deleted.
+func TestRoster_RetiresFeedsOnRead(t *testing.T) {
+	st := testStore(t, "roster")
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, tn := range []string{"alpha", "beta"} {
+		if err := st.RecordHeartbeat(ctx, Heartbeat{Feed: FeedCompute, Tenant: tn, ObservedAt: w0, Status: "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retired := func() map[string]bool {
+		t.Helper()
+		all, err := st.FeedStates(ctx)
+		if err != nil || len(all) != 2 {
+			t.Fatalf("FeedStates: %v %+v", err, all)
+		}
+		out := map[string]bool{}
+		for _, f := range all {
+			out[f.Tenant] = f.Retired
+		}
+		return out
+	}
+	if r := retired(); r["alpha"] || r["beta"] {
+		t.Errorf("no roster yet, nothing is retired: %v", r)
+	}
+	post := func(at time.Time, tenants ...string) {
+		t.Helper()
+		if err := st.RecordRoster(ctx, Roster{Tenants: tenants, At: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post(w0.Add(time.Minute), "alpha")
+	if r := retired(); r["alpha"] || !r["beta"] {
+		t.Errorf("beta is absent: %v", r)
+	}
+	post(w0.Add(30*time.Second), "alpha", "beta") // older listing delivered late
+	if r := retired(); !r["beta"] {
+		t.Errorf("an older roster replaced a newer one: %v", r)
+	}
+	post(w0.Add(2*time.Minute), "alpha", "beta")
+	if r := retired(); r["alpha"] || r["beta"] {
+		t.Errorf("beta reappeared: %v", r)
+	}
+	post(w0.Add(3 * time.Minute))
+	if r := retired(); !r["alpha"] || !r["beta"] {
+		t.Errorf("an empty roster retires everyone: %v", r)
+	}
+	if fs, err := st.FeedStatesOf(ctx, "beta"); err != nil || len(fs) != 1 || !fs[0].Retired {
+		t.Errorf("FeedStatesOf: %v %+v", err, fs)
+	}
+}
+
 func rated(t *testing.T, st *Store, id string) string {
 	t.Helper()
 	return scalar(t, st, fmt.Sprintf(`SELECT concat(rating_status, '|', price_list_id, '|', toString(unit_price), '|', ifNull(toString(cost), 'NULL'), '|', currency) FROM %s.showback_records FINAL WHERE record_id = '%s'`, st.db, id))

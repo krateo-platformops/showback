@@ -46,6 +46,7 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 	mux.HandleFunc("GET /v1/resources", h.openResources)
 	mux.HandleFunc("POST /v1/observed", h.ingestObserved)
 	mux.HandleFunc("POST /v1/heartbeat", h.heartbeat)
+	mux.HandleFunc("POST /v1/roster", h.roster)
 
 	// Reads for the portal pages. Like GET /v1/showback they carry no credential: a tenant page reads them through a RESTAction the
 	// guard policy pins to its tenant, and only the platform's own RESTActions may leave the tenant out (see the README).
@@ -89,6 +90,7 @@ type Backend interface {
 	UnattributedOf(ctx context.Context, tenant string, from, to time.Time) ([]store.UnattributedRow, error)
 	InsertObserved(ctx context.Context, rows []store.Observed, source string) error
 	RecordHeartbeat(ctx context.Context, h store.Heartbeat) error
+	RecordRoster(ctx context.Context, r store.Roster) error
 	Remeter(ctx context.Context, from, to time.Time) (store.DeriveResult, error)
 }
 

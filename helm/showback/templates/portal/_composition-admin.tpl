@@ -12,7 +12,7 @@ pick(.month // "") as $m
 | [ (.overview.items // [])[] ] as $rows | [ (.feeds.items // [])[] ] as $feeds | [ (.unattributed.items // [])[] ] as $un
 | ([ $rows[].tenant ] + [ $feeds[].tenant ] + [ $un[].tenant ] | unique | map(select(. != "" and . != "*"))) as $tenants
 | { month: $m,
-    tenants: [ $tenants[] | . as $t | [ $rows[] | select(.tenant == $t) ] as $r | [ $feeds[] | select(.tenant == $t) ] as $f | ($f | map(select(.stale))) as $s
+    tenants: [ $tenants[] | . as $t | [ $rows[] | select(.tenant == $t) ] as $r | [ $feeds[] | select(.tenant == $t and ((.retired // false) | not)) ] as $f | ($f | map(select(.stale))) as $s
       | { tenant: $t, cost: ($r | sumcost | r4), aiUsed: ([ $r[] | select(.blueprint == "_gateway" and .metric == "llm_cost_usd") | (.quantity // 0) ] | add // 0 | r4),
           status: (if ($f | length) == 0 then "unknown" elif ($s | length) > 0 then "stale" else "fresh" end), class: ($s[0].class // ""), staleFeeds: ($s | map(.feed) | unique),
           unattributed: ([ $un[] | select(.tenant == $t) ] | length) } ],

@@ -275,6 +275,12 @@ writer identity (source `ledger-reader`, normally the child reader of `cmp-usage
 - `feed_state` (`ddl/015`): one row per `(feed, tenant)`. `POST /v1/heartbeat` takes `{feed, tenant, observed_at, status, detail?}`; `status` is `ok`,
   `unreachable`, `unauthorized`, `forbidden_kind`, `no_credential` or `never_observed`. **Only `ok` advances the watermark** (`last_observed_at`, never
   backwards); any other status keeps it and records why the feed is not advancing.
+- `tenant_roster` (`ddl/018`): one row, the tenants a reader found alive in its latest complete listing. `POST /v1/roster` takes
+  `{"observed_at": ..., "tenants": [...]}` (an empty list is a valid, complete listing of no tenant; the newest `observed_at` wins whatever the order of
+  arrival). A `(feed, tenant)` whose tenant is absent from the latest roster is **retired**: the freshness check logs no `showback.feed.stale` for it and
+  `GET /v1/feeds` reports it `retired: true, stale: false`. A tenant that appears in a later roster is expected again. Before any roster has been received
+  nothing is retired (a reader that does not post one behaves as before). Ingested usage and the feed rows are never deleted. Same writer source as
+  heartbeats (`ledger-reader`).
 - the `unattributed` view (`ddl/017`): per `(feed, tenant, metric, window)`, observed minus attributed. Compute: the sum of `host-meter` rows that
   name a composition; external: the managed-resources of the metric alive in the window whose composition is a known composition resource; llm: the
   `gateway` rows of the tenant (an observed row of tenant `*` is the gateway's total across tenants).

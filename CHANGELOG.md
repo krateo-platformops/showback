@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixed (a deleted tenant's feeds logged showback.feed.stale forever)
+
+- The freshness check judged every `(feed, tenant)` that had ever sent a heartbeat. When a tenant's platform was deleted its feeds stopped, so the check
+  logged `showback.feed.stale` for it at every run, for ever, and the stale Alert kept firing. A reader can now report the tenants that are alive:
+  `POST /v1/roster` (`{"observed_at", "tenants": [...]}`, `ledger-reader` source, new table `tenant_roster`, `ddl/018`). The latest roster (newest
+  `observed_at`) decides which tenants are expected: a feed whose tenant is absent from it is retired, so the check skips it and `GET /v1/feeds` returns
+  `retired: true, stale: false` for it (the admin cost page no longer counts a retired tenant's feeds). A tenant that reappears in a later roster is
+  expected again. **Compatible with older readers**: while no roster has ever been received nothing is retired and behaviour is unchanged. Retirement
+  affects only the freshness expectation: usage history and feed rows are never deleted. Needs cmp-usage-collector with roster support to take effect.
+
 ### Retracted
 
 - 0.12.4 is listed in `retracted-versions.yaml`: its chart was published but its container image `showback:0.12.4` never was (the anonymous manifest request returns 404), so a pin on it deploys a missing image. Use 0.12.5.

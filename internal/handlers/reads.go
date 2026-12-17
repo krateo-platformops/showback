@@ -98,7 +98,8 @@ type feedItem struct {
 	Tenant         string     `json:"tenant"`
 	Status         string     `json:"status"`
 	Stale          bool       `json:"stale"`
-	Class          string     `json:"class"` // why a stale feed is not advancing; "" when it is fresh
+	Retired        bool       `json:"retired"` // the tenant is gone (absent from the latest roster): the feed is not expected, never stale
+	Class          string     `json:"class"`   // why a stale feed is not advancing; "" when it is fresh
 	Detail         string     `json:"detail"`
 	LastObservedAt *time.Time `json:"lastObservedAt"` // null when the feed never completed a snapshot
 	FirstSeenAt    time.Time  `json:"firstSeenAt"`
@@ -132,7 +133,7 @@ func (h *handler) listFeeds(w http.ResponseWriter, r *http.Request) {
 	out := make([]feedItem, 0, len(states))
 	for _, f := range states {
 		v := checker.Evaluate(f, now, h.fresh)
-		it := feedItem{Feed: f.Feed, Tenant: f.Tenant, Status: f.Status, Stale: v.Stale, Class: v.Class, Detail: f.Detail,
+		it := feedItem{Feed: f.Feed, Tenant: f.Tenant, Status: f.Status, Stale: v.Stale, Retired: v.Retired, Class: v.Class, Detail: f.Detail,
 			FirstSeenAt: f.FirstSeenAt.UTC(), AgeSeconds: int64(v.Age.Seconds()), LimitSeconds: int64(v.Limit.Seconds())}
 		if !f.Never() {
 			t := f.LastObservedAt.UTC()

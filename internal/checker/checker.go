@@ -86,6 +86,8 @@ type Freshness struct {
 	Age time.Duration
 	// Limit is the age past which the feed is stale.
 	Limit time.Duration
+	// Retired is true for a feed whose tenant is gone (absent from the latest roster): it is never stale, whatever its age.
+	Retired bool
 }
 
 // WithDefaults returns cfg with every unset field at its default (the limits of CheckFreshness).
@@ -94,7 +96,8 @@ func (c Config) WithDefaults() Config {
 	return c
 }
 
-// Evaluate judges one feed state against cfg (which must come from WithDefaults or have been used by a Check). A feed with no
+// Evaluate judges one feed state against cfg (which must come from WithDefaults or have been used by a Check). A retired feed (its tenant
+// left the roster) is never stale. A feed with no
 // heartbeat ok yet is stale NeverAfter after it first reported; one that stopped is stale StaleAfter[feed] after its last heartbeat ok.
 func Evaluate(f store.FeedState, now time.Time, cfg Config) Freshness {
 	var r Freshness
@@ -106,6 +109,10 @@ func Evaluate(f store.FeedState, now time.Time, cfg Config) Freshness {
 			r.Limit = cfg.NeverAfter
 		}
 	}
+	if f.Retired {
+		r.Retired = true
+		return r
+	}
 	if r.Age > r.Limit {
 		r.Stale, r.Class = true, failureClass(f)
 	}
@@ -113,6 +120,7 @@ func Evaluate(f store.FeedState, now time.Time, cfg Config) Freshness {
 }
 
 // CheckFreshness logs showback.feed.stale for every feed that has not completed a snapshot within its limit, and returns how many.
+// Feeds of retired tenants (absent from the latest roster) are not expected and are skipped; before any roster was received none is retired.
 // A feed with no heartbeat ok yet is stale NeverAfter after it first reported (or was first expected); one that stopped is stale
 // StaleAfter[feed] after its last heartbeat ok. The line carries the failure class the reader last reported.
 func CheckFreshness(ctx context.Context, src Source, cfg Config) (int, error) {
