@@ -17,6 +17,14 @@ import yaml  # noqa: E402
 import portal_lib as L  # noqa: E402
 
 
+# Added on purpose after the release the e2e compares with (the utilization range of the tenant Costs page): objects the last release does not
+# generate, and the parts of the three objects that list them (the page root's plan, the filters row, the tenant Role's rules). Every other object,
+# and every other field of these three, is still compared field for field.
+ADDED = {"showback-tenant-utilization", "costs-range", "costs-heading-utilization", "costs-heading-utilization-compositions", "costs-utilization",
+         "costs-utilization-compositions"}
+LISTS_ADDED = {"page-costs", "costs-filters", "showback-costs-reader"}
+
+
 def policies(path):
     return [d for d in yaml.safe_load_all(open(path)) if d and d.get("kind") == "GeneratingPolicy"]
 
@@ -61,7 +69,7 @@ def main():
             print("missing", *m, file=sys.stderr)
     elif cmd == "normalize":
         want = set(sys.argv[2:])
-        items = [i for i in json.load(sys.stdin)["items"] if i["metadata"].get("namespace") in want]
+        items = [i for i in json.load(sys.stdin)["items"] if i["metadata"].get("namespace") in want and i["metadata"]["name"] not in ADDED]
         for i in items:
             m = i["metadata"]
             for f in ("uid", "resourceVersion", "creationTimestamp", "managedFields", "generation", "selfLink"):
@@ -73,6 +81,14 @@ def main():
             # Added on purpose after the release the e2e compares with (translation keys of the nav entry): not a difference to catch.
             for k in ("krateo.io/nav-group-key", "krateo.io/nav-label-key"):
                 m.get("annotations", {}).pop(k, None)
+        for i in items:
+            if i["metadata"]["name"] in LISTS_ADDED:
+                i.pop("rules", None)
+                i["metadata"].get("annotations", {}).pop("krateo.io/filter-keys", None)
+                sp = i.get("spec", {})
+                for k in ("keyExtras", "resourcesRefs", "resourcesRefsTemplate", "widgetDataTemplate"):
+                    sp.pop(k, None)
+                sp.get("widgetData", {}).pop("items", None)
         items.sort(key=lambda i: (i["metadata"]["namespace"], i["kind"], i["metadata"]["name"]))
         print(yaml.safe_dump(items, sort_keys=True))
     else:
