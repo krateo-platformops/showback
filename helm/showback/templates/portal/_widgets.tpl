@@ -320,7 +320,7 @@ spec:
   widgetDataTemplate:
     - forPath: value
       expression: >-
-        ${ {{ $defs }} [ {{ $scope }}[] | select(isai and .currency == "USD") | .cost ] | add // 0 }
+        ${ {{ $defs }} ([ {{ $scope }}[] | select(isai and .currency == "USD") | .cost ] | add // 0) | fix2 }
   resourcesRefs:
     items: []
 ---

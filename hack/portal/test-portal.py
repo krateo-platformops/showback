@@ -154,7 +154,7 @@ shell = ["header", "filters"]
 data = page(plat, json.loads(L.run("jq", "-c", ra["spec"]["filter"], inp=json.dumps(F.stages())).stdout), "usage", shell + ["month-heading", "tiles", "chart-heading", "chart", "usage-heading", "usage"])
 import time as _t
 NOW = _t.gmtime()
-check(data["showback-ai-cost"]["value"] == 2.0 and data["showback-ai-cost"]["suffix"] == "USD" and data["showback-not-billed"]["value"] == 1 and data["showback-not-billed"]["suffix"] == "metric", "tiles: 2.00 USD AI cost, 1 metric not billed")
+check(data["showback-ai-cost"]["value"] == "2.00" and data["showback-ai-cost"]["suffix"] == "USD" and data["showback-not-billed"]["value"] == 1 and data["showback-not-billed"]["suffix"] == "metric", "tiles: 2.00 USD AI cost, 1 metric not billed")
 rows = data["showback-usage"]["dataSource"]
 tags = [c for r in rows for c in r if c["kind"] == "tag"]
 check(len(rows) == 6 and len(F.DAILY) == 7, f"table: one row per tenant x blueprint x metric x currency for the month: 6 rows from 7 daily rows ({len(rows)})")
@@ -194,8 +194,31 @@ check(tby["showback-usage"]["spec"]["apiRef"] == {"name": "showback-tenant", "na
 check(not any(c["valueKey"] == "tenant" for c in tby["showback-usage"]["spec"]["widgetData"]["columns"]), "tenant table has no Tenant column")
 check("showback-month" in tby and "showback-tenant-filter" not in tby, "tenant page has the Month Select and no tenant Select")
 tshell = ["header", "filters"]
+# Every Statistic value is what the CRD's int-or-string accepts (an integer or a string), never a fractional JSON number: the portal's cache
+# refuses the whole widget otherwise ("value in body must be of type integer,string") and the tile never renders. Fractional, zero, missing, large.
+def ai_rows(*costs, cur="USD"):
+    return {"items": [{"blueprint": "_gateway", "metric": "llm_cost_usd", "currency": cur, "cost": c} for c in costs]}
+STAT_CASES = [
+    ("fractional", ai_rows(0.1, 0.2), "0.30"), ("cents", ai_rows(1.75), "1.75"), ("sub-cent rounds", ai_rows(0.004), "0.00"),
+    ("zero", ai_rows(0), "0.00"), ("no rows", {"items": []}, "0.00"), ("items missing", {}, "0.00"), ("cost null", ai_rows(None), "0.00"),
+    ("no USD ai row", ai_rows(5, cur="EUR"), "0.00"), ("large", ai_rows(123456789.5), "123456789.50"), ("whole", ai_rows(3), "3.00"),
+]
+for grp, label in ((plat, "platform"), (ten, "tenant")):
+    w = next(d for d in grp if d["metadata"]["name"] == "showback-ai-cost")
+    for case, inp, want in STAT_CASES:
+        d2, _ = L.resolve(w, inp)
+        w2 = copy.deepcopy(w)
+        w2["spec"]["widgetData"] = d2
+        w2["spec"].pop("widgetDataTemplate", None)
+        check(d2["value"] == want and isinstance(d2["value"], str) and not L.validate(w2, schemas), f"{label} AI cost tile, {case}: value is the string {want!r} and validates against the CRD ({d2['value']!r})")
+for d in widgets:
+    if d["kind"] == "Statistic":
+        for case, inp, _ in STAT_CASES:
+            v = L.resolve(d, inp)[0]["value"]
+            check(isinstance(v, (str, int)) and not isinstance(v, bool), f"{d['metadata']['namespace']}/{d['metadata']['name']} value is an integer or a string for {case} ({v!r})")
+
 tdata = page(ten, L.tenant_out(on, F.TENANT_DAILY, F.THIS), "tenant usage", tshell + ["month-heading", "tiles", "chart-heading", "chart", "usage-heading", "usage"])
-check(tdata["showback-ai-cost"]["value"] == 1.75, "tenant tile: AI cost of the month")
+check(tdata["showback-ai-cost"]["value"] == "1.75", "tenant tile: AI cost of the month")
 trows = tdata["showback-usage"]["dataSource"]
 check(len(trows) == 3 and trows[0][0]["stringValue"] == "_gateway" and any(c.get("decimalValue") == "15.70" for r in trows for c in r) and not any(c["valueKey"] == "tenant" for r in trows for c in r), "tenant table: monthly rows (cpu_hours summed to 15.70), _gateway first, no Tenant column")
 opts = tdata["showback-month"]["options"]

@@ -233,17 +233,26 @@ wd, refs = resolve(tw, "page-costs", {**out, "composition": "c1"})
 check([i["resourceRefId"] for i in wd["items"]] == ["detail-header", "filters", "back", "items-heading", "items", "resources-heading", "resources", "util-comps-heading", "util-comps"], "detail view: header, back, items, resources, the composition's utilization")
 check(all(x["name"] in {d["metadata"]["name"] for d in tw} for x in refs), "every ref the root resolves is a rendered widget")
 wd, _ = resolve(tw, "costs-total", out)
-check(wd["value"] == 23.5 and wd["title"] == "Month to date" and wd["suffix"] == "USD", "tile: month to date total")
+check(wd["value"] == "23.50" and wd["title"] == "Month to date" and wd["suffix"] == "USD", "tile: month to date total")
 wd, _ = resolve(tw, "costs-total", {**out, "month": "2026-01"})
 check(wd["title"] == "Total for January 2026", f"tile: another month is named ({wd['title']})")
 wd, _ = resolve(tw, "costs-ai", out)
-check(wd["value"] == 2.5 and wd["suffix"] == "USD of 5", f"AI credit: used of the allowance ({wd['value']} {wd['suffix']})")
+check(wd["value"] == "2.50" and wd["suffix"] == "USD of 5", f"AI credit: used of the allowance ({wd['value']} {wd['suffix']})")
 wd, _ = resolve(tw, "costs-ai-progress", out)
 check(wd["percent"] == 50 and wd["status"] == "normal", "AI credit bar: 50 percent")
 wd, _ = resolve(tw, "costs-ai-progress", {**out, "creditUsed": 9})
 check(wd["percent"] == 100 and wd["status"] == "exception", "AI credit bar: capped at 100 and red once the allowance is used")
 wd, refs = resolve(tw, "costs-card-ai", out)
 check([i["resourceRefId"] for i in wd["items"]] == ["stat", "bar"], "the AI card shows the bar when the credit is metered")
+# Every Statistic value is an integer or a string (the CRD's int-or-string), never a fractional JSON number: the portal's cache refuses the
+# widget otherwise. Fractional, zero, missing and large inputs, for each Statistic of the page and for both credit shapes.
+for state in ("active", "suspended", "unmetered"):
+    for case, inp, want in (("fractional", {"total": 0.1 + 0.2, "aiUsed": 0.1 + 0.2, "creditUsed": 0.1 + 0.2}, "0.30"), ("zero", {"total": 0, "aiUsed": 0, "creditUsed": 0}, "0.00"),
+                            ("missing", {}, "0.00"), ("null", {"total": None, "aiUsed": None, "creditUsed": None}, "0.00"),
+                            ("large", {"total": 123456789.5, "aiUsed": 123456789.5, "creditUsed": 123456789.5}, "123456789.50")):
+        for name in ("costs-total", "costs-ai"):
+            wd, _ = resolve(tw, name, {**inp, "creditState": state, "month": "2026-12"})
+            check(wd["value"] == want and isinstance(wd["value"], str), f"{name} ({state}, {case}): value is the string {want!r} and validates ({wd['value']!r})")
 # the credit stage in each state, through the filter, then the widgets
 CREDIT = {
     "unmetered": {"credit": {"state": "unmetered"}},
@@ -260,11 +269,11 @@ check(res["suspended"]["creditState"] == "suspended" and res["suspended"]["credi
 for k in ("unmetered", "absent stage", "error", "unknown state"):
     wd, _ = resolve(tw, "costs-ai", res[k])
     want = "USD - AI credit unavailable" if k == "error" else "USD - No AI credit limit"
-    check(wd["suffix"] == want and wd["value"] == 2.5, f"AI credit, {k}: {wd['suffix']} (the month's AI cost, no limit)")
+    check(wd["suffix"] == want and wd["value"] == "2.50", f"AI credit, {k}: {wd['suffix']} (the month's AI cost, no limit)")
     wd, refs = resolve(tw, "costs-card-ai", res[k])
     check([i["resourceRefId"] for i in wd["items"]] == ["stat"], f"AI credit, {k}: no bar")
 wd, _ = resolve(tw, "costs-ai", res["suspended"])
-check(wd["value"] == 4.5 and wd["suffix"] == "USD of 4 - suspended (monthly limit reached)", f"AI credit, suspended: shows its reason ({wd['suffix']})")
+check(wd["value"] == "4.50" and wd["suffix"] == "USD of 4 - suspended (monthly limit reached)", f"AI credit, suspended: shows its reason ({wd['suffix']})")
 wd, _ = resolve(tw, "costs-ai", res["trial exhausted"])
 check(wd["suffix"] == "USD of 0 - suspended (trial credit used up)", f"AI credit, trial exhausted ({wd['suffix']})")
 wd, _ = resolve(tw, "costs-ai-progress", res["suspended"])
