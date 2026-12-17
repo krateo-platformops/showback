@@ -81,7 +81,7 @@ func (s *Store) utilSource(p UtilParams) (string, []any) {
 func (s *Store) Utilization(ctx context.Context, p UtilParams) ([]UtilItem, error) {
 	src, args := s.utilSource(p)
 	rows, err := s.conn.Query(ctx, fmt.Sprintf(
-		`SELECT tenant, comp, feed, metric, unit, count() AS n, sum(q), max(q), argMax(q, window_start), max(window_start)
+		`SELECT tenant, comp, feed, metric, unit, count() AS n, avg(q), max(q), argMax(q, window_start), max(window_start)
 		   FROM (%s) GROUP BY tenant, comp, feed, metric, unit ORDER BY tenant, comp, feed, metric, unit`, src), args...)
 	if err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func (s *Store) Utilization(ctx context.Context, p UtilParams) ([]UtilItem, erro
 		return out, nil
 	}
 	srows, err := s.conn.Query(ctx, fmt.Sprintf(
-		`SELECT tenant, comp, feed, metric, unit, toStartOfInterval(window_start, toIntervalSecond(?)) AS b, count(), sum(q), max(q), argMax(q, window_start)
+		`SELECT tenant, comp, feed, metric, unit, toStartOfInterval(window_start, toIntervalSecond(?)) AS b, count(), avg(q), max(q), argMax(q, window_start)
 		   FROM (%s) GROUP BY tenant, comp, feed, metric, unit, b ORDER BY tenant, comp, feed, metric, unit, b`, src),
 		append([]any{int64(p.Bucket / time.Second)}, args...)...)
 	if err != nil {
