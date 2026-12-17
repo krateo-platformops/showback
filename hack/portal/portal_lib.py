@@ -146,3 +146,101 @@ def template_objects(policy, ns, user):
         return scan(v) if isinstance(v, str) else v
 
     return [walk(d) for d in yaml.safe_load_all(gen[0]["template"]["value"]) if d]
+
+
+def _cel_value(src, ns, tenant, path=None):
+    """Evaluate the small CEL subset the showback-tenant-restaction policy is written in: map and list literals, single- and double-quoted
+    strings, true/false, dyn(...), `'a' + variables.tenant + 'b'`, string(object.metadata.name), variables.tenant and variables.path.
+    Anything else is a failure, never a silent pass."""
+    pos = 0
+    n = len(src)
+    ESC = {"\\": "\\", "'": "'", '"': '"', "n": "\n", "t": "\t"}
+
+    def ws():
+        nonlocal pos
+        while pos < n and src[pos] in " \t\r\n":
+            pos += 1
+
+    def string():
+        nonlocal pos
+        q = src[pos]; pos += 1; out = []
+        while src[pos] != q:
+            if src[pos] == "\\":
+                assert src[pos + 1] in ESC, f"CEL escape \\{src[pos + 1]} is not supported"
+                out.append(ESC[src[pos + 1]]); pos += 2
+            else:
+                out.append(src[pos]); pos += 1
+        pos += 1
+        return "".join(out)
+
+    def atom():
+        nonlocal pos
+        ws()
+        c = src[pos]
+        if c in "'\"":
+            return string()
+        if c == "{":
+            pos += 1; out = {}
+            while True:
+                ws()
+                if src[pos] == "}":
+                    pos += 1; return out
+                k = expr(); ws(); assert src[pos] == ":", f"expected ':' at {pos}"; pos += 1
+                out[k] = expr(); ws()
+                if src[pos] == ",":
+                    pos += 1
+        if c == "[":
+            pos += 1; out = []
+            while True:
+                ws()
+                if src[pos] == "]":
+                    pos += 1; return out
+                out.append(expr()); ws()
+                if src[pos] == ",":
+                    pos += 1
+        m = re.compile(r"[A-Za-z_][A-Za-z_0-9.]*").match(src, pos)
+        assert m, f"unexpected CEL at {src[pos:pos + 30]!r}"
+        word = m.group(0); pos = m.end()
+        if word in ("true", "false"):
+            return word == "true"
+        if word == "variables.tenant":
+            return tenant
+        if word == "variables.path":
+            assert path is not None, "variables.path used before it is defined"
+            return path
+        if word in ("dyn", "string"):
+            assert src[pos] == "(", f"{word} without a call"; pos += 1
+            v = expr(); ws(); assert src[pos] == ")"; pos += 1
+            return v
+        if word == "object.metadata.name":
+            return ns
+        raise AssertionError(f"unsupported CEL identifier {word!r}")
+
+    def expr():
+        nonlocal pos
+        v = atom(); ws()
+        while pos < n and src[pos] == "+":
+            pos += 1; r = atom(); ws(); assert isinstance(v, str) and isinstance(r, str), "+ is string concatenation only"
+            v += r
+        return v
+
+    out = expr(); ws()
+    assert pos == n, f"unparsed CEL after {pos}: {src[pos:pos + 30]!r}"
+    return out
+
+
+def policy_objects(policy, ns, user):
+    """What one GeneratingPolicy generates for tenant namespace ns administered by user, expanded offline from the policy's own text:
+    a generate[].template as Kyverno renders it, or a `generator.Apply(object.metadata.name, variables.X)` expression by evaluating the
+    variable X (a CEL literal)."""
+    g = policy["spec"]["generate"]
+    assert len(g) == 1, "one generate entry"
+    if "template" in g[0]:
+        return template_objects(policy, ns, user)
+    m = re.fullmatch(r"generator\.Apply\(object\.metadata\.name, variables\.(\w+)\)", g[0]["expression"].strip())
+    assert m, f"unsupported generate expression {g[0]['expression']!r}"
+    v = {x["name"]: x["expression"] for x in policy["spec"]["variables"]}
+    path = _cel_value(v["path"], ns, user) if "path" in v else None
+    objs = _cel_value(v[m.group(1)], ns, user, path)
+    assert isinstance(objs, list) and all(isinstance(o, dict) for o in objs), "the variable is a list of objects"
+    return objs
