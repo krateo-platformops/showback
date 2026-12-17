@@ -11,6 +11,33 @@
 - The portal tests could not see this: the CRD validator ignored `x-kubernetes-int-or-string`. It now treats it as integer-or-string, and the tests
   resolve every Statistic over fractional, zero, missing, null and large inputs.
 
+### Changed (tests: the tenant policy e2e compares with what the policies declare; tenant grants are reviewed in one file)
+
+- `hack/kind/tenant-policy-budget-e2e.sh` step 4 asserted that what Kyverno generates for a tenant equals what the LAST RELEASE generated. That was right
+  for the release that changed the carrier, and wrong as a standing check: every intended change to a tenant page failed it, and passing it meant hiding
+  objects from the comparison. It now checks carrier fidelity: what Kyverno generated for two tenants equals, field for field, what this chart's own
+  policies declare (their templates expanded offline as Kyverno renders them, the RESTAction literal evaluated, then passed through the apiserver in a
+  server-side dry run so CRD defaulting applies to both sides). Nothing is excluded by name. Two planted controls (a reference for another user, a
+  reference with one more verb in one Role rule) must fail in the same step. The budget negative control against the last release, and "a changed page
+  template reaches every namespace", are unchanged.
+- New check in the `grants` job: `hack/grants/check-tenant-grants.py` expands the Roles and RoleBindings every tenant policy generates and requires them
+  to equal `hack/grants/tenant-grants.expected.yaml` exactly (every rule: apiGroups, resources, resourceNames, verbs). An intended permission change
+  edits that file in the same pull request, where it is reviewed; an unintended one fails. A planted control (`--plant`, one extra `delete`) must fail.
+
+### Added (utilization over a configurable range: GET /v1/utilization and the pages)
+
+- `GET /v1/utilization?(range=1h|1d|7d|30d | from&to)[&tenant=<t>][&composition_id=<id> | by=composition][&bucket=5m|1h|1d][&series=true|false]`: per metric the
+  average, peak and latest value of the windows already stored (`usage_observed` per `(tenant, feed, metric)`; `usage_records` per composition, the
+  resources of a composition added per window), and, with a tenant named, the series per bucket (default 5 minutes up to a day, 1 hour up to a week,
+  1 day beyond). The values are the stored windows' own: a missing window is absent, not zero, and nothing is smoothed. Refused with `400`: from not
+  before to, a range over 400 days, a `from` older than the raw retention, more than 1000 buckets, an unknown preset, bucket or parameter. Guarded like
+  the other per-tenant reads: one tenant named needs no token (the tenant RESTAction guard pins it), a read across tenants needs the admin's token
+  (`401` without, `403` for a non-admin). No DDL.
+- The tenant Costs page gets a *Utilization range* Select (the four presets) with a per-metric and a per-composition table (also on a composition's
+  detail view); the admin Showback page gets a **Utilization** tab with the range and a tenant filter. New RESTActions `showback-tenant-utilization` (per
+  tenant, admitted by the guard policy only against its pinned paths) and `showback-utilization-platform`. A custom from/to and a chart are not on
+  the pages yet: the frontend's RangePicker declares no query parameter a RESTAction can read.
+
 ### Fixed (a deleted tenant's feeds logged showback.feed.stale forever)
 
 - The freshness check judged every `(feed, tenant)` that had ever sent a heartbeat. When a tenant's platform was deleted its feeds stopped, so the check

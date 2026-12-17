@@ -48,13 +48,13 @@ finally:
 
 NS = "krateo-showback"
 names = lambda docs: {(d["kind"], d["metadata"]["name"]) for d in docs}
-check(not [d for d in off if d["metadata"]["name"].startswith(("costs-", "sba-")) or d["metadata"]["name"] in ("page-costs", "page-showback-admin", "showback-tenant-costs", "showback-tenant-composition", "showback-composition-platform", "showback-tenant-costs")],
+check(not [d for d in off if d["metadata"]["name"].startswith(("costs-", "sba-")) or d["metadata"]["name"] in ("page-costs", "page-showback-admin", "showback-tenant-costs", "showback-tenant-composition", "showback-composition-platform", "showback-tenant-costs", "showback-tenant-utilization", "showback-utilization-platform")],
       "portal.enabled alone renders none of the composition pages")
 check(all(gates.values()), f"portal.composition.enabled is refused without portal, tenantView or compositionShowback ({gates})")
 
 # 2. widgets
 admin = [d for d in on if d["apiVersion"].startswith(L.GROUP) and d["metadata"]["namespace"] == NS and (d["metadata"]["name"].startswith("sba-") or d["metadata"]["name"] == "page-showback-admin")]
-check(len(admin) == 15, f"admin page: 15 widgets ({len(admin)})")
+check(len(admin) == 22, f"admin page: 22 widgets, the utilization tab included ({len(admin)})")
 def carried(name):
     """The JSON document a generating policy carries, with its placeholders substituted as the policy does."""
     pol = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
@@ -67,7 +67,7 @@ pol_page, gen_page = carried("showback-tenant-costs-page")
 gen = gen_ra + gen_page
 tw = [d for d in gen if d["apiVersion"].startswith(L.GROUP)]
 ras = {d["metadata"]["name"]: d for d in gen if d["kind"] == "RESTAction"}
-check(len(tw) == 21 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs"] and len(gen_ra) == 2, f"tenant page: 21 widgets, 2 RESTActions ({len(tw)}, {sorted(ras)})")
+check(len(tw) == 26 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs", "showback-tenant-utilization"] and len(gen_ra) == 3, f"tenant page: 26 widgets, 3 RESTActions ({len(tw)}, {sorted(ras)})")
 check(all(d["apiVersion"].startswith(L.GROUP) or d["kind"] in ("Role", "RoleBinding") for d in gen_page) and all(d["kind"] == "RESTAction" for d in gen_ra), "one policy carries the RESTActions, the other the widgets and the tenant's Role and RoleBinding")
 for d in admin + tw:
     errs = L.validate(d, schemas)
@@ -106,12 +106,12 @@ check(nav_without_keys([planted]) == [planted["metadata"]["name"]], "PLANTED CON
 guard = next(d for d in on if d["kind"] == "ValidatingPolicy" and d["metadata"]["name"] == "showback-endpoint-guard")
 gv = {v["name"]: v["expression"] for v in guard["spec"]["variables"]}
 cel_paths = lambda e: [re.sub(r"__TENANT__", "acme", p) for p in re.findall(r"'((?:[^'\\]|\\.)*)'", e.split(".map(")[0])]
-for ra_name, var in (("showback-tenant-costs", "costsPaths"), ("showback-tenant-composition", "compositionPaths")):
+for ra_name, var in (("showback-tenant-costs", "costsPaths"), ("showback-tenant-composition", "compositionPaths"), ("showback-tenant-utilization", "utilizationPaths")):
     admitted = sorted(cel_paths(gv[var]))
     written = sorted({s["path"].strip() for s in ras[ra_name]["spec"]["api"]})
     check(admitted == written and len(written) >= 3, f"guard: {ra_name} may use exactly the paths the generating policy writes ({len(written)} paths)")
 vals = " ".join(v["expression"] for v in guard["spec"]["validations"])
-check('object.metadata.name == "showback-tenant-costs"' in vals and 'object.metadata.name == "showback-tenant-composition"' in vals and "in variables.costsPaths" in vals and "in variables.compositionPaths" in vals, "guard: the two names are admitted only against their own path list")
+check('object.metadata.name == "showback-tenant-costs"' in vals and 'object.metadata.name == "showback-tenant-composition"' in vals and 'object.metadata.name == "showback-tenant-utilization"' in vals and "in variables.costsPaths" in vals and "in variables.compositionPaths" in vals and "in variables.utilizationPaths" in vals, "guard: the three names are admitted only against their own path list")
 check('object.metadata.name == "showback-tenant"' in vals and "== variables.path" in vals, "guard: showback-tenant keeps its own rule")
 check(all(s.get("verb") == "GET" and s["endpointRef"] == {"name": "showback-endpoint", "namespace": NS} for r in ras.values() for s in r["spec"]["api"]), "every tenant stage is a GET through the showback endpoint")
 
@@ -147,7 +147,7 @@ check(not any("*" in r["resources"] or "secrets" in r["resources"] or "charges" 
 check(not [d for d in on if d["kind"] in ("ClusterRole", "ClusterRoleBinding") and "page-reader" in d["metadata"]["name"]], "no ClusterRole for a page")
 trb = next(d for d in gen if d["kind"] == "RoleBinding")
 check(trb["subjects"] == [{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": "acme"}], "the tenant Role binds its own user only")
-check(next(r for r in next(d for d in gen if d["kind"] == "Role")["rules"] if "restactions" in r["resources"])["resourceNames"] == ["showback-tenant-costs", "showback-tenant-composition"], "the tenant Role reads only its two RESTActions")
+check(next(r for r in next(d for d in gen if d["kind"] == "Role")["rules"] if "restactions" in r["resources"])["resourceNames"] == ["showback-tenant-costs", "showback-tenant-composition", "showback-tenant-utilization"], "the tenant Role reads only its three RESTActions")
 arb = next(d for d in on if d["kind"] == "RoleBinding" and d["metadata"]["name"].endswith("composition-page-reader"))
 check(arb["metadata"]["namespace"] == NS and [s["name"] for s in arb["subjects"]] == ["admins"], "the admin Role is bound in the showback namespace to group admins")
 check(not [v for p_ in (pol, pol_page) for v in p_["spec"]["variables"] if v["name"] in ("allowance", "plan")] and "llm.krateo.io/plan" not in json.dumps(on) and "__ALLOWANCE__" not in json.dumps(on), "no policy keeps an allowance table or reads a plan annotation: the credit is read from GET /v1/credit")
@@ -226,11 +226,11 @@ def resolve(widgets, name, data):
 
 cells = lambda row: {c["valueKey"]: c for c in row}
 wd, refs = resolve(tw, "page-costs", out)
-check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "tiles", "heading", "compositions"] and [x["id"] for x in refs] == ["header", "filters", "tiles", "heading", "compositions"], "list view: header, filters, tiles, compositions")
+check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "tiles", "heading", "compositions", "util-heading", "util", "util-comps-heading", "util-comps"] and [x["id"] for x in refs] == [i["resourceRefId"] for i in wd["items"]], "list view: header, filters, tiles, compositions, utilization")
 wd, refs = resolve(tw, "page-costs", nodata)
-check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "empty"], "no data: header, filters and the empty result")
+check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "empty", "util-heading", "util", "util-comps-heading", "util-comps"], "no data: header, filters, the empty result, and utilization (which has its own data)")
 wd, refs = resolve(tw, "page-costs", {**out, "composition": "c1"})
-check([i["resourceRefId"] for i in wd["items"]] == ["detail-header", "filters", "back", "items-heading", "items", "resources-heading", "resources"], "detail view: header, back, items, resources")
+check([i["resourceRefId"] for i in wd["items"]] == ["detail-header", "filters", "back", "items-heading", "items", "resources-heading", "resources", "util-comps-heading", "util-comps"], "detail view: header, back, items, resources, the composition's utilization")
 check(all(x["name"] in {d["metadata"]["name"] for d in tw} for x in refs), "every ref the root resolves is a rendered widget")
 wd, _ = resolve(tw, "costs-total", out)
 check(wd["value"] == "23.50" and wd["title"] == "Month to date" and wd["suffix"] == "USD", "tile: month to date total")
@@ -369,11 +369,77 @@ ov2 = {p["name"]: L.jq(p["value"], {"json": {**FORM, "type": "OneOff", "validTo"
 check("per" not in ov2["spec"] and ov2["spec"]["validTo"] == "2026-12-31" and ov2["spec"]["currency"] == "EUR", "Add charge: a one-off has no period; validTo and currency are carried")
 check("showback.krateo.io/created-by" not in json.dumps(ov), "Add charge: the creator is never typed or sent (the Kyverno policy stamps it)")
 wd, _ = resolve(admin, "sba-tabs", aout)
-check([i["label"] for i in wd["items"]] == ["Tenants", "Price list", "Meter catalog", "Charges"], "the tabs")
-for n in ("sba-header", "sba-filters", "sba-month", "sba-tab-tenants", "sba-tab-prices", "sba-tab-meters", "sba-tab-charges", "sba-heading-add-charge", "page-showback-admin"):
+check([i["label"] for i in wd["items"]] == ["Tenants", "Price list", "Meter catalog", "Charges", "Utilization"], "the tabs")
+for n in ("sba-header", "sba-filters", "sba-month", "sba-tab-tenants", "sba-tab-prices", "sba-tab-meters", "sba-tab-charges", "sba-heading-add-charge", "page-showback-admin", "sba-tab-utilization", "sba-util-filters"):
     resolve(admin, n, aout)
 tabs_refs = {x["id"]: x["name"] for x in next(d for d in admin if d["metadata"]["name"] == "sba-tabs")["spec"]["resourcesRefs"]["items"]}
 check(all(n in {d["metadata"]["name"] for d in admin} for n in tabs_refs.values()), "every tab points at a rendered Flex")
+
+
+# 7. utilization: the range reaches the paths whole or not at all, the filters keep the API's numbers, the widgets show them
+ua = {s_["name"]: s_["path"] for s_ in ras["showback-tenant-utilization"]["spec"]["api"]}
+for preset in ("1h", "1d", "7d", "30d"):
+    check(L.jq(ua["utilization"], {"range": preset}) == f"/v1/utilization?tenant=acme&series=false&range={preset}", f"utilization path carries the preset {preset}")
+for bad in ("2d", "", "1d&tenant=globex", "../x", "30D"):
+    q = L.jq(ua["utilization"], {"range": bad, "tenant": "globex"})
+    check(q == "/v1/utilization?tenant=acme&series=false&range=1d" and q.count("tenant=") == 1, f"utilization path: the range {bad!r} (and a tenant extra) is a day, tenant acme once")
+check(L.jq(ua["byComposition"], {"range": "7d"}) == "/v1/utilization?tenant=acme&by=composition&range=7d" and ua["compositions"] == "/v1/resources?tenant=acme&type=composition", "by-composition path and the ledger path are tenant-pinned")
+check(all(s_.get("verb") == "GET" and s_.get("continueOnError") is True and "exportJwt" not in s_ for s_ in ras["showback-tenant-utilization"]["spec"]["api"]), "tenant utilization stages are GETs that cannot fail the page and never forward a JWT")
+UF = ras["showback-tenant-utilization"]["spec"]["filter"]
+UT = {"range": "7d", "composition": "",
+      "utilization": {"items": [{"tenant": "acme", "feed": "compute", "metric": "compute.cpu", "unit": "core", "windows": 15, "avg": 6.2, "peak": 12, "latest": 9, "latestAt": "2026-12-01T11:10:00Z"}]},
+      "byComposition": {"items": [{"tenant": "acme", "composition": "c1", "metric": "compute.cpu", "unit": "core", "windows": 2, "avg": 5.5, "peak": 6, "latest": 6},
+                                  {"tenant": "acme", "composition": "c2", "metric": "compute.cpu", "unit": "core", "windows": 1, "avg": 7, "peak": 7, "latest": 7}]},
+      "compositions": {"items": [{"resource_id": "c1", "attributes": {"name": "shop"}}]}}
+uo = jqf(UF, UT)
+check(uo["range"] == "7d" and uo["metrics"][0]["avg"] == 6.2 and uo["metrics"][0]["peak"] == 12 and uo["metrics"][0]["latest"] == 9 and uo["metrics"][0]["windows"] == 15, f"utilization filter keeps avg, peak, latest and windows as the API gave them ({uo['metrics']})")
+check([c["name"] for c in uo["compositions"]] == ["shop", "c2"], "compositions are named from the ledger, by id when unknown")
+check(jqf(UF, {**UT, "composition": "c2"})["compositions"][0]["composition"] == "c2" and len(jqf(UF, {**UT, "composition": "c2"})["compositions"]) == 1, "the detail view keeps its own composition's rows only")
+check(jqf(UF, {**UT, "range": "zzz"})["range"] == "1d" and jqf(UF, {**UT, "utilization": {"items": []}, "byComposition": {"items": []}})["metrics"] == [], "an unknown range is a day; no data is an empty list")
+check(jqf(UF, {**UT, "utilizationError": "boom"})["error"] == "boom", "a failed read is carried as an error")
+wd, _ = resolve(tw, "costs-utilization", uo)
+ur = [cells(x) for x in wd["dataSource"]]
+check(len(ur) == 1 and [ur[0][k]["stringValue"] for k in ("metric", "unit", "avg", "peak", "latest", "windows")] == ["compute.cpu", "core", "6.2", "12", "9", "15"], "tenant utilization table: metric, unit, average, peak, latest, windows")
+check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-utilization")["spec"]["widgetData"]["columns"]) == sorted(ur[0]), "tenant utilization: every column has its cell")
+wd, _ = resolve(tw, "costs-utilization-compositions", uo)
+ucr = [cells(x) for x in wd["dataSource"]]
+check([c["name"]["stringValue"] for c in ucr] == ["shop", "c2"] and ucr[0]["peak"]["stringValue"] == "6", "composition utilization table")
+check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-utilization-compositions")["spec"]["widgetData"]["columns"]) == sorted(ucr[0]), "composition utilization: every column has its cell")
+for n in ("costs-range", "costs-heading-utilization", "costs-heading-utilization-compositions"):
+    resolve(tw, n, uo)
+sel = next(d for d in tw if d["metadata"]["name"] == "costs-range")["spec"]["widgetData"]
+check(sel["queryParam"] == "range" and [o["value"] for o in sel["options"]] == ["1h", "1d", "7d", "30d"] and sel["defaultValue"] == "1d", "the range Select is bound to ?range with the four presets, a day by default")
+check("range" in next(d for d in tw if d["metadata"]["name"] == "page-costs")["metadata"]["annotations"]["krateo.io/filter-keys"], "the page root lists range among its filter keys")
+sel_ids = [x["id"] for x in next(d for d in tw if d["metadata"]["name"] == "costs-filters")["spec"]["resourcesRefs"]["items"]]
+check(sel_ids == ["month", "range"], "the filters row holds the month and the range")
+
+# the admin utilization tab
+ura = next(d for d in on if d["kind"] == "RESTAction" and d["metadata"]["name"] == "showback-utilization-platform")
+us = {s_["name"]: s_ for s_ in ura["spec"]["api"]}
+check(ura["metadata"]["namespace"] == NS and all(s_["verb"] == "GET" for s_ in ura["spec"]["api"]) and us["utilization"].get("exportJwt") is True and us["byComposition"].get("exportJwt") is True and "endpointRef" not in us["namespaces"], "admin utilization RESTAction: GETs in the showback namespace, the two showback stages forward the admin's JWT, the namespace list is read as the person")
+check(L.jq(us["utilization"]["path"], {"range": "30d"}) == "/v1/utilization?series=false&range=30d" and L.jq(us["utilization"]["path"], {"range": "30d", "tenant": "*"}) == "/v1/utilization?series=false&range=30d", "admin: no tenant, or the cleared Select's '*', reads every tenant")
+check(L.jq(us["utilization"]["path"], {"range": "7d", "tenant": "a&b c"}) == "/v1/utilization?series=false&range=7d&tenant=a%26b%20c" and L.jq(us["byComposition"]["path"], {"range": "1h", "tenant": "acme"}) == "/v1/utilization?series=false&range=1h&by=composition&tenant=acme", "admin: a picked tenant is encoded and named once; by composition names it")
+AUF = ura["spec"]["filter"]
+AU = {"range": "7d", "tenant": "",
+      "utilization": {"items": [{"tenant": "acme", "feed": "compute", "metric": "compute.cpu", "unit": "core", "windows": 15, "avg": 6.2, "peak": 12, "latest": 9}, {"tenant": "globex", "feed": "compute", "metric": "compute.cpu", "unit": "core", "windows": 1, "avg": 1000, "peak": 1000, "latest": 1000}]},
+      "byComposition": {"items": [{"tenant": "acme", "composition": "c1", "metric": "compute.cpu", "unit": "core", "windows": 2, "avg": 5.5, "peak": 6, "latest": 6}]},
+      "namespaces": {"items": [{"metadata": {"name": "tenant-acme", "labels": {"krateo.io/tenant-user": "acme"}}}, {"metadata": {"name": "tenant-g", "labels": {"krateo.io/tenant-user": "globex"}}}]}}
+auo = jqf(AUF, AU)
+check(auo["tenants"] == ["acme", "globex"] and [m["tenant"] for m in auo["metrics"]] == ["acme", "globex"] and auo["compositions"] == [], "admin utilization: every tenant offered, every tenant's rows, no compositions until a tenant is picked")
+auo2 = jqf(AUF, {**AU, "tenant": "acme"})
+check(auo2["compositions"][0]["composition"] == "c1" and auo2["compositions"][0]["peak"] == 6, "admin utilization: with a tenant picked, its compositions")
+check(jqf(AUF, {**AU, "tenant": "*"})["tenant"] == "" and jqf(AUF, {**AU, "utilizationError": "forbidden"})["errors"] == ["forbidden"], "the cleared Select is all tenants; a failed read is an error, not an empty table")
+wd, _ = resolve(admin, "sba-tenant", auo)
+check([o["value"] for o in wd["options"]] == ["acme", "globex"], "the tenant Select offers the tenants")
+wd, _ = resolve(admin, "sba-util-tenants", auo)
+check([cells(x)["tenant"]["stringValue"] for x in wd["dataSource"]] == ["acme", "globex"], "admin utilization table: a row per tenant and metric")
+check(sorted(c["valueKey"] for c in next(d for d in admin if d["metadata"]["name"] == "sba-util-tenants")["spec"]["widgetData"]["columns"]) == sorted(cells(wd["dataSource"][0])), "admin utilization: every column has its cell")
+wd, _ = resolve(admin, "sba-util-compositions", auo2)
+check(len(wd["dataSource"]) == 1 and sorted(c["valueKey"] for c in next(d for d in admin if d["metadata"]["name"] == "sba-util-compositions")["spec"]["widgetData"]["columns"]) == sorted(cells(wd["dataSource"][0])), "admin composition utilization table")
+for n in ("sba-range", "sba-util-filters", "sba-tab-utilization", "sba-heading-util-compositions"):
+    resolve(admin, n, auo)
+atabs = next(d for d in admin if d["metadata"]["name"] == "sba-tabs")["spec"]["resourcesRefs"]["items"]
+check(any(x["name"] == "sba-tab-utilization" for x in atabs), "the admin tabs reach the utilization tab")
 
 # the Kyverno background controller can create what the policy generates
 kr = next(d for d in on if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "showback-kyverno-background")

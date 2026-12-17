@@ -14,9 +14,11 @@ def fix2: (. * 100 | round) as $c | (($c / 100 | floor) | tostring) + "." + (($c
 {{- end }}
 
 {{- define "showback.costs.plan" -}}
-def plan: if (.composition // "") != "" then [ { id: "detail-header", resource: "pageheaders", name: "costs-detail-header" }, { id: "filters", resource: "flexes", name: "costs-filters" }, { id: "back", resource: "buttons", name: "costs-back" }, { id: "items-heading", resource: "paragraphs", name: "costs-heading-items" }, { id: "items", resource: "tables", name: "costs-items" }, { id: "resources-heading", resource: "paragraphs", name: "costs-heading-resources" }, { id: "resources", resource: "tables", name: "costs-resources" } ]
+def util: [ { id: "util-heading", resource: "paragraphs", name: "costs-heading-utilization" }, { id: "util", resource: "tables", name: "costs-utilization" }, { id: "util-comps-heading", resource: "paragraphs", name: "costs-heading-utilization-compositions" }, { id: "util-comps", resource: "tables", name: "costs-utilization-compositions" } ];
+def plan: if (.composition // "") != "" then [ { id: "detail-header", resource: "pageheaders", name: "costs-detail-header" }, { id: "filters", resource: "flexes", name: "costs-filters" }, { id: "back", resource: "buttons", name: "costs-back" }, { id: "items-heading", resource: "paragraphs", name: "costs-heading-items" }, { id: "items", resource: "tables", name: "costs-items" }, { id: "resources-heading", resource: "paragraphs", name: "costs-heading-resources" }, { id: "resources", resource: "tables", name: "costs-resources" }, { id: "util-comps-heading", resource: "paragraphs", name: "costs-heading-utilization-compositions" }, { id: "util-comps", resource: "tables", name: "costs-utilization-compositions" } ]
   else [ { id: "header", resource: "pageheaders", name: "costs-header" }, { id: "filters", resource: "flexes", name: "costs-filters" } ]
-    + (if (.lines | length) > 0 then [ { id: "tiles", resource: "rows", name: "costs-tiles" }, { id: "heading", resource: "paragraphs", name: "costs-heading-compositions" }, { id: "compositions", resource: "tables", name: "costs-compositions" } ] else [ { id: "empty", resource: "results", name: "costs-empty" } ] end) end;
+    + (if (.lines | length) > 0 then [ { id: "tiles", resource: "rows", name: "costs-tiles" }, { id: "heading", resource: "paragraphs", name: "costs-heading-compositions" }, { id: "compositions", resource: "tables", name: "costs-compositions" } ] else [ { id: "empty", resource: "results", name: "costs-empty" } ] end)
+    + util end;
 {{- end }}
 
 {{- define "showback.costs.widgets" -}}
@@ -24,6 +26,8 @@ def plan: if (.composition // "") != "" then [ { id: "detail-header", resource: 
 {{- $root := .root -}}
 {{- $nav := $root.Values.portal.composition.nav.tenant -}}
 {{- $ke := "[month, composition]" -}}
+{{- $keR := "[month, composition, range]" -}}
+{{- $keU := "[range, composition]" -}}
 {{- $defs := include "showback.costs.defs" . | replace "\n" " " -}}
 {{- $plan := include "showback.costs.plan" . | replace "\n" " " -}}
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -39,10 +43,10 @@ metadata:
     krateo.io/nav-label-key: app.showback.nav.costs
     krateo.io/nav-icon: {{ $nav.icon | quote }}
     krateo.io/nav-order: {{ $nav.order | quote }}
-    krateo.io/filter-keys: "month,composition"
+    krateo.io/filter-keys: "month,composition,range"
     krateo.io/verbose: "true"
 spec:
-  keyExtras: {{ $ke }}
+  keyExtras: {{ $keR }}
   apiRef:
     name: showback-tenant-costs
     namespace: {{ $ns }}
@@ -108,16 +112,18 @@ metadata:
   name: costs-filters
   namespace: {{ $ns }}
 spec:
-  keyExtras: {{ $ke }}
+  keyExtras: {{ $keR }}
   widgetData:
     allowedResources: [selects]
     gap: middle
     wrap: true
     items:
       - resourceRefId: month
+      - resourceRefId: range
   resourcesRefs:
     items:
       - {id: month, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: costs-month, namespace: {{ $ns }}}
+      - {id: range, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: costs-range, namespace: {{ $ns }}}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Select
@@ -528,6 +534,145 @@ spec:
              { valueKey: "state", kind: "tag", stringValue: (if .ended then "Ended" else "Current" end), color: (if .ended then "gray" else "success" end) },
              cell("started"; (.startedAt[0:10])),
              cell("ended"; (if .ended then (.endedAt[0:10]) + (if .estimated then " (estimated)" else "" end) else "" end))
+           ] ] }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Select
+metadata:
+  name: costs-range
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    name: range
+    prefix: Utilization range
+    placeholder: Last day
+    queryParam: range
+    size: middle
+    defaultValue: 1d
+    options:
+      - {label: Last hour, value: 1h}
+      - {label: Last day, value: 1d}
+      - {label: Last 7 days, value: 7d}
+      - {label: Last 30 days, value: 30d}
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: costs-heading-utilization
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    text: Utilization
+    level: 4
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: costs-heading-utilization-compositions
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    text: Utilization by composition
+    level: 4
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: costs-utilization
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  apiRef:
+    name: showback-tenant-utilization
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    pagination:
+      defaultPageSize: 10
+      hideOnSinglePage: true
+    columns:
+      - valueKey: metric
+        title: Metric
+      - valueKey: unit
+        title: Unit
+      - valueKey: avg
+        title: Average
+      - valueKey: peak
+        title: Peak
+      - valueKey: latest
+        title: Latest
+      - valueKey: windows
+        title: Windows
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${ {{ $defs }} [ (.metrics // [])[] | [
+             cell("metric"; .metric),
+             cell("unit"; .unit),
+             cell("avg"; .avg),
+             cell("peak"; .peak),
+             cell("latest"; .latest),
+             cell("windows"; .windows)
+           ] ] }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: costs-utilization-compositions
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  apiRef:
+    name: showback-tenant-utilization
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    pagination:
+      defaultPageSize: 10
+      hideOnSinglePage: true
+    columns:
+      - valueKey: name
+        title: Composition
+      - valueKey: metric
+        title: Metric
+      - valueKey: unit
+        title: Unit
+      - valueKey: avg
+        title: Average
+      - valueKey: peak
+        title: Peak
+      - valueKey: latest
+        title: Latest
+      - valueKey: windows
+        title: Windows
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${ {{ $defs }} [ (.compositions // [])[] | [
+             cell("name"; .name),
+             cell("metric"; .metric),
+             cell("unit"; .unit),
+             cell("avg"; .avg),
+             cell("peak"; .peak),
+             cell("latest"; .latest),
+             cell("windows"; .windows)
            ] ] }
   resourcesRefs:
     items: []

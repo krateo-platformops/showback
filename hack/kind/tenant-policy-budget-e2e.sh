@@ -22,7 +22,9 @@
 #      namespaces without their objects. If this does not happen the rest proves nothing and the script fails.
 #   2. the policies of this chart, with TENANTS namespaces (more than one UpdateRequest of 100 triggers): zero budget errors in the
 #      background controller log across several scan intervals; every namespace holds every generated object;
-#   3. what is generated for two tenants is, field for field, what the last release generated (same content, different carrier);
+#   3. what Kyverno generated for two tenants is, field for field, what this chart's policies declare (CARRIER FIDELITY: the policies' own
+#      templates expanded offline, as the apiserver would store them; nothing is excluded by name; two planted controls must fail). Whether
+#      the declared content is right is not this test's question: the portal tests and the tenant grant review (hack/grants) own that;
 #   4. a deleted generated object comes back (synchronize); a changed page template reaches every namespace; a namespace
 #      created after the policies gets its objects.
 # Nothing here needs a credential: it creates only namespaces, policies and the generated objects, in the cluster of KUBECONFIG.
@@ -128,9 +130,7 @@ grep -q 'setting the background scan interval.*3m' <<<"$L" \
 step "2. NEGATIVE CONTROL: the last release's policies, two tenants, then $OLD_TENANTS tenants that exist when the policies are applied"
 tenants_file 2; create_tenants
 apply_policies "$S/old.yaml" || abort "old policies"
-wait_all "$S/new.yaml" 300 && pass "last release: two tenants get every object (the policies work while the request is small)" || fail "last release: two tenants did not get their objects"
-live; PY normalize tenant-a tenant-b < "$S/live.json" > "$S/old-objects.yaml"
-echo "old objects of two tenants: $(grep -c '^- apiVersion' "$S/old-objects.yaml")"
+wait_all "$S/old.yaml" 300 && pass "last release: two tenants get every object (the policies work while the request is small)" || fail "last release: two tenants did not get their objects"
 # A namespace created AFTER the policy is generated from its own one-trigger request (admission), which is cheap and works. What fails is
 # the request that carries many namespaces at once: the policy created or updated while tenants exist, and every background scan.
 reset
@@ -157,9 +157,44 @@ apply_policies "$S/new.yaml" || abort "new policies"
 if wait_all "$S/new.yaml" 900; then pass "all $TENANTS namespaces hold all $(PY expected "$S/new.yaml" tenant-a alice | wc -l | tr -d ' ') generated objects"; else fail "namespaces are missing generated objects"; fi
 E=$(budget_errors); [ "$E" = 0 ] && pass "zero 'cost budget' errors in the background controller log after the first generation" || { fail "$E cost budget errors"; bglog | grep 'cost budget' | head -3; }
 
-step "4. Same content as the last release for two tenants"
-live; PY normalize tenant-a tenant-b < "$S/live.json" > "$S/new-objects.yaml"
-if diff -u "$S/old-objects.yaml" "$S/new-objects.yaml" > "$S/objects.diff"; then pass "tenant-a and tenant-b: $(grep -c '^- apiVersion' "$S/new-objects.yaml") objects, identical to what the last release generated (diff empty)"; else fail "generated objects differ from the last release's"; head -40 "$S/objects.diff"; fi
+step "4. Carrier fidelity: what Kyverno generated for two tenants is what the policies declare"
+# The reference is the policies' own text expanded offline (templates as Kyverno renders them; the RESTAction literal evaluated), created in
+# two scratch namespaces that no policy matches (ref-a, ref-b) so the apiserver stores them as it stores any object (CRD defaulting and
+# pruning apply), and read back as tenant-a and tenant-b. Nothing is excluded. (A server-side dry run on the tenants' own objects is refused:
+# Kyverno protects its generate labels.)
+declared() {  # declared OUT [USER_OF_TENANT_A]: the declared objects of tenant-a and tenant-b, as the apiserver stores them
+  PY objects "$S/new.yaml" ref-a "${2:-alice}" ref-b bob > "$S/declared.raw.json" || return 1
+  for n in ref-a ref-b; do kubectl get ns "$n" >/dev/null 2>&1 || kubectl create ns "$n" >/dev/null || return 1; done
+  kubectl apply --server-side --force-conflicts -f "$S/declared.raw.json" >/dev/null 2>"$S/declared.err" || { cat "$S/declared.err"; return 1; }
+  kubectl get "$KINDS" -A -o json > "$S/declared.live.json" 2>"$S/declared.err" || { cat "$S/declared.err"; return 1; }
+  PY rename "$S/declared.live.json" ref-a=tenant-a ref-b=tenant-b > "$1"
+}
+live
+if declared "$S/declared.json"; then
+  if PY compare "$S/declared.json" "$S/live.json" tenant-a tenant-b > "$S/objects.diff"; then
+    pass "tenant-a and tenant-b: $(cat "$S/objects.diff") objects, identical to what the policies declare (diff empty)"
+  else fail "what Kyverno generated differs from what the policies declare"; cat "$S/objects.diff"; fi
+else fail "could not expand the declared objects"; fi
+# PLANTED CONTROLS: the comparison must be able to fail.
+# (a) a reference expanded for another user of tenant-a (the Role bindings, the RESTAction label and the paths carry the user).
+if declared "$S/declared-wrong.json" mallory; then
+  PY compare "$S/declared-wrong.json" "$S/live.json" tenant-a tenant-b > "$S/control-a.diff" \
+    && fail "CONTROL (a): a reference for the wrong user of tenant-a compared equal: the comparison cannot fail" \
+    || { pass "CONTROL (a): a reference for another user of tenant-a FAILS the comparison"; head -12 "$S/control-a.diff"; }
+fi
+# (b) a reference in which one tenant Role rule carries one more verb (what a policy edit not matched by the live objects looks like).
+python3 -I - "$S/declared.json" "$S/declared-rule.json" <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1]))
+role = next(i for i in d["items"] if i["kind"] == "Role" and i["metadata"]["namespace"] == "tenant-a")
+role["rules"][0]["verbs"] = sorted(set(role["rules"][0]["verbs"]) | {"delete"})
+json.dump(d, open(sys.argv[2], "w"))
+print("control (b) edits Role", role["metadata"]["name"], "rule 0 ->", role["rules"][0])
+PYEOF
+PY compare "$S/declared-rule.json" "$S/live.json" tenant-a tenant-b > "$S/control-b.diff" \
+  && fail "CONTROL (b): a reference with one more verb in one Role rule compared equal: the comparison cannot fail" \
+  || { pass "CONTROL (b): one extra verb in one tenant Role rule FAILS the comparison"; head -12 "$S/control-b.diff"; }
+kubectl delete ns ref-a ref-b --wait=false >/dev/null 2>&1 || true
 
 step "5. A namespace created after the policies; a deleted object comes back"
 mkns late-1 late-user-1 && mkns late-2 late-user-2 && echo "late-1 late-user-1" >> "$S/tenants.tsv" && echo "late-2 late-user-2" >> "$S/tenants.tsv"

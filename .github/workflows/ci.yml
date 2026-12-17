@@ -234,6 +234,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v3.19.0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Tenant grants equal the reviewed file (every rule of every Role the tenant policies generate)
+        # hack/grants/tenant-grants.expected.yaml lists exactly what the GeneratingPolicies grant inside a tenant namespace; an intended
+        # permission change edits it in the same pull request. The planted control adds the verb `delete` to one rule and must FAIL.
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet pyyaml
+          python -I hack/grants/check-tenant-grants.py
+          python -I hack/grants/check-tenant-grants.py --plant
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
