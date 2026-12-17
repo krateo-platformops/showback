@@ -228,7 +228,7 @@ rules:
   - apiGroups: ["templates.krateo.io"]
     resources: ["restactions"]
     resourceNames: ["showback-tenant-costs", "showback-tenant-composition", "showback-tenant-utilization"]
-    verbs: ["get"]
+    verbs: ["get", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
