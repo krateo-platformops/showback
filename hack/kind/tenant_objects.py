@@ -50,9 +50,10 @@ def normalized(items, want):
         m = i["metadata"]
         for f in ("uid", "resourceVersion", "creationTimestamp", "managedFields", "generation", "selfLink"):
             m.pop(f, None)
-        # What Kyverno itself adds to everything it generates: its generate.* labels and managed-by=kyverno.
+        # What Kyverno itself sets on everything it generates: its generate.* labels, and app.kubernetes.io/managed-by=kyverno, which REPLACES
+        # the chart's own managed-by=Helm of the template (the only label whose value the carrier changes).
         m["labels"] = {k: v for k, v in m.get("labels", {}).items()
-                       if not k.startswith("generate.kyverno.io/") and (k, v) != ("app.kubernetes.io/managed-by", "kyverno")}
+                       if not k.startswith("generate.kyverno.io/") and k != "app.kubernetes.io/managed-by"}
         if not m["labels"]:
             m.pop("labels")
         i.pop("status", None)
