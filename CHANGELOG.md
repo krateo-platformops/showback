@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Third-party images are at their latest stable release, each pinned by version and digest: the Go builder (golang 1.27.5, Debian trixie), the distroless runtime base (static, Debian 13), ClickHouse 26.11.25.11 in CI and the end-to-end scripts, busybox 1.38.0 and curl 8.24.0 (also the default image of the price-list loader Job, `priceList.load.image`).
 ### Added (a custom from/to on the Utilization pages)
 
 - The tenant Costs page and the admin Showback **Utilization** tab get a date range picker (the frontend's RangePicker, `queryParamFrom: from`,

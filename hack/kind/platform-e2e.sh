@@ -75,7 +75,7 @@ spec:
     spec:
       containers:
         - name: clickhouse
-          image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine@sha256:fc7552f46e4372269d0869b67717a077e7186a7b14719d302f97efac39a3c1f5
+          image: mirror.gcr.io/clickhouse/clickhouse-server:26.11.25.11-alpine@sha256:a0e767d4da1247655e5a57ff43aa0b98744e5b71ee1d42847bd4984943458f81
           env: [{name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}]
           ports: [{containerPort: 9000}, {containerPort: 8123}]
           readinessProbe: {httpGet: {path: /ping, port: 8123}, periodSeconds: 2, failureThreshold: 60}
@@ -248,9 +248,9 @@ SB=http://showback.$NS.svc:8080
 q() { # q NAMESPACE LABELS_JSON CURL_ARGS...: one curl from a throwaway pod; a pod with the projected token sends it
   local ns=$1 lbl=$2 p="q-$RANDOM" ovr
   ovr=$(jq -nc --arg p "$p" --arg sa "${QSA:-default}" --argjson l "$lbl" '{metadata:{labels:$l},spec:{serviceAccountName:$sa,
-    containers:[{name:$p,image:"mirror.gcr.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69",volumeMounts:[{name:"showback-token",mountPath:"/var/run/showback",readOnly:true}]}],
+    containers:[{name:$p,image:"mirror.gcr.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c",volumeMounts:[{name:"showback-token",mountPath:"/var/run/showback",readOnly:true}]}],
     volumes:[{name:"showback-token",projected:{sources:[{serviceAccountToken:{audience:"showback",expirationSeconds:3600,path:"token"}}]}}]}}')
-  k -n "$ns" run "$p" --restart=Never --image=curlimages/curl:8.11.1 --overrides="$ovr" --override-type=strategic -- \
+  k -n "$ns" run "$p" --restart=Never --image=mirror.gcr.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c --overrides="$ovr" --override-type=strategic -- \
     sh -c 'if [ -r /var/run/showback/token ]; then set -- -H "Authorization: Bearer $(cat /var/run/showback/token)" "$@"; fi; curl -sS --max-time 10 "$@" 2>&1; true' curl "${@:3}" >/dev/null
   k -n "$ns" wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$p" --timeout=180s >/dev/null
   k -n "$ns" logs "$p"; k -n "$ns" delete pod "$p" --wait=false >/dev/null; }
@@ -490,7 +490,7 @@ expect "$(stage_paths alice showback-tenant-costs)" "$COSTS_ALICE" "...with the 
 nocred() { # nocred NAMESPACE LABELS_JSON CURL_ARGS...: a pod WITHOUT the token mount (a credential-less Endpoint sends no Authorization header)
   local ns=$1 lbl=$2 p="nc-$RANDOM" ovr
   ovr=$(jq -nc --argjson l "$lbl" '{metadata:{labels:$l}}')
-  k -n "$ns" run "$p" --restart=Never --image=curlimages/curl:8.11.1 --overrides="$ovr" --override-type=strategic -- curl -sS --max-time 10 "${@:3}" >/dev/null
+  k -n "$ns" run "$p" --restart=Never --image=mirror.gcr.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c --overrides="$ovr" --override-type=strategic -- curl -sS --max-time 10 "${@:3}" >/dev/null
   k -n "$ns" wait --for=jsonpath='{.status.phase}'=Succeeded "pod/$p" --timeout=180s >/dev/null
   k -n "$ns" logs "$p"; k -n "$ns" delete pod "$p" --wait=false >/dev/null; }
 SNOW='{"app.kubernetes.io/name":"snowplow"}'
