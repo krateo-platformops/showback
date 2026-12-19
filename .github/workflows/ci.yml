@@ -30,7 +30,7 @@ jobs:
       clickhouse:
         # The migration tests run against a real ClickHouse (refreshable materialized views, GA
         # since 24.10), the version the platform ships.
-        image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine@sha256:fc7552f46e4372269d0869b67717a077e7186a7b14719d302f97efac39a3c1f5
+        image: mirror.gcr.io/clickhouse/clickhouse-server:26.11.25.11-alpine@sha256:a0e767d4da1247655e5a57ff43aa0b98744e5b71ee1d42847bd4984943458f81
         env:
           CLICKHOUSE_SKIP_USER_SETUP: "1"
         ports:
@@ -182,7 +182,7 @@ jobs:
         # The ClickHouse the Krateo platform ships (krateo-observability clickstack). showback's
         # DDL uses refreshable materialized views, GA since 24.10. Testing against an older
         # server fails the migration ("experimental"), which says nothing about the platform.
-        image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine@sha256:fc7552f46e4372269d0869b67717a077e7186a7b14719d302f97efac39a3c1f5
+        image: mirror.gcr.io/clickhouse/clickhouse-server:26.11.25.11-alpine@sha256:a0e767d4da1247655e5a57ff43aa0b98744e5b71ee1d42847bd4984943458f81
         env:
           CLICKHOUSE_SKIP_USER_SETUP: "1"
         ports:
@@ -258,7 +258,7 @@ jobs:
           echo "::add-mask::$ADMIN_PASSWORD"; echo "::add-mask::$APP_PASSWORD"
           mkdir -p "$RUNNER_TEMP/users.d"
           bash hack/clickhouse/users-d.sh "$ADMIN_PASSWORD" "$APP_PASSWORD" noapp > "$RUNNER_TEMP/users.d/users.xml"
-          docker run -d --name ch -p 9000:9000 -v "$RUNNER_TEMP/users.d:/etc/clickhouse-server/users.d:ro" mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine@sha256:fc7552f46e4372269d0869b67717a077e7186a7b14719d302f97efac39a3c1f5 >/dev/null
+          docker run -d --name ch -p 9000:9000 -v "$RUNNER_TEMP/users.d:/etc/clickhouse-server/users.d:ro" mirror.gcr.io/clickhouse/clickhouse-server:26.11.25.11-alpine@sha256:a0e767d4da1247655e5a57ff43aa0b98744e5b71ee1d42847bd4984943458f81 >/dev/null
           chlog() { docker cp ch:/var/log/clickhouse-server/clickhouse-server.err.log - 2>/dev/null | grep -a -E "Code:|Exception|CANNOT|rror" | sed -E -f hack/clickhouse/mask.sed | cut -c1-600 | head -20; }
           trap chlog ERR
           for _ in $(seq 1 60); do

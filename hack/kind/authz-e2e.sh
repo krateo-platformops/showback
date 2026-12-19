@@ -2,7 +2,7 @@
 # Write authorization against a REAL API server: TokenReview with projected ServiceAccount tokens.
 #
 #   kind cluster (created here, deleted on exit, by exact name)
-#   ├─ ClickHouse 26.8
+#   ├─ ClickHouse 26.11
 #   └─ showback (the local `go build` binary run from a hostPath; its Deployment, env and RBAC
 #      are the chart's own, rendered with helm template and patched only for image and command)
 #
@@ -90,7 +90,7 @@ spec:
     spec:
       containers:
         - name: clickhouse
-          image: mirror.gcr.io/clickhouse/clickhouse-server:26.8-alpine@sha256:fc7552f46e4372269d0869b67717a077e7186a7b14719d302f97efac39a3c1f5
+          image: mirror.gcr.io/clickhouse/clickhouse-server:26.11.25.11-alpine@sha256:a0e767d4da1247655e5a57ff43aa0b98744e5b71ee1d42847bd4984943458f81
           env:
             - {name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}
             - name: ADMIN_PW
@@ -125,7 +125,7 @@ metadata: {name: jwks, labels: {app: jwks}}
 spec:
   containers:
     - name: httpd
-      image: mirror.gcr.io/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+      image: mirror.gcr.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
       command: ["httpd", "-f", "-p", "8080", "-h", "/www"]
       volumeMounts: [{name: www, mountPath: /www}]
   volumes: [{name: www, configMap: {name: jwks, items: [{key: jwks.json, path: .well-known/jwks.json}]}}]
@@ -147,7 +147,7 @@ render --show-only templates/secret.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/deployment.yaml | k -n $NS apply -f - >/dev/null
 render --show-only templates/service.yaml | k -n $NS apply -f - >/dev/null
 k -n $NS patch deploy sb-showback --type=json -p '[
- {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"busybox:1.37"},
+ {"op":"replace","path":"/spec/template/spec/containers/0/image","value":"mirror.gcr.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"},
  {"op":"add","path":"/spec/template/spec/containers/0/command","value":["/opt/showback/showback"]},
  {"op":"add","path":"/spec/template/spec/containers/0/volumeMounts","value":[{"name":"bin","mountPath":"/opt/showback"}]},
  {"op":"add","path":"/spec/template/spec/volumes","value":[{"name":"bin","hostPath":{"path":"/opt/showback","type":"Directory"}}]},
@@ -166,7 +166,7 @@ spec:
   serviceAccountName: $2
   containers:
     - name: c
-      image: mirror.gcr.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
+      image: mirror.gcr.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
       command: ["sleep", "3600"]
       volumeMounts: [{name: tok, mountPath: /var/run/showback}]
   volumes:
