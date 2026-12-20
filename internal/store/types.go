@@ -30,6 +30,13 @@ type UsageRecord struct {
 	CompositionID    string `json:"composition_id,omitempty"`
 	BlueprintVersion string `json:"blueprint_version,omitempty"`
 	Class            string `json:"class,omitempty"`
+
+	// PieceStart and PieceEnd are the span of the window this record covers when one process sampled only part of it (a rollout hands
+	// the sampling over): quantity is the integral over the span divided by the whole window, and the pieces of a window are summed
+	// by every reader. Absent: the record covers the window from its start (PieceStart) or to its end (PieceEnd). A piece has its
+	// own record_id, so two pieces are two rows; a re-post of a piece replaces it.
+	PieceStart *time.Time `json:"piece_start,omitempty"`
+	PieceEnd   *time.Time `json:"piece_end,omitempty"`
 }
 
 // UnmarshalJSON reads a usage record strictly (an unknown field is an error, as for every payload of the API). The three
@@ -91,6 +98,12 @@ func (u *UsageRecord) Validate() error {
 		return fmt.Errorf("windowEnd must be after windowStart")
 	case u.Quantity < 0:
 		return fmt.Errorf("quantity must be >= 0")
+	case u.PieceStart != nil && (u.PieceStart.Before(u.WindowStart) || !u.PieceStart.Before(u.WindowEnd)):
+		return fmt.Errorf("piece_start must be inside the window")
+	case u.PieceEnd != nil && (!u.PieceEnd.After(u.WindowStart) || u.PieceEnd.After(u.WindowEnd)):
+		return fmt.Errorf("piece_end must be inside the window")
+	case u.PieceStart != nil && u.PieceEnd != nil && !u.PieceEnd.After(*u.PieceStart):
+		return fmt.Errorf("piece_end must be after piece_start")
 	}
 	if u.Source == "" {
 		u.Source = DefaultSource
@@ -120,8 +133,13 @@ func (u *UsageRecord) Validate() error {
 // neither is the id it has always had. blueprint_version is not part of the id.
 func (u *UsageRecord) deterministicRecordID() string {
 	parts := []string{u.Source, u.Org, u.Tenant, u.Blueprint, u.ResourceID, u.Metric, u.WindowStart.UTC().Format(time.RFC3339Nano)}
-	if u.CompositionID != "" || u.Class != "" {
+	later := u.PieceStart != nil && u.PieceStart.After(u.WindowStart)
+	if u.CompositionID != "" || u.Class != "" || later {
 		parts = append(parts, u.CompositionID, u.Class)
+	}
+	if later {
+		// A piece that starts after its window does is its own record; the one that starts with it keeps the id it always had.
+		parts = append(parts, "piece", u.PieceStart.UTC().Format(time.RFC3339Nano))
 	}
 	return deterministicID(parts...)
 }

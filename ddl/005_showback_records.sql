@@ -34,7 +34,13 @@ CREATE TABLE IF NOT EXISTS {{database}}.showback_records
     -- Composition-level showback (see ddl/001): copied from the usage row by the rating view.
     composition_id    String DEFAULT '',
     blueprint_version LowCardinality(String) DEFAULT '',
-    class             LowCardinality(String) DEFAULT ''
+    class             LowCardinality(String) DEFAULT '',
+    -- Pieces (migration 019 adds these to an existing table, appended last). The span of the window this row covers when one process
+    -- sampled only part of it (a rollout hands the sampling over). Not in the sorting key, and a field, never a tag. The epoch means
+    -- "starts with its window" (piece_start) and "ends with its window" (piece_end): every row from before, and every window one process
+    -- covered end to end, reads that. Readers sum rows, so nothing reads these but an operator.
+    piece_start       DateTime64(3, 'UTC'),
+    piece_end         DateTime64(3, 'UTC')
 )
 ENGINE = ReplacingMergeTree(rated_at)
 PARTITION BY toYYYYMM(window_start)

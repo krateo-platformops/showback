@@ -243,6 +243,13 @@ re-posting a whole price history idempotent, give every period but the last its 
 
 ### Class-aware pricing
 
+**Pieces of a window.** A usage record may carry `piece_start` and `piece_end` (optional; RFC 3339, inside the window): the span of the window
+it covers when one process sampled only part of it (a rollout hands the sampling over from one pod to the next). `quantity` is the integral over
+the span divided by the whole window length, the `record_id` differs per piece (so a piece is its own row and a re-post of it replaces it), and
+every reader sums rows, so the pieces of a window add up to its value. Absent means "starts with its window" (`piece_start`) and "ends with it"
+(`piece_end`); both are stored as columns of `usage_records` and `showback_records` (the epoch for absent), never as tags, so per-tag rollups show
+no piece key. A record without them is exactly what it was. `POST /v1/observed` rows take `piece_start` for the same reason.
+
 A usage record may carry a `class` (for example a database size), a `composition_id` and a `blueprint_version` (all optional; JSON
 `composition_id`, `blueprint_version`, `class`, with `compositionId` and `blueprintVersion` accepted as spellings). Rating resolves the price valid at
 `window_start`, **most specific first**:

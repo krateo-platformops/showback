@@ -60,5 +60,7 @@ SELECT
     now64(3) AS rated_at,
     composition_id,
     blueprint_version,
-    class
+    class,
+    piece_start,
+    piece_end
 FROM {{database}}.usage_records

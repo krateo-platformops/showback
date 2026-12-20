@@ -19,8 +19,14 @@ func TestPiecesOfAWindowAreSummed(t *testing.T) {
 	split := ws.Add(2 * time.Minute)
 	// Usage: 1 core over the whole window = 0.4 over [0,2m) + 0.6 over [2m,5m) after the handover.
 	usage := func(id string, q float64, piece time.Time) UsageRecord {
-		return UsageRecord{RecordID: id, Org: "o", Tenant: "acme", Blueprint: "web-app", ResourceID: "c1", Metric: "compute.cpu", Quantity: q, Unit: "core",
-			CompositionID: "c1", WindowStart: ws, WindowEnd: we, Source: "host-meter", Tags: map[string]string{"piece_start": piece.Format(time.RFC3339)}}
+		r := UsageRecord{RecordID: id, Org: "o", Tenant: "acme", Blueprint: "web-app", ResourceID: "c1", Metric: "compute.cpu", Quantity: q, Unit: "core",
+			CompositionID: "c1", WindowStart: ws, WindowEnd: we, Source: "host-meter"}
+		if piece.After(ws) {
+			r.PieceStart = &piece
+		} else {
+			r.PieceEnd = &split
+		}
+		return r
 	}
 	for i := 0; i < 2; i++ { // the second round is a re-post of both pieces
 		for _, r := range []UsageRecord{usage("piece-a", 0.4, ws), usage("piece-b", 0.6, split)} {
@@ -122,5 +128,47 @@ func TestMigrate019_ObservedTableAndView(t *testing.T) {
 	}
 	if key := scalar(t, st, fmt.Sprintf(`SELECT sorting_key FROM system.tables WHERE database = '%s' AND name = 'usage_observed'`, st.db)); key != "feed, tenant, metric, window_start, piece_start" {
 		t.Errorf("sorting key: %s", key)
+	}
+}
+
+// The span of a piece is a field of the record, never a tag: per-tag rollups (the customer's tags) show no piece key, and the span is
+// stored (and survives a re-rate) on the usage and the rated row.
+func TestPieceSpanIsAFieldNotATag(t *testing.T) {
+	st := testStore(t, "piecefield")
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ws, we := w0, w0.Add(5*time.Minute)
+	split := ws.Add(2 * time.Minute)
+	// otel usage is showback only: it is kept, unpriced, in the rollups, so the per-tag rollup has rows to inspect.
+	a := UsageRecord{RecordID: "pa", Org: "o", Tenant: "acme", Blueprint: "web-app", ResourceID: "c1", Metric: "compute.cpu", Quantity: 0.4, Unit: "core",
+		CompositionID: "c1", WindowStart: ws, WindowEnd: we, Source: "otel", Tags: map[string]string{"team": "x"}, PieceEnd: &split}
+	b := a
+	b.RecordID, b.Quantity, b.PieceStart, b.PieceEnd = "pb", 0.6, &split, nil
+	for _, r := range []UsageRecord{a, b} {
+		if err := r.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.InsertUsage(ctx, []UsageRecord{r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.Rerate(ctx, ws.Add(-time.Hour), we.Add(time.Hour)); err != nil { // also refreshes the rollups
+		t.Fatal(err)
+	}
+	keys := scalar(t, st, fmt.Sprintf(`SELECT arrayStringConcat(arraySort(groupUniqArray(tag_key)), ',') FROM %s.showback_daily_by_tag`, st.db))
+	if keys != "blueprint_version,composition_id,team" && keys != "composition_id,team" {
+		t.Errorf("per-tag rollup keys %q: only the customer's tags and the composition stamps, never a piece key", keys)
+	}
+	if n := scalar(t, st, fmt.Sprintf(`SELECT toString(round(sum(quantity), 6)) FROM %s.showback_daily`, st.db)); n != "1" {
+		t.Errorf("the daily rollup sums the pieces: %s, want 1", n)
+	}
+	for _, tbl := range []string{"usage_records", "showback_records"} {
+		got := scalar(t, st, fmt.Sprintf(`SELECT arrayStringConcat(arraySort(groupArray(concat(record_id, ':', toString(toUnixTimestamp(piece_start)), ':', toString(toUnixTimestamp(piece_end))))), ' ') FROM %s.%s FINAL`, st.db, tbl))
+		want := fmt.Sprintf("pa:0:%d pb:%d:0", split.Unix(), split.Unix())
+		if got != want {
+			t.Errorf("%s: piece bounds %q, want %q (epoch = starts or ends with its window; kept through a re-rate)", tbl, got, want)
+		}
 	}
 }

@@ -2,8 +2,12 @@
 
 ## Unreleased
 
-### Added (observed pieces: a window sampled by two processes in turn is summed, not replaced)
+### Added (pieces: a window sampled by two processes in turn is summed, not replaced)
 
+- Usage records take optional `piece_start` and `piece_end` fields (inside the window; absent = starts/ends with the window), stored as columns of
+  `usage_records` and `showback_records` (migration 019, appended last, not in a key; the epoch means absent) and copied by the rating view, which
+  is recreated when it is still on the older definition. They are fields, never tags: per-tag rollups show no piece key (tested). A piece that
+  starts after its window has its own derived `record_id` when none is given; every reader already summed rows. `Rerate` keeps them.
 - A rollout of a feed's sampler (the collector's host meter and child reader) hands a window from one pod to the next. Each posts the
   span it sampled as a piece of the window. Usage rows already coexisted (distinct `record_id`, which is in the sorting key) and were
   already summed by every reader. The **observed** denominator was keyed by the window alone, so a second piece replaced the first. New
