@@ -202,8 +202,10 @@ func (s *Store) InsertObserved(ctx context.Context, rows []Observed, source stri
 		return err
 	}
 	for _, o := range rows {
-		piece := o.WindowStart
-		if o.PieceStart != nil {
+		// The epoch is "the piece that starts with its window" (what every row from before the column reads as), so a replay of a
+		// whole window replaces the row it always replaced.
+		piece := time.Unix(0, 0)
+		if o.PieceStart != nil && o.PieceStart.After(o.WindowStart) {
 			piece = *o.PieceStart
 		}
 		if err := batch.Append(o.Feed, o.Tenant, o.Metric, o.WindowStart.UTC(), o.WindowEnd.UTC(), o.Quantity, o.Unit, source, piece.UTC()); err != nil {

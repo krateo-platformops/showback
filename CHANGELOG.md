@@ -7,9 +7,9 @@
 - A rollout of a feed's sampler (the collector's host meter and child reader) hands a window from one pod to the next. Each posts the
   span it sampled as a piece of the window. Usage rows already coexisted (distinct `record_id`, which is in the sorting key) and were
   already summed by every reader. The **observed** denominator was keyed by the window alone, so a second piece replaced the first. New
-  optional `piece_start` on `POST /v1/observed` rows (default `window_start`, must lie inside the window); migration 019 adds
-  `usage_observed.piece_start` (appended last, `DEFAULT window_start`) and appends it to the sorting key (old rows read as the piece that
-  starts with their window), and recreates the `unattributed` view, which now sums the pieces of a window, as does `GET /v1/utilization`.
+  optional `piece_start` on `POST /v1/observed` rows (absent: the piece starts with its window; otherwise inside the window); migration 019 adds
+  `usage_observed.piece_start` (appended last; the epoch means the piece that starts with its window) and appends it to the sorting key
+  (old rows read as that), and recreates the `unattributed` view, which now sums the pieces of a window, as does `GET /v1/utilization`.
   A window posted as one piece is the row it always was. Needed by cmp-usage-collector releases that post pieces; an older showback would
   keep only the last piece of an observed window (the usage rows would still be complete), so roll showback first.
 

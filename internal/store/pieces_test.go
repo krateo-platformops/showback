@@ -106,11 +106,19 @@ func TestMigrate019_ObservedTableAndView(t *testing.T) {
 	if err := st.Migrate(ctx); err != nil { // idempotent
 		t.Fatal(err)
 	}
-	if n := scalar(t, st, fmt.Sprintf(`SELECT toString(countIf(piece_start = window_start)) || '/' || toString(count()) || '/' || toString(sum(quantity)) FROM %s.usage_observed FINAL`, st.db)); n != "1/1/3" {
-		t.Errorf("old row after the migration: %s", n)
+	if n := scalar(t, st, fmt.Sprintf(`SELECT toString(countIf(piece_start = toDateTime64(0, 3, 'UTC'))) || '/' || toString(count()) || '/' || toString(sum(quantity)) FROM %s.usage_observed FINAL`, st.db)); n != "1/1/3" {
+		t.Errorf("old row after the migration (the epoch: the piece that starts with its window): %s", n)
 	}
 	if q := scalar(t, st, fmt.Sprintf(`SELECT toString(position(create_table_query, 'obs_q') > 0) FROM system.tables WHERE database = '%s' AND name = 'unattributed'`, st.db)); q != "true" && q != "1" {
 		t.Errorf("unattributed view not on the piece-summing definition: %s", q)
+	}
+	// A full window posted after the migration is the row the old one was: replaying the window replaces it.
+	if err := st.InsertObserved(ctx, []Observed{{Feed: FeedCompute, Tenant: "acme", Metric: "compute.cpu", WindowStart: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC),
+		WindowEnd: time.Date(2026, 12, 1, 10, 5, 0, 0, time.UTC), Quantity: 4, Unit: "core"}}, SourceLedgerReader); err != nil {
+		t.Fatal(err)
+	}
+	if n := scalar(t, st, fmt.Sprintf(`SELECT toString(count()) || '/' || toString(sum(quantity)) FROM %s.usage_observed FINAL`, st.db)); n != "1/4" {
+		t.Errorf("a replay of an old window after the migration: %s, want one row of 4", n)
 	}
 	if key := scalar(t, st, fmt.Sprintf(`SELECT sorting_key FROM system.tables WHERE database = '%s' AND name = 'usage_observed'`, st.db)); key != "feed, tenant, metric, window_start, piece_start" {
 		t.Errorf("sorting key: %s", key)
