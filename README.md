@@ -272,7 +272,13 @@ writer identity (source `ledger-reader`, normally the child reader of `cmp-usage
   revision_start, ended_at, ended_estimated}]}`; `metric` is `""` for a composition. `GET /v1/resources?tenant=<t>&open=true` returns the newest
   revision of every resource of the tenant that has not ended, as `{"items": [...]}`, which is what a reader diffs its snapshot against.
 - `usage_observed` (`ddl/016`): what a feed saw in a window before classification (`feed` `compute`, `external` or `llm`).
-  `POST /v1/observed` takes `{"rows": [{feed, tenant, metric, window_start, window_end, quantity, unit}]}`.
+  `POST /v1/observed` takes `{"rows": [{feed, tenant, metric, window_start, window_end, quantity, unit, piece_start?}]}`.
+  **Pieces of a window.** When two processes sample disjoint spans of one window (a rollout hands the sampling from one pod to the
+  next), each posts its span with its own `piece_start` (inside the window; absent means `window_start`), `quantity` being the integral
+  over its span divided by the whole window length. The rows of a window are **summed** by the `unattributed` view and by
+  `GET /v1/utilization`; posting the same piece again replaces it. A window posted as one piece, with or without `piece_start =
+  window_start`, is the single row it always was. Usage rows need nothing new: their `record_id` is in the sorting key, so two pieces
+  with two ids are two rows, and every reader (rollups, `unattributed`, utilization, `GET /v1/usage/sum`) already sums rows.
 - `feed_state` (`ddl/015`): one row per `(feed, tenant)`. `POST /v1/heartbeat` takes `{feed, tenant, observed_at, status, detail?}`; `status` is `ok`,
   `unreachable`, `unauthorized`, `forbidden_kind`, `no_credential` or `never_observed`. **Only `ok` advances the watermark** (`last_observed_at`, never
   backwards); any other status keeps it and records why the feed is not advancing.

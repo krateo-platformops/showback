@@ -188,6 +188,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.migrateComposition(ctx); err != nil {
 		return err
 	}
+	// Pieces of an observed window (019): usage_observed.piece_start, and the unattributed view that sums them.
+	if err := s.migratePieces(ctx); err != nil {
+		return err
+	}
 	// A rollup view still on an older definition (or another retention) is dropped here; the DDL
 	// pass recreates it. Its target table, and so every rolled-up day, is kept.
 	if err := s.dropStaleRollupViews(ctx); err != nil {

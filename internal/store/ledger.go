@@ -166,6 +166,11 @@ type Observed struct {
 	WindowEnd   time.Time `json:"window_end"`
 	Quantity    float64   `json:"quantity"`
 	Unit        string    `json:"unit"`
+	// PieceStart is where, inside [WindowStart, WindowEnd), the span this row covers starts. Absent (or equal to WindowStart): the
+	// row covers the window as it always did. When two processes sampled disjoint spans of one window (a rollout hands the sampling
+	// over), each posts its span with its own PieceStart and the rows of the window are SUMMED; a re-post of the same piece
+	// replaces it. Quantity stays the integral over the span divided by the window length, so the sum is the window's value.
+	PieceStart *time.Time `json:"piece_start,omitempty"`
 }
 
 // Validate checks an observed row.
@@ -183,19 +188,25 @@ func (o *Observed) Validate() error {
 		return fmt.Errorf("window_end must be after window_start")
 	case o.Quantity < 0:
 		return fmt.Errorf("quantity must be >= 0")
+	case o.PieceStart != nil && (o.PieceStart.Before(o.WindowStart) || !o.PieceStart.Before(o.WindowEnd)):
+		return fmt.Errorf("piece_start must be inside the window")
 	}
 	return nil
 }
 
-// InsertObserved stores observed rows (the sorting key makes a re-post of a window a replacement).
+// InsertObserved stores observed rows (the sorting key, which ends with the piece, makes a re-post of a piece a replacement).
 func (s *Store) InsertObserved(ctx context.Context, rows []Observed, source string) error {
 	batch, err := s.conn.PrepareBatch(ctx, fmt.Sprintf(
-		"INSERT INTO %s.usage_observed (feed, tenant, metric, window_start, window_end, quantity, unit, source)", s.db))
+		"INSERT INTO %s.usage_observed (feed, tenant, metric, window_start, window_end, quantity, unit, source, piece_start)", s.db))
 	if err != nil {
 		return err
 	}
 	for _, o := range rows {
-		if err := batch.Append(o.Feed, o.Tenant, o.Metric, o.WindowStart.UTC(), o.WindowEnd.UTC(), o.Quantity, o.Unit, source); err != nil {
+		piece := o.WindowStart
+		if o.PieceStart != nil {
+			piece = *o.PieceStart
+		}
+		if err := batch.Append(o.Feed, o.Tenant, o.Metric, o.WindowStart.UTC(), o.WindowEnd.UTC(), o.Quantity, o.Unit, source, piece.UTC()); err != nil {
 			return err
 		}
 	}

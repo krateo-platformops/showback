@@ -7,6 +7,9 @@
 --   llm       sum(quantity) of the gateway usage rows of the metric in the window, for the tenant; an observed row whose
 --             tenant is '*' is the gateway's total across tenants and is compared with the sum over every tenant
 --
+-- observed is the sum over the pieces of a window (usage_observed.piece_start, migration 019), attributed the sum of the usage rows
+-- of the window, whichever pieces they come from.
+--
 -- unattributed = observed - attributed; the checker (internal/checker) logs a non-zero one, above float noise, with the
 -- marker showback.unattributed.nonzero. Read this view with a window filter: it scans what it is asked about.
 CREATE VIEW IF NOT EXISTS {{database}}.unattributed
@@ -16,7 +19,9 @@ FROM
 (
     SELECT o.feed AS feed, o.tenant AS tenant, o.metric AS metric, o.window_start AS window_start, o.window_end AS window_end,
            o.unit AS unit, o.quantity AS observed, ifNull(a.q, 0) AS attributed
-    FROM (SELECT feed, tenant, metric, window_start, window_end, unit, quantity FROM {{database}}.usage_observed FINAL WHERE feed = 'compute') AS o
+    FROM (SELECT feed, tenant, metric, window_start, max(obs_end) AS window_end, any(obs_unit) AS unit, sum(obs_q) AS quantity
+         FROM (SELECT feed, tenant, metric, window_start, window_end AS obs_end, unit AS obs_unit, quantity AS obs_q FROM {{database}}.usage_observed FINAL WHERE feed = 'compute')
+         GROUP BY feed, tenant, metric, window_start) AS o
     LEFT JOIN
     (
         SELECT tenant, metric, window_start, sum(quantity) AS q
@@ -28,11 +33,13 @@ FROM
     UNION ALL
 
     SELECT o.feed, o.tenant, o.metric, o.window_start, o.window_end, o.unit, o.quantity, ifNull(a.q, 0)
-    FROM (SELECT feed, tenant, metric, window_start, window_end, unit, quantity FROM {{database}}.usage_observed FINAL WHERE feed = 'external') AS o
+    FROM (SELECT feed, tenant, metric, window_start, max(obs_end) AS window_end, any(obs_unit) AS unit, sum(obs_q) AS quantity
+         FROM (SELECT feed, tenant, metric, window_start, window_end AS obs_end, unit AS obs_unit, quantity AS obs_q FROM {{database}}.usage_observed FINAL WHERE feed = 'external')
+         GROUP BY feed, tenant, metric, window_start) AS o
     LEFT JOIN
     (
         SELECT w.tenant AS tenant, w.metric AS metric, w.window_start AS window_start, toFloat64(uniqExact(r.resource_id)) AS q
-        FROM (SELECT tenant, metric, window_start, window_end FROM {{database}}.usage_observed FINAL WHERE feed = 'external') AS w
+        FROM (SELECT DISTINCT tenant, metric, window_start, window_end FROM {{database}}.usage_observed FINAL WHERE feed = 'external') AS w
         INNER JOIN
         (
             SELECT tenant, metric, resource_id, composition_id, revision_start AS s,
@@ -56,7 +63,9 @@ FROM
     UNION ALL
 
     SELECT o.feed, o.tenant, o.metric, o.window_start, o.window_end, o.unit, o.quantity, ifNull(a.q, 0)
-    FROM (SELECT feed, tenant, metric, window_start, window_end, unit, quantity FROM {{database}}.usage_observed FINAL WHERE feed = 'llm' AND tenant != '*') AS o
+    FROM (SELECT feed, tenant, metric, window_start, max(obs_end) AS window_end, any(obs_unit) AS unit, sum(obs_q) AS quantity
+         FROM (SELECT feed, tenant, metric, window_start, window_end AS obs_end, unit AS obs_unit, quantity AS obs_q FROM {{database}}.usage_observed FINAL WHERE feed = 'llm' AND tenant != '*')
+         GROUP BY feed, tenant, metric, window_start) AS o
     LEFT JOIN
     (
         SELECT tenant, metric, window_start, sum(quantity) AS q
@@ -68,7 +77,9 @@ FROM
     UNION ALL
 
     SELECT o.feed, o.tenant, o.metric, o.window_start, o.window_end, o.unit, o.quantity, ifNull(a.q, 0)
-    FROM (SELECT feed, tenant, metric, window_start, window_end, unit, quantity FROM {{database}}.usage_observed FINAL WHERE feed = 'llm' AND tenant = '*') AS o
+    FROM (SELECT feed, tenant, metric, window_start, max(obs_end) AS window_end, any(obs_unit) AS unit, sum(obs_q) AS quantity
+         FROM (SELECT feed, tenant, metric, window_start, window_end AS obs_end, unit AS obs_unit, quantity AS obs_q FROM {{database}}.usage_observed FINAL WHERE feed = 'llm' AND tenant = '*')
+         GROUP BY feed, tenant, metric, window_start) AS o
     LEFT JOIN
     (
         SELECT metric, window_start, sum(quantity) AS q

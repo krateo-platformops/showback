@@ -1,0 +1,118 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+)
+
+// A window sampled by two processes in turn is two disjoint pieces. They are summed everywhere a window is read; a re-post of a
+// piece replaces it (never doubles); a single piece that covers the window is the row it always was.
+func TestPiecesOfAWindowAreSummed(t *testing.T) {
+	st := testStore(t, "pieces")
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ws, we := w0, w0.Add(5*time.Minute)
+	split := ws.Add(2 * time.Minute)
+	// Usage: 1 core over the whole window = 0.4 over [0,2m) + 0.6 over [2m,5m) after the handover.
+	usage := func(id string, q float64, piece time.Time) UsageRecord {
+		return UsageRecord{RecordID: id, Org: "o", Tenant: "acme", Blueprint: "web-app", ResourceID: "c1", Metric: "compute.cpu", Quantity: q, Unit: "core",
+			CompositionID: "c1", WindowStart: ws, WindowEnd: we, Source: "host-meter", Tags: map[string]string{"piece_start": piece.Format(time.RFC3339)}}
+	}
+	for i := 0; i < 2; i++ { // the second round is a re-post of both pieces
+		for _, r := range []UsageRecord{usage("piece-a", 0.4, ws), usage("piece-b", 0.6, split)} {
+			if err := r.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.InsertUsage(ctx, []UsageRecord{r}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	obs := func(q float64, piece *time.Time) Observed {
+		return Observed{Feed: FeedCompute, Tenant: "acme", Metric: "compute.cpu", WindowStart: ws, WindowEnd: we, Quantity: q, Unit: "core", PieceStart: piece}
+	}
+	for i := 0; i < 2; i++ {
+		if err := st.InsertObserved(ctx, []Observed{obs(0.4, nil), obs(0.6, &split)}, SourceLedgerReader); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Attributed (the usage rows) and observed (the pieces) are each the sum: nothing is unattributed, nothing doubles.
+	got := scalar(t, st, fmt.Sprintf(`SELECT arrayStringConcat(groupArray(concat(toString(round(observed, 6)), ':', toString(round(attributed, 6)), ':', toString(round(unattributed, 6)))), ' ') FROM %s.unattributed`, st.db))
+	if got != "1:1:0" {
+		t.Errorf("unattributed of a window in two pieces: %s, want 1:1:0", got)
+	}
+	items, err := st.Utilization(ctx, UtilParams{Tenant: "acme", From: ws, To: we, Bucket: time.Hour})
+	if err != nil || len(items) != 1 || items[0].Windows != 1 || items[0].Latest < 0.999999 || items[0].Latest > 1.000001 {
+		t.Errorf("utilization of the observed feed: %+v %v (one window whose value is the sum of its pieces)", items, err)
+	}
+	items, err = st.Utilization(ctx, UtilParams{Tenant: "acme", ByComposition: true, From: ws, To: we, Bucket: time.Hour})
+	if err != nil || len(items) != 1 || items[0].Windows != 1 || items[0].Latest < 0.999999 || items[0].Latest > 1.000001 {
+		t.Errorf("utilization of the composition: %+v %v", items, err)
+	}
+	if n := scalar(t, st, fmt.Sprintf(`SELECT toString(round(sum(quantity), 6)) FROM %s.usage_records FINAL WHERE tenant = 'acme'`, st.db)); n != "1" {
+		t.Errorf("usage sum %s, want 1", n)
+	}
+
+	// A single piece that covers the window (no piece_start, or piece_start = window_start) is one row: the same row.
+	ws2, we2 := ws.Add(5*time.Minute), ws.Add(10*time.Minute)
+	full := Observed{Feed: FeedCompute, Tenant: "acme", Metric: "compute.cpu", WindowStart: ws2, WindowEnd: we2, Quantity: 2, Unit: "core"}
+	start := ws2
+	same := full
+	same.PieceStart = &start
+	if err := st.InsertObserved(ctx, []Observed{full}, SourceLedgerReader); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertObserved(ctx, []Observed{same}, SourceLedgerReader); err != nil {
+		t.Fatal(err)
+	}
+	if n := scalar(t, st, fmt.Sprintf(`SELECT toString(count()) FROM %s.usage_observed FINAL WHERE window_start = toDateTime64('%s', 3, 'UTC')`, st.db, ws2.Format("2006-01-02 15:04:05"))); n != "1" {
+		t.Errorf("a full-window piece with and without piece_start is %s rows, want 1", n)
+	}
+}
+
+func TestObservedPieceStartMustBeInsideTheWindow(t *testing.T) {
+	ws, we := w0, w0.Add(5*time.Minute)
+	for name, p := range map[string]time.Time{"before": ws.Add(-time.Second), "at the end": we, "after": we.Add(time.Second)} {
+		o := Observed{Feed: FeedCompute, Tenant: "t", Metric: "m", WindowStart: ws, WindowEnd: we, PieceStart: &p}
+		if o.Validate() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	in := ws.Add(time.Minute)
+	o := Observed{Feed: FeedCompute, Tenant: "t", Metric: "m", WindowStart: ws, WindowEnd: we, PieceStart: &in}
+	if err := o.Validate(); err != nil {
+		t.Error(err)
+	}
+}
+
+// An estate from before migration 019 keeps its observed rows, now read as the piece that starts with their window, and its
+// unattributed view is recreated to sum pieces.
+func TestMigrate019_ObservedTableAndView(t *testing.T) {
+	st := testStore(t, "pieces019")
+	ctx := context.Background()
+	exec(t, st, "CREATE DATABASE "+st.db)
+	exec(t, st, fmt.Sprintf(`CREATE TABLE %s.usage_observed (feed LowCardinality(String), tenant LowCardinality(String), metric LowCardinality(String),
+	  window_start DateTime64(3, 'UTC'), window_end DateTime64(3, 'UTC'), quantity Float64, unit LowCardinality(String), source LowCardinality(String),
+	  ingested_at DateTime64(3, 'UTC') DEFAULT now64(3)) ENGINE = ReplacingMergeTree(ingested_at) PARTITION BY toYYYYMM(window_start)
+	  ORDER BY (feed, tenant, metric, window_start)`, st.db))
+	exec(t, st, fmt.Sprintf(`INSERT INTO %s.usage_observed (feed, tenant, metric, window_start, window_end, quantity, unit, source) VALUES ('compute','acme','compute.cpu', '2026-12-01 10:00:00', '2026-12-01 10:05:00', 3, 'core', 'ledger-reader')`, st.db))
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Migrate(ctx); err != nil { // idempotent
+		t.Fatal(err)
+	}
+	if n := scalar(t, st, fmt.Sprintf(`SELECT toString(countIf(piece_start = window_start)) || '/' || toString(count()) || '/' || toString(sum(quantity)) FROM %s.usage_observed FINAL`, st.db)); n != "1/1/3" {
+		t.Errorf("old row after the migration: %s", n)
+	}
+	if q := scalar(t, st, fmt.Sprintf(`SELECT toString(position(create_table_query, 'obs_q') > 0) FROM system.tables WHERE database = '%s' AND name = 'unattributed'`, st.db)); q != "true" && q != "1" {
+		t.Errorf("unattributed view not on the piece-summing definition: %s", q)
+	}
+	if key := scalar(t, st, fmt.Sprintf(`SELECT sorting_key FROM system.tables WHERE database = '%s' AND name = 'usage_observed'`, st.db)); key != "feed, tenant, metric, window_start, piece_start" {
+		t.Errorf("sorting key: %s", key)
+	}
+}
