@@ -483,10 +483,6 @@ func (s *Store) Rerate(ctx context.Context, from, to time.Time) error {
 			return fmt.Errorf("collapsing superseded rows in %s: %w", tbl, err)
 		}
 	}
-	// The view rated every re-inserted row whole; the pieces of a window that more than one lease epoch sampled are trimmed now.
-	if _, err := s.Fence(ctx, from, to); err != nil {
-		return err
-	}
 	return s.RefreshRollups(ctx)
 }
 

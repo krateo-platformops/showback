@@ -30,7 +30,7 @@ FROM
         tag.2 AS tag_value,
         sum(quantity)             AS quantity,
         sum(assumeNotNull(cost))  AS cost
-    FROM {{database}}.showback_records FINAL
+    FROM {{database}}.showback_rated
     ARRAY JOIN if(empty(tags), [('', '')], arrayZip(mapKeys(tags), mapValues(tags))) AS tag
     WHERE window_start >= toDateTime64(live_from, 3, 'UTC') AND (rated = 1 OR rating_status = 'showback_only')
     GROUP BY day, org, tenant, blueprint, metric, currency, tag_key, tag_value

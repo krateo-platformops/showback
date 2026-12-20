@@ -31,7 +31,7 @@ import (
 	"github.com/krateo-platformops/showback/internal/store"
 )
 
-// The fence looks back this far (a frozen holder's late piece is for a recent window) and runs this often.
+// The fence report looks back this far and runs this often (it limits the report only: the fence itself has no horizon).
 const (
 	fenceLookback = 72 * time.Hour
 	fenceEvery    = 5 * time.Minute
@@ -242,19 +242,16 @@ func main() {
 		}
 		go derive.Run(ctx, st, dc)
 	}
-	// Lease-epoch fencing of billing (internal/store/fence.go): every few minutes the recent windows are re-read and a piece that a newer
-	// lease epoch overlaps is rated for what no newer piece covers. A pure function of the stored rows, so a pass that finds nothing to
-	// change writes nothing, and a re-posted piece (rated whole by the view when it arrives) is brought back on the next pass.
+	// Lease-epoch fencing of billing is applied when rated rows are read (showback_fence and showback_rated, ddl/005b-c): nothing is stored
+	// and nothing here changes a row. This loop only reports, every few minutes, a window whose pieces overlap inside ONE epoch, which must not
+	// happen and is never trimmed or summed in silence (marker showback.fence.same_epoch_overlap).
 	go func() {
 		for {
 			now := time.Now().UTC()
-			if r, err := st.Fence(ctx, now.Add(-fenceLookback), now.Add(time.Hour)); err != nil {
-				log.Warn("fence pass failed", slog.Any("err", err))
-			} else if r.Rewritten > 0 {
-				log.Info("fence: pieces trimmed by a newer lease epoch", slog.Int("windows", r.Windows), slog.Int("trimmed", r.Trimmed), slog.Int("rewritten", r.Rewritten))
-				if err := st.RefreshRollups(ctx); err != nil {
-					log.Warn("rollup refresh after the fence failed", slog.Any("err", err))
-				}
+			if r, err := st.FenceReport(ctx, now.Add(-fenceLookback), now.Add(time.Hour)); err != nil {
+				log.Warn("fence report failed", slog.Any("err", err))
+			} else if r.SameEpochOverlap > 0 || r.Trimmed > 0 {
+				log.Info("fence: pieces overlapped by a newer lease epoch are rated for what no newer piece covers", slog.Int("windows", r.Windows), slog.Int("trimmed", r.Trimmed), slog.Int("sameEpochOverlaps", r.SameEpochOverlap))
 			}
 			select {
 			case <-ctx.Done():

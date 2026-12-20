@@ -42,7 +42,7 @@ FROM
         currency,
         sum(quantity)             AS quantity,
         sum(assumeNotNull(cost))  AS cost
-    FROM {{database}}.showback_records FINAL
+    FROM {{database}}.showback_rated
     WHERE window_start >= toDateTime64(live_from, 3, 'UTC') AND (rated = 1 OR rating_status = 'showback_only')
     GROUP BY day, org, tenant, blueprint, metric, currency
 
