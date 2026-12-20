@@ -71,7 +71,7 @@ func (s *Store) dropStaleRollupViews(ctx context.Context) error {
 }
 
 func (s *Store) applyRawTTL(ctx context.Context) error {
-	for _, t := range rawTables {
+	for _, t := range ttlTables() {
 		q, ok, err := s.createQuery(ctx, t)
 		if err != nil {
 			return fmt.Errorf("015: reading %s: %w", t, err)
@@ -95,7 +95,7 @@ func (s *Store) applyRawTTL(ctx context.Context) error {
 		if err := s.conn.Exec(ctx, stmt); err != nil {
 			return fmt.Errorf("015: %s: %w", t, err)
 		}
-		s.log.Info("migration 015: raw retention applied", "table", t, "rawMonths", s.rawMonths)
+		s.log.Info("raw retention applied", "table", t, "rawMonths", s.rawMonths)
 	}
 	return nil
 }

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Fixed (usage_observed had no raw retention)
+
+- `usage_observed`, raw per-window data like `usage_records`, never expired. Migration 020 gives it the same TTL (`window_start` plus
+  `retention.rawMonths` months, `RAW_RETENTION_MONTHS`), through the same idempotent step: applied only when the table's TTL differs from the
+  configured value, one log line per change, removed with `0`. Rating and every rollup read other tables, and the `unattributed` view simply has
+  no row for a window past the retention, so nothing derived changes. Existing observed rows older than the retention are deleted at the next merge.
+
 ### Added (pieces: a window sampled by two processes in turn is summed, not replaced)
 
 - `GET /v1/capabilities` (public, like `/healthz`) answers `{"usagePieces": true}`: a writer that sends piece fields checks it at start and refuses to run against a showback that answers 404. This is the floor for cmp-usage-collector releases that post pieces.

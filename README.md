@@ -416,6 +416,7 @@ Raw rows are kept for a configurable time, the daily rollups forever.
 |---|---|---|
 | `usage_records` | raw | `retention.rawMonths` (default 13) |
 | `showback_records` | raw (rated copy of usage) | `retention.rawMonths` |
+| `usage_observed` | raw (what a feed saw per window) | `retention.rawMonths` |
 | `showback_daily`, `showback_daily_by_tag` | rollup | forever (no TTL) |
 | `showback_monthly`, `showback_monthly_by_tag`, `showback_unrated` | views | derived, no storage of their own |
 | `price_list` and the price views/dictionary | configuration | forever |
@@ -423,8 +424,8 @@ Raw rows are kept for a configurable time, the daily rollups forever.
 - The TTL counts from the row's `window_start`, not from ingestion: a row is deleted `rawMonths`
   months after the usage window it describes. `retention.rawMonths` (env `RAW_RETENTION_MONTHS`) is
   an integer, at least 0; **`0` means no TTL: raw is kept forever**.
-- The start-up migration applies it with `ALTER TABLE ... MODIFY TTL` (or `REMOVE TTL` for 0) on both
-  raw tables, on a new estate and an existing one alike, and only when the table does not already
+- The start-up migration applies it with `ALTER TABLE ... MODIFY TTL` (or `REMOVE TTL` for 0) on the
+  three raw tables, on a new estate and an existing one alike, and only when the table does not already
   carry that value, so a restart does not rewrite the data. Changing the value and restarting
   re-applies it. With `migrate: false` nothing is applied. ClickHouse deletes expired rows during
   background merges, so they disappear some time after they expire, not at that instant.
@@ -439,6 +440,8 @@ Raw rows are kept for a configurable time, the daily rollups forever.
   With `0` no range is refused. Daily rollups of days older than the raw retention are not
   re-rated by any means; they keep the cost they had when the raw rows were deleted.
 - `GET /v1/usage/sum` reads `usage_records`, so a range older than the retention sums only what is left.
+- Rows older than the retention cannot be re-rated, and their per-window detail (including the observed denominator of the unattributed contract) is gone; the daily totals stay.
+- Nothing derived depends on an expired `usage_observed` row: rating reads `usage_records`, the rollups read `showback_records`, and the `unattributed` view just has no row for a window past the retention.
 
 ## Utilization
 
@@ -461,7 +464,7 @@ silently partial. Unknown or repeated parameters are `400`, and so is an empty `
 | `tenant` and `by=composition` | the same, every composition of the tenant | `(composition, metric, unit)` |
 
 No new table or DDL: both are sorted by `(.., metric, window_start)` and partitioned by month, so a range read prunes to its months, and a tenant's
-rows are read with a `tenant =` filter. (`usage_observed` has no TTL: the retention check above applies to it too, for one rule.)
+rows are read with a `tenant =` filter. (`usage_observed` expires with the same retention, so the retention check above applies to it too, for one rule.)
 
 **Values.** Over the stored windows that **start** in `[from, to)`: `windows` is how many there are, `avg` their mean, `peak` their maximum,
 `latest` the value of the newest and `latestAt` its start. A window nobody stored is absent, never zero, and nothing is interpolated or smoothed:
