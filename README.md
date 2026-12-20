@@ -406,7 +406,7 @@ curl -X POST localhost:8080/v1/usage      -d @examples/usage-record.json
 curl 'localhost:8080/v1/showback?granularity=daily&tagKey=project'
 ```
 
-Requires **ClickHouse ≥ 24.12** (refreshable materialized views).
+Requires **ClickHouse ≥ 24.12** (refreshable materialized views). Migrations also replace the rating view's query in place with `ALTER TABLE ... MODIFY QUERY` on a view with a `TO` table, which needs no setting from ClickHouse 23.11 (up to 23.10 it required the experimental `allow_experimental_alter_materialized_view_structure`; showback sends none).
 
 ## Retention
 

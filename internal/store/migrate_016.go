@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-
-	"github.com/ClickHouse/clickhouse-go/v2"
 )
 
 // Migration 016: zero-price tenants.
@@ -57,9 +55,16 @@ func (s *Store) refreshStaleRatingView(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("016: %w", err)
 	}
-	// The setting is obsolete (always on) in recent ClickHouse and required before it became the default.
-	mctx := clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"allow_experimental_alter_materialized_view_structure": 1}))
-	if err := s.conn.Exec(mctx, fmt.Sprintf("ALTER TABLE %s.%s MODIFY QUERY %s", s.db, view, sel)); err != nil {
+	// MODIFY QUERY on a materialized view needed allow_experimental_alter_materialized_view_structure up to ClickHouse 23.10; from 23.11
+	// the setting is obsolete and the behaviour always on. showback needs 24.12 or later (refreshable views), so none is sent.
+	if s.swapHooks.before != nil {
+		s.swapHooks.before()
+	}
+	err = s.conn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s.%s MODIFY QUERY %s", s.db, view, sel))
+	if s.swapHooks.after != nil {
+		s.swapHooks.after()
+	}
+	if err != nil {
 		return fmt.Errorf("016: modifying the query of %s in place: %w", view, err)
 	}
 	s.log.Info("migration 016/017/019: rating view query replaced in place (zero-price tenants, class-aware lookup, pieces)", "view", view, "tenants", s.zeroTenants)

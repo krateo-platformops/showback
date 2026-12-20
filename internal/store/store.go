@@ -59,6 +59,8 @@ type Store struct {
 	zeroTenants []string
 	// deriveGrace is Config.DeriveGrace.
 	deriveGrace time.Duration
+	// swapHooks run immediately before and after the statement that replaces the rating view's query (tests interleave writers with it).
+	swapHooks struct{ before, after func() }
 }
 
 // Open connects to ClickHouse. The database is created by Migrate.

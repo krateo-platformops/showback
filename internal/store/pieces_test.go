@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -175,9 +174,14 @@ func TestPieceSpanIsAFieldNotATag(t *testing.T) {
 	}
 }
 
-// A rolling update: the previous instance keeps ingesting while the new one migrates. Every row inserted during the migration is rated
-// exactly once, whichever definition of the rating view saw it. (A DROP VIEW followed by CREATE leaves a window in which rows are never
-// rated; the view's query is replaced in place instead.)
+// A rolling update: the previous instance keeps ingesting while the new one migrates. Every row inserted around and during the swap of
+// the rating view's query is rated exactly once, whichever definition saw it. (A DROP VIEW followed by CREATE leaves a window in which
+// rows are never rated; the query is replaced in place instead.)
+//
+// The swap is one server-side statement, so a client cannot pause inside it; the test interleaves a writer with it as tightly as the
+// API allows instead. Each round: rows before the swap, then a hook that starts a writer and waits until it is inside its first INSERT,
+// the ALTER, a hook that stops the writer, rows after. Over ten rounds the test asserts rows were inserted before, during (an INSERT whose
+// interval overlaps the ALTER's) and after, and that each is rated once.
 func TestRatingViewIsReplacedWithoutLosingConcurrentInserts(t *testing.T) {
 	st := testStore(t, "ratinginplace")
 	ctx := context.Background()
@@ -186,7 +190,7 @@ func TestRatingViewIsReplacedWithoutLosingConcurrentInserts(t *testing.T) {
 	}
 	d := st.db
 	// An estate that is past the price-list rebuild of migration 017 (the one step that has to drop the view, documented) but whose rating
-	// view predates pieces: put the previous definition back, in place.
+	// view predates pieces: put the previous definition back, in place, each round.
 	sel, err := st.ratingSelect()
 	if err != nil {
 		t.Fatal(err)
@@ -195,63 +199,81 @@ func TestRatingViewIsReplacedWithoutLosingConcurrentInserts(t *testing.T) {
 	if prev == sel {
 		t.Fatal("the rating select has no piece columns to take out")
 	}
-	exec(t, st, fmt.Sprintf("ALTER TABLE %s.mv_usage_to_showback MODIFY QUERY %s", d, prev))
-	if q := scalar(t, st, fmt.Sprintf(`SELECT toString(position(create_table_query, 'piece_start') > 0) FROM system.tables WHERE database = '%s' AND name = 'mv_usage_to_showback'`, d)); q != "0" && q != "false" {
-		t.Fatalf("the previous definition was not put back: %s", q)
-	}
-	var mu sync.Mutex
+	type span struct{ start, end time.Time }
 	var ids []string
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	go func() { // the previous instance: the old column set, as fast as it can
-		defer close(done)
-		for i := 0; ; i++ {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			id := fmt.Sprintf("old-pod-%06d", i)
-			err := st.conn.Exec(context.Background(), fmt.Sprintf(`INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source) VALUES
-			  ('%s','o','acme','compute','vm-1','cpu',1,'core-hour','2026-02-10 10:00:00','2026-02-10 11:00:00',{},'adapter')`, d, id))
-			if err != nil {
-				t.Errorf("insert %s: %v", id, err)
-				return
-			}
-			mu.Lock()
-			ids = append(ids, id)
-			mu.Unlock()
+	var inserts []span
+	insert := func(id string) {
+		start := time.Now()
+		err := st.conn.Exec(context.Background(), fmt.Sprintf(`INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source) VALUES
+		  ('%s','o','acme','compute','vm-1','cpu',1,'core-hour','2026-02-10 10:00:00','2026-02-10 11:00:00',{},'adapter')`, d, id))
+		if err != nil {
+			t.Errorf("insert %s: %v", id, err)
 		}
-	}()
-	time.Sleep(100 * time.Millisecond)
-	// Many migrations, each of a view that is stale again, with the writer running throughout.
+		inserts = append(inserts, span{start, time.Now()}) // only ever appended from the one goroutine that is running
+		ids = append(ids, id)
+	}
+	var swap span
+	var before, during, after int
 	for round := 0; round < 10; round++ {
-		if round > 0 {
-			exec(t, st, fmt.Sprintf("ALTER TABLE %s.mv_usage_to_showback MODIFY QUERY %s", d, prev))
+		exec(t, st, fmt.Sprintf("ALTER TABLE %s.mv_usage_to_showback MODIFY QUERY %s", d, prev))
+		for i := 0; i < 5; i++ {
+			insert(fmt.Sprintf("before-%02d-%02d", round, i))
+			before++
 		}
-		if err := st.Migrate(ctx); err != nil {
+		stop, done, inside := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		st.swapHooks.before = func() {
+			go func() {
+				defer close(done)
+				first := true
+				for i := 0; ; i++ {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					if first {
+						first = false
+						close(inside)
+					}
+					insert(fmt.Sprintf("during-%02d-%03d", round, i))
+				}
+			}()
+			<-inside // the writer is about to be inside an INSERT
+			swap.start = time.Now()
+		}
+		st.swapHooks.after = func() {
+			swap.end = time.Now()
 			close(stop)
 			<-done
+		}
+		n0 := len(inserts)
+		if err := st.Migrate(ctx); err != nil {
 			t.Fatal(err)
 		}
+		for _, in := range inserts[n0:] {
+			if in.start.Before(swap.end) && in.end.After(swap.start) {
+				during++
+			}
+		}
+		st.swapHooks.before, st.swapHooks.after = nil, nil
+		for i := 0; i < 5; i++ {
+			insert(fmt.Sprintf("after-%02d-%02d", round, i))
+			after++
+		}
 	}
-	time.Sleep(100 * time.Millisecond)
-	close(stop)
-	<-done
 	if q := scalar(t, st, fmt.Sprintf(`SELECT toString(position(create_table_query, 'piece_start') > 0) FROM system.tables WHERE database = '%s' AND name = 'mv_usage_to_showback'`, d)); q != "1" && q != "true" {
 		t.Errorf("the rating view was not brought to the current definition: %s", q)
 	}
-	mu.Lock()
+	if before == 0 || during == 0 || after == 0 {
+		t.Fatalf("not interleaved: %d inserts before, %d overlapping the swap, %d after", before, during, after)
+	}
 	n := len(ids)
-	mu.Unlock()
-	if n < 20 {
-		t.Fatalf("only %d rows were inserted around the migration", n)
-	}
-	got := scalar(t, st, fmt.Sprintf(`SELECT toString(count()) || '/' || toString(uniqExact(record_id)) FROM %s.showback_records FINAL WHERE startsWith(record_id, 'old-pod-')`, d))
+	got := scalar(t, st, fmt.Sprintf(`SELECT toString(count()) || '/' || toString(uniqExact(record_id)) FROM %s.showback_records FINAL WHERE match(record_id, '^(before|during|after)-')`, d))
 	if want := fmt.Sprintf("%d/%d", n, n); got != want {
-		t.Errorf("rated rows %s, want %s: every row inserted during the migration is rated exactly once", got, want)
+		t.Errorf("rated rows %s, want %s: every row inserted around the swap is rated exactly once", got, want)
 	}
-	if u := scalar(t, st, fmt.Sprintf(`SELECT toString(count()) FROM %s.usage_records FINAL WHERE startsWith(record_id, 'old-pod-')`, d)); u != fmt.Sprint(n) {
+	if u := scalar(t, st, fmt.Sprintf(`SELECT toString(count()) FROM %s.usage_records FINAL WHERE match(record_id, '^(before|during|after)-')`, d)); u != fmt.Sprint(n) {
 		t.Errorf("usage rows %s, want %d", u, n)
 	}
+	t.Logf("%d rows: %d before, %d overlapping the swap, %d after", n, before, during, after)
 }
