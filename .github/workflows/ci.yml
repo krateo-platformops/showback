@@ -206,6 +206,8 @@ jobs:
           provenance: false
       - name: Smoke test against ClickHouse
         run: hack/smoke.sh showback:ci
+      - name: Starts before ClickHouse and waits for it
+        run: hack/wait-e2e.sh showback:ci mirror.gcr.io/clickhouse/clickhouse-server:26.11.25.11-alpine@sha256:a0e767d4da1247655e5a57ff43aa0b98744e5b71ee1d42847bd4984943458f81
 
   # TokenReview and per-source authorization against a REAL API server: projected ServiceAccount
   # tokens, mapped and unmapped ServiceAccounts, admin and non-admin (hack/kind/authz-e2e.sh creates
