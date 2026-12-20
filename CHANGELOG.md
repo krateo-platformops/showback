@@ -4,6 +4,7 @@
 
 ### Added (pieces: a window sampled by two processes in turn is summed, not replaced)
 
+- `GET /v1/capabilities` (public, like `/healthz`) answers `{"usagePieces": true}`: a writer that sends piece fields checks it at start and refuses to run against a showback that answers 404. This is the floor for cmp-usage-collector releases that post pieces.
 - Usage records take optional `piece_start` and `piece_end` fields (inside the window; absent = starts/ends with the window), stored as columns of
   `usage_records` and `showback_records` (migration 019, appended last, not in a key; the epoch means absent) and copied by the rating view, which
   is recreated when it is still on the older definition. They are fields, never tags: per-tag rollups show no piece key (tested). A piece that
