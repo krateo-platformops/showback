@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Added (pieces: a window sampled by two processes in turn is summed, not replaced)
+
+- `GET /v1/capabilities` (public, like `/healthz`) answers `{"usagePieces": true}`: a writer that sends piece fields checks it at start and refuses to run against a showback that answers 404. This is the floor for cmp-usage-collector releases that post pieces.
+- Usage records take optional `piece_start` and `piece_end` fields (inside the window; absent = starts/ends with the window), stored as columns of
+  `usage_records` and `showback_records` (migration 019, appended last, not in a key; the epoch means absent) and copied by the rating view, whose query is
+  replaced in place when it is still on the older definition (`ALTER TABLE ... MODIFY QUERY`, never a drop: the previous instance keeps
+  ingesting during a rolling update, and a row inserted between a DROP and the CREATE would never be rated). They are fields, never tags: per-tag rollups show no piece key (tested). A piece that
+  starts after its window has its own derived `record_id` when none is given; every reader already summed rows. `Rerate` keeps them.
+- A rollout of a feed's sampler (the collector's host meter and child reader) hands a window from one pod to the next. Each posts the
+  span it sampled as a piece of the window. Usage rows already coexisted (distinct `record_id`, which is in the sorting key) and were
+  already summed by every reader. The **observed** denominator was keyed by the window alone, so a second piece replaced the first. New
+  optional `piece_start` on `POST /v1/observed` rows (absent: the piece starts with its window; otherwise inside the window); migration 019 adds
+  `usage_observed.piece_start` (appended last; the epoch means the piece that starts with its window) and appends it to the sorting key
+  (old rows read as that), and recreates the `unattributed` view, which now sums the pieces of a window, as does `GET /v1/utilization`.
+  A window posted as one piece is the row it always was. Needed by cmp-usage-collector releases that post pieces; an older showback would
+  keep only the last piece of an observed window (the usage rows would still be complete), so roll showback first.
+
 ### Fixed (start-up waits for ClickHouse instead of crash-looping)
 
 - When the cluster scaled up from zero the showback pod started before ClickHouse, the migration failed (`lookup <clickhouse service>: no such

@@ -14,7 +14,7 @@ import (
 //     very DDL file that creates it, the rows copied (class '' for every existing row, so every existing price keeps its meaning),
 //     the logical row counts compared, EXCHANGE TABLES, and the old table dropped only after a second count check. The objects that
 //     read price_list (the rating view, the price dictionary, price_periods) are dropped first; the regular DDL pass recreates them.
-//   - the rating view embeds the class-aware lookup: a view still on the older definition is dropped (see dropStaleRatingView), and
+//   - the rating view embeds the class-aware lookup: a view still on the older definition has its query replaced in place (see refreshStaleRatingView), and
 //     its target table, so every rated row, is kept. Rows rated before keep their rating until POST /v1/admin/rerate.
 //
 // Re-running is a no-op: a price_list with a class column is not touched, and a new estate has none of the old objects. It is not

@@ -32,6 +32,11 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 		w.WriteHeader(http.StatusOK)
 	})
 	mux.HandleFunc("GET /readyz", h.readyz)
+	// What this showback accepts that an older one refuses, for a writer that would otherwise find out by having a batch refused.
+	// Public like /healthz: it says nothing about any tenant. A showback that predates it answers 404, which is the answer "no".
+	mux.HandleFunc("GET /v1/capabilities", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"usagePieces": true})
+	})
 
 	mux.HandleFunc("POST /v1/usage", h.ingestUsage)
 	mux.HandleFunc("POST /v1/pricelists", h.upsertPrices)

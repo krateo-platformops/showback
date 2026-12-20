@@ -59,6 +59,8 @@ type Store struct {
 	zeroTenants []string
 	// deriveGrace is Config.DeriveGrace.
 	deriveGrace time.Duration
+	// swapHooks run immediately before and after the statement that replaces the rating view's query (tests interleave writers with it).
+	swapHooks struct{ before, after func() }
 }
 
 // Open connects to ClickHouse. The database is created by Migrate.
@@ -188,13 +190,17 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.migrateComposition(ctx); err != nil {
 		return err
 	}
+	// Pieces of an observed window (019): usage_observed.piece_start, and the unattributed view that sums them.
+	if err := s.migratePieces(ctx); err != nil {
+		return err
+	}
 	// A rollup view still on an older definition (or another retention) is dropped here; the DDL
 	// pass recreates it. Its target table, and so every rolled-up day, is kept.
 	if err := s.dropStaleRollupViews(ctx); err != nil {
 		return err
 	}
-	// The rating view embeds the zero-price list: one of another list is dropped and recreated.
-	if err := s.dropStaleRatingView(ctx); err != nil {
+	// The rating view embeds the zero-price list and the columns it copies: one on another definition has its query replaced in place.
+	if err := s.refreshStaleRatingView(ctx); err != nil {
 		return err
 	}
 	stmts, err := statementsFor(s.db, s.user, s.pass, s.rawMonths, s.zeroTenants)
@@ -219,7 +225,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 // the materialized-view chain.
 func (s *Store) InsertUsage(ctx context.Context, records []UsageRecord) error {
 	batch, err := s.conn.PrepareBatch(ctx, fmt.Sprintf(
-		"INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source, composition_id, blueprint_version, class)", s.db))
+		"INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source, composition_id, blueprint_version, class, piece_start, piece_end)", s.db))
 	if err != nil {
 		return err
 	}
@@ -231,12 +237,20 @@ func (s *Store) InsertUsage(ctx context.Context, records []UsageRecord) error {
 		if err := batch.Append(
 			r.RecordID, r.Org, r.Tenant, r.Blueprint, r.ResourceID, r.Metric,
 			r.Quantity, r.Unit, r.WindowStart.UTC(), r.WindowEnd.UTC(), tags, r.Source,
-			r.CompositionID, r.BlueprintVersion, r.Class,
+			r.CompositionID, r.BlueprintVersion, r.Class, pieceBound(r.PieceStart), pieceBound(r.PieceEnd),
 		); err != nil {
 			return err
 		}
 	}
 	return batch.Send()
+}
+
+// pieceBound is the stored form of a piece bound: the epoch when the record names none ("starts with" or "ends with" its window).
+func pieceBound(t *time.Time) time.Time {
+	if t == nil {
+		return time.Unix(0, 0).UTC()
+	}
+	return t.UTC()
 }
 
 // maxValidTo mirrors the DateTime upper bound used as "open period" marker.
@@ -440,10 +454,10 @@ func (s *Store) Rerate(ctx context.Context, from, to time.Time) error {
 	stmt := fmt.Sprintf(`
 		INSERT INTO %[1]s.usage_records
 		       (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source, ingested_at,
-		        composition_id, blueprint_version, class)
+		        composition_id, blueprint_version, class, piece_start, piece_end)
 		SELECT record_id, org, tenant, blueprint, resource_id, metric, quantity, unit,
 		       window_start, window_end, tags, source, now64(3) AS ingested_at,
-		       composition_id, blueprint_version, class
+		       composition_id, blueprint_version, class, piece_start, piece_end
 		  FROM %[1]s.usage_records FINAL
 		 WHERE window_start >= ? AND window_start < ?`, s.db)
 	if err := s.conn.Exec(ctx, stmt, from.UTC(), to.UTC()); err != nil {

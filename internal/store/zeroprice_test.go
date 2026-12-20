@@ -96,8 +96,8 @@ func TestRating_ZeroPriceTenant(t *testing.T) {
 	check("after rerate")
 }
 
-// The rating view embeds the list: a start with another list recreates it (rows kept), the same list
-// leaves it alone, and rows rated before the change are re-rated only by an explicit rerate.
+// The rating view embeds the list: a start with another list replaces its query in place (the view itself is never dropped, so nothing
+// ingested meanwhile goes unrated; rows kept), the same list leaves it alone, and rows rated before the change are re-rated only by an explicit rerate.
 func TestMigrate_ZeroPriceListChange(t *testing.T) {
 	st := testStore(t, "zerochg")
 	ctx := context.Background()
@@ -129,11 +129,11 @@ func TestMigrate_ZeroPriceListChange(t *testing.T) {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if uuid() == before {
-		t.Fatal("another list must recreate the rating view")
+	if uuid() != before {
+		t.Fatal("another list must replace the rating view's query in place, not drop and recreate it")
 	}
 	if !strings.Contains(scalar(t, st, fmt.Sprintf("SELECT create_table_query FROM system.tables WHERE database = '%s' AND name = 'mv_usage_to_showback'", st.db)), "other-test") {
-		t.Error("the recreated view does not carry the new list")
+		t.Error("the view does not carry the new list")
 	}
 	if err := st.InsertUsage(ctx, recs[1:2]); err != nil {
 		t.Fatal(err)

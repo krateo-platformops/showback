@@ -243,6 +243,13 @@ re-posting a whole price history idempotent, give every period but the last its 
 
 ### Class-aware pricing
 
+**Pieces of a window.** A usage record may carry `piece_start` and `piece_end` (optional; RFC 3339, inside the window): the span of the window
+it covers when one process sampled only part of it (a rollout hands the sampling over from one pod to the next). `quantity` is the integral over
+the span divided by the whole window length, the `record_id` differs per piece (so a piece is its own row and a re-post of it replaces it), and
+every reader sums rows, so the pieces of a window add up to its value. Absent means "starts with its window" (`piece_start`) and "ends with it"
+(`piece_end`); both are stored as columns of `usage_records` and `showback_records` (the epoch for absent), never as tags, so per-tag rollups show
+no piece key. A record without them is exactly what it was. `GET /v1/capabilities` (public) answers `{"usagePieces": true}`; a showback that predates pieces answers 404, which is how a writer learns it must not send them. `POST /v1/observed` rows take `piece_start` for the same reason.
+
 A usage record may carry a `class` (for example a database size), a `composition_id` and a `blueprint_version` (all optional; JSON
 `composition_id`, `blueprint_version`, `class`, with `compositionId` and `blueprintVersion` accepted as spellings). Rating resolves the price valid at
 `window_start`, **most specific first**:
@@ -272,7 +279,13 @@ writer identity (source `ledger-reader`, normally the child reader of `cmp-usage
   revision_start, ended_at, ended_estimated}]}`; `metric` is `""` for a composition. `GET /v1/resources?tenant=<t>&open=true` returns the newest
   revision of every resource of the tenant that has not ended, as `{"items": [...]}`, which is what a reader diffs its snapshot against.
 - `usage_observed` (`ddl/016`): what a feed saw in a window before classification (`feed` `compute`, `external` or `llm`).
-  `POST /v1/observed` takes `{"rows": [{feed, tenant, metric, window_start, window_end, quantity, unit}]}`.
+  `POST /v1/observed` takes `{"rows": [{feed, tenant, metric, window_start, window_end, quantity, unit, piece_start?}]}`.
+  **Pieces of a window.** When two processes sample disjoint spans of one window (a rollout hands the sampling from one pod to the
+  next), each posts its span with its own `piece_start` (inside the window; absent means `window_start`), `quantity` being the integral
+  over its span divided by the whole window length. The rows of a window are **summed** by the `unattributed` view and by
+  `GET /v1/utilization`; posting the same piece again replaces it. A window posted as one piece, with or without `piece_start =
+  window_start`, is the single row it always was. Usage rows need nothing new: their `record_id` is in the sorting key, so two pieces
+  with two ids are two rows, and every reader (rollups, `unattributed`, utilization, `GET /v1/usage/sum`) already sums rows.
 - `feed_state` (`ddl/015`): one row per `(feed, tenant)`. `POST /v1/heartbeat` takes `{feed, tenant, observed_at, status, detail?}`; `status` is `ok`,
   `unreachable`, `unauthorized`, `forbidden_kind`, `no_credential` or `never_observed`. **Only `ok` advances the watermark** (`last_observed_at`, never
   backwards); any other status keeps it and records why the feed is not advancing.
@@ -393,7 +406,7 @@ curl -X POST localhost:8080/v1/usage      -d @examples/usage-record.json
 curl 'localhost:8080/v1/showback?granularity=daily&tagKey=project'
 ```
 
-Requires **ClickHouse ≥ 24.12** (refreshable materialized views).
+Requires **ClickHouse ≥ 24.12** (refreshable materialized views). Migrations also replace the rating view's query in place with `ALTER TABLE ... MODIFY QUERY` on a view with a `TO` table, which needs no setting from ClickHouse 23.11 (up to 23.10 it required the experimental `allow_experimental_alter_materialized_view_structure`; showback sends none).
 
 ## Retention
 

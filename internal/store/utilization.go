@@ -63,7 +63,7 @@ func (s *Store) utilSource(p UtilParams) (string, []any) {
 		}
 		return q + " GROUP BY tenant, comp, metric, unit, window_start", args
 	}
-	q := fmt.Sprintf(`SELECT tenant, '' AS comp, feed, metric, unit, window_start, quantity AS q
+	q := fmt.Sprintf(`SELECT tenant, '' AS comp, feed, metric, unit, window_start, sum(quantity) AS q
 	  FROM %s.usage_observed FINAL
 	 WHERE window_start >= toDateTime64(?, 3, 'UTC') AND window_start < toDateTime64(?, 3, 'UTC')`, s.db)
 	args := []any{from, to}
@@ -73,6 +73,8 @@ func (s *Store) utilSource(p UtilParams) (string, []any) {
 	} else {
 		q += " AND tenant != '*'"
 	}
+	// The pieces of a window (usage_observed.piece_start) are one value of that window: their sum.
+	q += " GROUP BY tenant, feed, metric, unit, window_start"
 	return q, args
 }
 
