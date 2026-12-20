@@ -62,6 +62,10 @@ spec:
               value: {{ .Values.migrate | quote }}
             - name: RAW_RETENTION_MONTHS
               value: {{ .Values.retention.rawMonths | int | quote }}
+            {{- if .Values.samples.enabled }}
+            - name: SAMPLES_RETENTION_DAYS
+              value: {{ .Values.samples.retentionDays | int | quote }}
+            {{- end }}
             - name: ZERO_PRICE_TENANTS
               value: {{ join "," .Values.rating.zeroPriceTenants | quote }}
             {{- if .Values.compositionShowback.enabled }}

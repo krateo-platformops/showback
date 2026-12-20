@@ -80,7 +80,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 | `GET` | `/v1/composition-items?tenant=<t>&composition_id=<id>&from&to` | Page read: what one composition amounted to over `[from, to)` (RFC3339 or `YYYY-MM-DD`, at most 400 days): per `(metric, class)` the quantity, `unitPrice`, `cost` and a `status` (`priced`, `unpriced` with `cost: null`, or `showback_only`). Read from the deduplicated rated records. |
 | `GET` | `/v1/feeds[?tenant=<t>]` | Page read: the freshness of every feed of the tenant (every tenant when none is named, with a reader token): `stale`, the failure `class` (`unreachable`, `unauthorized`, `forbidden_kind`, `no_credential`, `never_observed` or `silent`), `lastObservedAt`, `ageSeconds`, `limitSeconds`. Judged by the checker's limits (`CHECKER_STALE_*`, `CHECKER_NEVER_AFTER`), so the page and the alert agree. |
 | `GET` | `/v1/unattributed?from&to[&tenant=<t>]` | Page read: the lines of the unattributed view over the closed windows of `[from, to)` (RFC3339, at most 7 days) where what a feed observed and what was attributed differ by more than float noise. |
-| `GET` | `/v1/utilization?(range=1h\|1d\|7d\|30d \| from&to)[&tenant=<t>][&composition_id=<id> \| by=composition][&bucket=5m\|1h\|1d][&series=true\|false]` | Page read: utilization over a range, see [Utilization](#utilization). Per metric the average, peak and latest of the stored windows, and (with a tenant named) the series per bucket. A tenant named: no token (the tenant RESTAction guard pins it). No tenant: the signed-in admin's token. |
+| `GET` | `/v1/utilization?(range=1h\|1d\|7d\|30d \| from&to)[&tenant=<t>][&composition_id=<id> \| by=composition][&bucket=1m\|5m\|1h\|1d][&source=windows\|samples][&series=true\|false]` | Page read: utilization over a range, see [Utilization](#utilization). Per metric the average, peak and latest of the stored windows, and (with a tenant named) the series per bucket. A tenant named: no token (the tenant RESTAction guard pins it). No tenant: the signed-in admin's token. |
 | `GET` | `/v1/credit?tenant=<t>` | Page read: the tenant's AI credit from the credit state ConfigMap (`CREDIT_STATE_NAMESPACE`, `CREDIT_STATE_NAME`, `CREDIT_STATE_CACHE_TTL` (10s); the chart sets them with `portal.composition`): `{plan, state, reason?, allowanceUsd, spentUsd, windowStart, windowEnd, checkedAt}`, `state` being `active` or `suspended` (any state the enforcer writes that is not `active` reads as suspended). The tenant is the tenant label's value or the namespace name. No entry, or no ConfigMap: `{"state":"unmetered"}` with `200` (no credit applies). An entry that is not valid JSON of the documented types: `502`, with nothing of it in the answer. Unknown fields are ignored. Per tenant only (`tenant` is required, once, `400` otherwise) and, like the other tenant reads, no token: the tenant RESTAction guard pins the path. `503` when no ConfigMap is configured. |
 | `POST` | `/v1/observed` | Post observed denominators (`{"rows": [...]}`), source `ledger-reader`. |
 | `POST` | `/v1/heartbeat` | Report a feed's state for a tenant, source `ledger-reader`; only `ok` advances the watermark. |
@@ -496,6 +496,31 @@ picker is the RangePicker widget with `queryParamFrom: from` and `queryParamTo: 
 (the chart's `krateo.io/requires-frontend` and `requires-frontend-crd` annotations, which the installer enforces as a floor on the pin; older, the
 CRD prunes the two fields and the picker writes epoch seconds plus `range=custom`, which the API refuses). **Not in the pages yet:** a chart of the series
 (the API serves it).
+
+
+### One-minute samples
+
+The stored windows are five minutes, because a window is what rating prices (the price list prices one window). A finer series is therefore a
+second, **non-billable** store beside them: `usage_samples_1m` (migration ddl/021) holds what a feed saw in one minute, per tenant
+(`composition_id` empty = the feed's total, as `usage_observed` is for a window) and per composition (the sum over its resources), and nothing
+rates it: the rating view reads `usage_records` only. A feed posts it with `POST /v1/samples` (`{"rows":[{feed, tenant, composition_id, metric,
+unit, minute, quantity, source}]}`; `minute` on a whole minute, `source` one of the writer's `auth.writers[].sources`; the batch is refused whole on a
+bad row; a re-post of a minute replaces it). `GET /v1/capabilities` answers `usageSamples: true` when samples are on, so a writer can refuse to
+run against a showback that predates them.
+
+**Off by default** (`samples.enabled`). On, the raw minutes are kept `samples.retentionDays` (30), and a rollup loop folds every closed hour into
+`usage_samples_1h` (minutes seen, their mean, their peak and the newest value), re-rolling the last two hours on every pass so a late minute is
+folded in; the hourly rows are never expired, so a range older than the raw minutes is still answered at an hour or a day.
+
+`GET /v1/utilization` gains, all optional: `bucket=1m` (reads the samples; at most 1000 buckets, so about 16 hours), and `source=samples|windows`.
+A request that names no bucket and no source and asks for a tenant over at most six hours is drawn at one point per minute **when that tenant has
+samples in the range**; otherwise it is the stored windows exactly as before (a feed that is off never turns a page empty). `source=samples` with
+a bucket of an hour or more reads the hourly rollup, at any age. A `from` older than the raw minutes with a bucket under an hour is `400`, naming
+`bucket=1h`. The answer carries `source` (`samples` or `windows`) next to `bucketSeconds`, so a page says what it drew. With samples off, `bucket=1m`
+and `source=samples` are `400` and `POST /v1/samples` is `503`.
+
+Measured (ClickHouse 26.10, the DDL as shipped, synthetic but varying values, 100 tenants x 26 series each, one day): 3.74 million rows, 27.4 MiB
+on disk, 7.7 bytes a row. Thirty days of that is about 0.8 GiB; the cost is linear in tenants and series.
 
 ## ClickHouse user
 

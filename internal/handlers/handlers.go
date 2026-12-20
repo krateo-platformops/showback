@@ -35,7 +35,7 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 	// What this showback accepts that an older one refuses, for a writer that would otherwise find out by having a batch refused.
 	// Public like /healthz: it says nothing about any tenant. A showback that predates it answers 404, which is the answer "no".
 	mux.HandleFunc("GET /v1/capabilities", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"usagePieces": true})
+		writeJSON(w, http.StatusOK, map[string]any{"usagePieces": true, "usageSamples": h.st.SamplesEnabled()})
 	})
 
 	mux.HandleFunc("POST /v1/usage", h.ingestUsage)
@@ -50,6 +50,7 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 	mux.HandleFunc("POST /v1/resources", h.ingestResources)
 	mux.HandleFunc("GET /v1/resources", h.openResources)
 	mux.HandleFunc("POST /v1/observed", h.ingestObserved)
+	mux.HandleFunc("POST /v1/samples", h.ingestSamples)
 	mux.HandleFunc("POST /v1/heartbeat", h.heartbeat)
 	mux.HandleFunc("POST /v1/roster", h.roster)
 
@@ -100,6 +101,12 @@ type Backend interface {
 	UnattributedOf(ctx context.Context, tenant string, from, to time.Time) ([]store.UnattributedRow, error)
 	Utilization(ctx context.Context, p store.UtilParams) ([]store.UtilItem, error)
 	InsertObserved(ctx context.Context, rows []store.Observed, source string) error
+	// One-minute samples (see samples.go): off when SamplesDays is 0.
+	SamplesEnabled() bool
+	SamplesDays() int
+	InsertSamples(ctx context.Context, rows []store.Sample) error
+	HasSamples(ctx context.Context, tenant string, from, to time.Time) (bool, error)
+	UtilizationRollup(ctx context.Context, p store.UtilParams) ([]store.UtilItem, error)
 	RecordHeartbeat(ctx context.Context, h store.Heartbeat) error
 	RecordRoster(ctx context.Context, r store.Roster) error
 	Remeter(ctx context.Context, from, to time.Time) (store.DeriveResult, error)

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added (one-minute utilization samples, off by default)
+
+- A non-billable one-minute series beside the five-minute windows. `usage_samples_1m` (migration 021) holds what a feed saw in a minute, per tenant and per composition, `usage_samples_1h` (022) its hourly rollup (minutes seen, mean, peak, newest), kept without a limit; the raw minutes are kept `samples.retentionDays` (30). Nothing rates a sample: the rating view reads `usage_records` only, so a window is still priced once per window. `POST /v1/samples` takes the rows (writer source authorized per row, a bad row refuses the batch, a re-post replaces the minute); `GET /v1/capabilities` answers `usageSamples`.
+- `GET /v1/utilization` accepts `bucket=1m` and `source=samples|windows`. A tenant read over at most six hours with no bucket and no source is drawn at one point per minute when the tenant has samples in the range, and otherwise exactly as before; a bucket of an hour or more with `source=samples` reads the hourly rollup at any age; a one-minute bucket older than the raw minutes is `400`. The answer carries `source`. Chart: `samples.enabled` (false), `samples.retentionDays` (30, at least 1), rendered as `SAMPLES_RETENTION_DAYS` only when enabled, so the default render is unchanged.
+- Measured with the shipped DDL on ClickHouse 26.10: 3.74 million rows a day (100 tenants, 26 series each) take 27.4 MiB, 7.7 bytes a row.
+
 ### Fixed (usage_observed had no raw retention)
 
 - `usage_observed`, raw per-window data like `usage_records`, never expired. Migration 020 gives it the same TTL (`window_start` plus

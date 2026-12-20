@@ -285,3 +285,53 @@ func (h *handler) remeter(w http.ResponseWriter, r *http.Request) {
 		"derived": res.Written,
 	}})
 }
+
+// POST /v1/samples: {"rows": [Sample]}. One-minute utilization samples, a monitoring series that is never rated. Each row names the source
+// it is posted under, authorized like a usage record's (auth.writers[].sources). Refused with 503 while samples are off.
+func (h *handler) ingestSamples(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if !h.st.SamplesEnabled() {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("one-minute samples are off on this showback (samples retention is 0)"))
+		return
+	}
+	var body struct {
+		Rows []store.Sample `json:"rows"`
+	}
+	if err := decodeBody(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if len(body.Rows) == 0 {
+		writeErr(w, http.StatusBadRequest, errors.New("empty payload"))
+		return
+	}
+	if len(body.Rows) > maxBatch {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("more than %d rows in one request", maxBatch))
+		return
+	}
+	// Authorize the whole batch before anything is stored.
+	if h.auth.Enforcing() {
+		for i := range body.Rows {
+			if src := body.Rows[i].Source; !h.auth.SourceAllowed(user, src) {
+				h.log.Warn("sample write denied", slog.String("user", user), slog.String("source", src), slog.Int("row", i))
+				writeErr(w, http.StatusForbidden, fmt.Errorf("source %q is not permitted for %s", src, user))
+				return
+			}
+		}
+	}
+	for i := range body.Rows {
+		if err := body.Rows[i].Validate(); err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("row %d: %w", i, err))
+			return
+		}
+	}
+	if err := h.st.InsertSamples(r.Context(), body.Rows); err != nil {
+		h.log.Error("samples ingest failed", slog.Any("err", err))
+		writeErr(w, http.StatusInternalServerError, errors.New("samples ingest failed"))
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"ingested": len(body.Rows)})
+}

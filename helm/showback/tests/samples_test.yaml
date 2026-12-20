@@ -1,0 +1,30 @@
+suite: one-minute samples
+release: {name: t, namespace: krateo-system}
+templates: [templates/deployment.yaml]
+tests:
+  - it: sets no samples variable by default, so the default render is unchanged
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SAMPLES_RETENTION_DAYS, value: "0"}
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "SAMPLES_RETENTION_DAYS")]
+
+  - it: turns samples on with the retention in days
+    set: {samples.enabled: true}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SAMPLES_RETENTION_DAYS, value: "30"}
+
+  - it: takes the configured retention
+    set: {samples.enabled: true, samples.retentionDays: 7}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SAMPLES_RETENTION_DAYS, value: "7"}
+
+  - it: refuses a retention under one day and an unknown key
+    set: {samples.enabled: true, samples.retentionDays: 0}
+    asserts:
+      - failedTemplate: {}

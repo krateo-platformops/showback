@@ -36,6 +36,11 @@ type fakeBackend struct {
 	unattrib   []store.UnattributedRow
 	util       []store.UtilItem
 	utilAsked  []store.UtilParams
+	// one-minute samples
+	samplesDays int
+	samples     []store.Sample
+	hasSamples  bool
+	rollupAsked []store.UtilParams
 }
 
 func (f *fakeBackend) Ping(context.Context) error { return nil }
@@ -486,4 +491,18 @@ func TestRerateRefusesWindowsOlderThanRawRetention(t *testing.T) {
 	if w := do(mux, "POST", "/v1/admin/rerate?from=2001-01-01&to="+to, "tr", ""); w.Code != 202 {
 		t.Errorf("retention 0: %d %s", w.Code, w.Body)
 	}
+}
+
+func (f *fakeBackend) SamplesEnabled() bool { return f.samplesDays > 0 }
+func (f *fakeBackend) SamplesDays() int     { return f.samplesDays }
+func (f *fakeBackend) InsertSamples(_ context.Context, r []store.Sample) error {
+	f.samples = append(f.samples, r...)
+	return nil
+}
+func (f *fakeBackend) HasSamples(context.Context, string, time.Time, time.Time) (bool, error) {
+	return f.hasSamples, nil
+}
+func (f *fakeBackend) UtilizationRollup(_ context.Context, p store.UtilParams) ([]store.UtilItem, error) {
+	f.rollupAsked = append(f.rollupAsked, p)
+	return f.util, nil
 }

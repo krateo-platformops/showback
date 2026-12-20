@@ -53,6 +53,16 @@ func main() {
 		cfg.RawMonths = 13
 	}
 
+	// SAMPLES_RETENTION_DAYS: days the raw one-minute utilization samples are kept (default 0: samples are off); the hourly rollup is kept.
+	if v := os.Getenv("SAMPLES_RETENTION_DAYS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			log.Error("SAMPLES_RETENTION_DAYS must be a whole number of days, 0 or more", slog.String("value", v))
+			os.Exit(1)
+		}
+		cfg.SamplesDays = n
+	}
+
 	// ZERO_PRICE_TENANTS: comma-separated tenants whose usage is never priced (default sandbox-test, the
 	// tenant blueprint sandbox test runs are metered under); set but empty means none.
 	if v, ok := os.LookupEnv("ZERO_PRICE_TENANTS"); ok {
@@ -225,6 +235,23 @@ func main() {
 			os.Exit(1)
 		}
 		go derive.Run(ctx, st, dc)
+	}
+	// The hourly rollup of the one-minute samples (idempotent: it re-rolls the last two hours each pass, so a late minute is folded in).
+	if st.SamplesEnabled() {
+		go func() {
+			for {
+				if n, err := st.RollupSamples(ctx, time.Now()); err != nil {
+					log.Warn("samples rollup failed", slog.Any("err", err))
+				} else if n > 0 {
+					log.Info("samples rolled up", slog.Int("hours", n))
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(10 * time.Minute):
+				}
+			}
+		}()
 	}
 	if envBool("CHECKER_ENABLED", false) {
 		go checker.Run(ctx, st, cc)
