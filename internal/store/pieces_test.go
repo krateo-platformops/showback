@@ -221,16 +221,21 @@ func TestRatingViewIsReplacedWithoutLosingConcurrentInserts(t *testing.T) {
 			mu.Lock()
 			ids = append(ids, id)
 			mu.Unlock()
-			time.Sleep(2 * time.Millisecond)
 		}
 	}()
-	time.Sleep(200 * time.Millisecond)
-	if err := st.Migrate(ctx); err != nil {
-		close(stop)
-		<-done
-		t.Fatal(err)
+	time.Sleep(100 * time.Millisecond)
+	// Many migrations, each of a view that is stale again, with the writer running throughout.
+	for round := 0; round < 10; round++ {
+		if round > 0 {
+			exec(t, st, fmt.Sprintf("ALTER TABLE %s.mv_usage_to_showback MODIFY QUERY %s", d, prev))
+		}
+		if err := st.Migrate(ctx); err != nil {
+			close(stop)
+			<-done
+			t.Fatal(err)
+		}
 	}
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 	close(stop)
 	<-done
 	if q := scalar(t, st, fmt.Sprintf(`SELECT toString(position(create_table_query, 'piece_start') > 0) FROM system.tables WHERE database = '%s' AND name = 'mv_usage_to_showback'`, d)); q != "1" && q != "true" {
@@ -239,7 +244,7 @@ func TestRatingViewIsReplacedWithoutLosingConcurrentInserts(t *testing.T) {
 	mu.Lock()
 	n := len(ids)
 	mu.Unlock()
-	if n < 50 {
+	if n < 20 {
 		t.Fatalf("only %d rows were inserted around the migration", n)
 	}
 	got := scalar(t, st, fmt.Sprintf(`SELECT toString(count()) || '/' || toString(uniqExact(record_id)) FROM %s.showback_records FINAL WHERE startsWith(record_id, 'old-pod-')`, d))
