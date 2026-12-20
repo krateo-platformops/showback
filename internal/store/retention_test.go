@@ -27,7 +27,7 @@ func TestRetention_RawExpiresRollupsKeep(t *testing.T) {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, tb := range append([]string{"showback_daily", "showback_daily_by_tag"}, rawTables...) {
+	for _, tb := range append([]string{"showback_daily", "showback_daily_by_tag"}, ttlTables()...) {
 		if hasTTL(t, st, tb) {
 			t.Fatalf("%s has a TTL with retention 0", tb)
 		}
@@ -50,6 +50,12 @@ func TestRetention_RawExpiresRollupsKeep(t *testing.T) {
 		recs = append(recs, r)
 	}
 	if err := st.InsertUsage(ctx, recs); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertObserved(ctx, []Observed{
+		{Feed: FeedCompute, Tenant: "acme", Metric: "cpu", WindowStart: old, WindowEnd: old.Add(5 * time.Minute), Quantity: 3, Unit: "core-hour"},
+		{Feed: FeedCompute, Tenant: "acme", Metric: "cpu", WindowStart: recent, WindowEnd: recent.Add(5 * time.Minute), Quantity: 5, Unit: "core-hour"},
+	}, "test"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.RefreshRollups(ctx); err != nil {
@@ -86,7 +92,7 @@ func TestRetention_RawExpiresRollupsKeep(t *testing.T) {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, tb := range rawTables {
+	for _, tb := range ttlTables() {
 		if !hasTTL(t, st, tb) || !strings.Contains(createQ(t, st, tb), "toIntervalMonth(13)") {
 			t.Errorf("%s has no 13 month TTL: %s", tb, createQ(t, st, tb))
 		}
@@ -109,10 +115,11 @@ func TestRetention_RawExpiresRollupsKeep(t *testing.T) {
 	}
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		for _, tb := range rawTables {
+		for _, tb := range ttlTables() {
 			exec(t, st, "OPTIMIZE TABLE "+st.db+"."+tb+" FINAL")
 		}
-		if rawCount("usage_records") == "1" && rawCount("showback_records") == "1" {
+		obsCount := scalar(t, st, "SELECT count() FROM "+st.db+".usage_observed WHERE tenant = 'acme'")
+		if rawCount("usage_records") == "1" && rawCount("showback_records") == "1" && obsCount == "1" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -122,6 +129,11 @@ func TestRetention_RawExpiresRollupsKeep(t *testing.T) {
 	}
 	if n := scalar(t, st, "SELECT count() FROM "+st.db+".usage_records WHERE window_start < now() - INTERVAL 13 MONTH"); n != "0" {
 		t.Errorf("%s expired rows left", n)
+	}
+
+	// The surviving observed row is the recent one, and the unattributed view still answers for it (the expired window is just absent).
+	if got := scalar(t, st, "SELECT concat(toString(count()), '/', toString(sum(observed))) FROM "+st.db+".unattributed WHERE tenant = 'acme'"); got != "1/5" {
+		t.Errorf("unattributed after observed expiry = %q, want 1/5", got)
 	}
 
 	// The rollups, refreshed from the now partial raw tables (twice: a refresh is repeatable and the
@@ -143,7 +155,7 @@ func TestRetention_RawExpiresRollupsKeep(t *testing.T) {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, tb := range rawTables {
+	for _, tb := range ttlTables() {
 		if hasTTL(t, st, tb) {
 			t.Errorf("%s still has a TTL after retention 0", tb)
 		}
@@ -161,7 +173,7 @@ func TestRetention_NewEstate(t *testing.T) {
 	if err := st.Migrate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	for _, tb := range rawTables {
+	for _, tb := range ttlTables() {
 		if !strings.Contains(createQ(t, st, tb), "toDateTime(window_start) + toIntervalMonth(6)") {
 			t.Errorf("%s: %s", tb, createQ(t, st, tb))
 		}
