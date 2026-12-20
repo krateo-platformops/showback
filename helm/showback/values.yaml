@@ -96,6 +96,16 @@ retention:
   # refuses windows older than this (raw rows before it are gone).
   rawMonths: 13
 
+# One-minute utilization samples: a monitoring series beside the billing windows (usage_samples_1m), written by a feed that posts them
+# (POST /v1/samples; cmp-usage-collector's `samples`). Never rated: a window is still priced once per window. Off by default. On, the raw
+# minutes are kept `retentionDays` and an hourly rollup (peak, mean, latest of the minutes) is kept without a limit, so a range older than
+# the raw minutes is still served at an hour or a day. GET /v1/utilization then draws a short range at one point per minute when the
+# tenant has samples for it, and answers `bucket=1m` / `source=samples` on request.
+samples:
+  enabled: false
+  # Days the raw one-minute samples are kept (at least 1). The hourly rollup carries no limit.
+  retentionDays: 30
+
 # Rating. Pricing is by (blueprint, metric), not by tenant.
 rating:
   # Tenants whose usage is never priced, whatever its source: rated as showback only (cost 0, quantity kept and listed per

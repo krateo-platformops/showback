@@ -19,7 +19,10 @@ import (
 
 // Presets of the range parameter, and the buckets of the series.
 var utilPresets = map[string]time.Duration{"1h": time.Hour, "1d": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "30d": 30 * 24 * time.Hour}
-var utilBuckets = map[string]time.Duration{"5m": 5 * time.Minute, "1h": time.Hour, "1d": 24 * time.Hour}
+var utilBuckets = map[string]time.Duration{"1m": time.Minute, "5m": 5 * time.Minute, "1h": time.Hour, "1d": 24 * time.Hour}
+
+// sampleSpan is the longest range that is drawn by default at one point per minute (360 points) when one-minute samples exist for it.
+const sampleSpan = 6 * time.Hour
 
 // maxUtilPoints caps the buckets of one range (range / bucket), whether or not the series is asked for.
 const maxUtilPoints = 1000
@@ -38,7 +41,7 @@ func defaultBucket(span time.Duration) time.Duration {
 // parseUtilization validates the query of GET /v1/utilization; every refusal is a 400.
 func (h *handler) parseUtilization(q map[string][]string) (store.UtilParams, error) {
 	var p store.UtilParams
-	if err := only(q, "tenant", "composition_id", "by", "range", "from", "to", "bucket", "series"); err != nil {
+	if err := only(q, "tenant", "composition_id", "by", "range", "from", "to", "bucket", "series", "source"); err != nil {
 		return p, err
 	}
 	get := func(k string) (string, error) { return one(q, k, false) }
@@ -120,13 +123,32 @@ func (h *handler) parseUtilization(q map[string][]string) (store.UtilParams, err
 	if err != nil {
 		return p, err
 	}
+	src, err := get("source")
+	if err != nil {
+		return p, err
+	}
+	switch src {
+	case "", "windows":
+	case "samples":
+		p.Samples = true
+	default:
+		return p, errors.New("source must be windows or samples")
+	}
 	p.Bucket = defaultBucket(span)
+	if p.Samples && span <= sampleSpan {
+		p.Bucket = time.Minute
+	}
+	p.BucketAuto = b == ""
 	if b != "" {
 		d, ok := utilBuckets[b]
 		if !ok {
-			return p, errors.New("bucket must be 5m, 1h or 1d")
+			return p, errors.New("bucket must be 1m, 5m, 1h or 1d")
 		}
 		p.Bucket = d
+		// A one-minute bucket exists only in the samples.
+		if d == time.Minute {
+			p.Samples = true
+		}
 	}
 	if points := (span + p.Bucket - 1) / p.Bucket; points > maxUtilPoints {
 		return p, fmt.Errorf("the range holds %d buckets of %s, at most %d are served: use a larger bucket or a shorter range", points, p.Bucket, maxUtilPoints)
@@ -168,7 +190,34 @@ func (h *handler) utilization(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	items, err := h.st.Utilization(r.Context(), p)
+	// A request that names no source and no bucket is drawn at one point per minute when the tenant has samples for a short range: the
+	// finest data there is. Without samples in the range (the feed is off, or the range is older) it is the stored windows, as before.
+	if !p.Samples && p.BucketAuto && p.Tenant != "" && p.To.Sub(p.From) <= sampleSpan && h.st.SamplesEnabled() &&
+		!p.From.Before(h.now().UTC().AddDate(0, 0, -h.st.SamplesDays())) {
+		if has, err := h.st.HasSamples(r.Context(), p.Tenant, p.From, p.To); err != nil {
+			h.log.Error("sample probe failed", slog.Any("err", err))
+		} else if has {
+			p.Samples, p.Bucket = true, time.Minute
+		}
+	}
+	if p.Samples {
+		if !h.st.SamplesEnabled() {
+			writeErr(w, http.StatusBadRequest, errors.New("one-minute samples are off on this showback (samples retention is 0)"))
+			return
+		}
+		// The raw minutes are kept samplesDays; a bucket of an hour or more reads the hourly rollup, which outlives them.
+		if d := h.st.SamplesDays(); p.Bucket < time.Hour {
+			if oldest := h.now().UTC().AddDate(0, 0, -d); p.From.Before(oldest) {
+				writeErr(w, http.StatusBadRequest, fmt.Errorf("from %s is older than the %d days one-minute samples are kept (since %s): use bucket=1h or 1d for an older range", p.From.Format(time.RFC3339), d, oldest.Format(time.RFC3339)))
+				return
+			}
+		}
+	}
+	read := h.st.Utilization
+	if p.Samples && p.Bucket >= time.Hour {
+		read = h.st.UtilizationRollup
+	}
+	items, err := read(r.Context(), p)
 	if err != nil {
 		h.log.Error("utilization read failed", slog.Any("err", err))
 		writeErr(w, http.StatusInternalServerError, errors.New("utilization read failed"))
@@ -177,5 +226,13 @@ func (h *handler) utilization(w http.ResponseWriter, r *http.Request) {
 	if items == nil {
 		items = []store.UtilItem{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"from": p.From, "to": p.To, "bucketSeconds": int64(p.Bucket / time.Second), "items": items})
+	writeJSON(w, http.StatusOK, map[string]any{"from": p.From, "to": p.To, "bucketSeconds": int64(p.Bucket / time.Second), "source": utilSourceName(p), "items": items})
+}
+
+// utilSourceName says what the answer was read from, so a page can tell a one-minute series from the stored windows.
+func utilSourceName(p store.UtilParams) string {
+	if p.Samples {
+		return "samples"
+	}
+	return "windows"
 }

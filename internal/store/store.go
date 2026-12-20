@@ -36,6 +36,9 @@ type Config struct {
 	// DeriveGrace is how far past a window's end a feed's watermark must be before the window is derived (POST /v1/admin/remeter uses
 	// it; the derivation loop is given its own). 0 means DefaultDeriveGrace.
 	DeriveGrace time.Duration
+	// SamplesDays is how many days the raw one-minute utilization samples (usage_samples_1m) are kept. 0 turns the samples off: POST
+	// /v1/samples is refused and a one-minute bucket is never served. The hourly rollup is kept whatever this is.
+	SamplesDays int
 }
 
 // DefaultDeriveGrace is the derivation grace when none is configured.
@@ -59,6 +62,8 @@ type Store struct {
 	zeroTenants []string
 	// deriveGrace is Config.DeriveGrace.
 	deriveGrace time.Duration
+	// samplesDays is Config.SamplesDays.
+	samplesDays int
 	// swapHooks run immediately before and after the statement that replaces the rating view's query (tests interleave writers with it).
 	swapHooks struct{ before, after func() }
 }
@@ -70,6 +75,9 @@ func Open(cfg Config, log *slog.Logger) (*Store, error) {
 	}
 	if cfg.RawMonths < 0 {
 		return nil, fmt.Errorf("invalid raw retention %d months: must be 0 (forever) or more", cfg.RawMonths)
+	}
+	if cfg.SamplesDays < 0 {
+		return nil, fmt.Errorf("invalid samples retention %d days: must be 0 (off) or more", cfg.SamplesDays)
 	}
 	if _, err := zeroTenantsLiteral(cfg.ZeroPriceTenants); err != nil {
 		return nil, err
@@ -90,7 +98,7 @@ func Open(cfg Config, log *slog.Logger) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connecting to clickhouse: %w", err)
 	}
-	return &Store{conn: conn, db: cfg.Database, log: log, user: cfg.Username, pass: cfg.Password, rawMonths: cfg.RawMonths, zeroTenants: cfg.ZeroPriceTenants, deriveGrace: grace}, nil
+	return &Store{conn: conn, db: cfg.Database, log: log, user: cfg.Username, pass: cfg.Password, rawMonths: cfg.RawMonths, zeroTenants: cfg.ZeroPriceTenants, deriveGrace: grace, samplesDays: cfg.SamplesDays}, nil
 }
 
 // Ping checks connectivity.
@@ -215,6 +223,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 		}
 	}
 	if err := s.applyRawTTL(ctx); err != nil {
+		return err
+	}
+	if err := s.applySamplesTTL(ctx); err != nil {
 		return err
 	}
 	s.log.Info("schema migrated", slog.String("database", s.db), slog.Int("statements", len(stmts)), slog.Int("rawMonths", s.rawMonths))

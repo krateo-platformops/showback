@@ -30,7 +30,12 @@
         },
         "severity": {
           "type": "string",
-          "enum": ["Critical", "High", "Medium", "Low"],
+          "enum": [
+            "Critical",
+            "High",
+            "Medium",
+            "Low"
+          ],
           "description": "Rendered as the Alert's spec.severity (alert-provider's Alert CRD), copied to the incidents the alert opens. Optional: absent renders none. The default is in values.yaml."
         },
         "threshold": {
@@ -774,6 +779,21 @@
               }
             }
           }
+        }
+      }
+    },
+    "samples": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Keep one-minute utilization samples (usage_samples_1m) and accept POST /v1/samples."
+        },
+        "retentionDays": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Days the raw one-minute samples are kept. The hourly rollup is kept without a limit."
         }
       }
     }
