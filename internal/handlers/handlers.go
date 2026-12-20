@@ -62,6 +62,9 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 // Option configures Routes.
 type Option func(*handler)
 
+// WithReady keeps GET /readyz at 503 while check returns an error (the start-up wait for ClickHouse and the migration).
+func WithReady(check func() error) Option { return func(h *handler) { h.ready = check } }
+
 // WithFreshness sets the limits GET /v1/feeds judges a feed's freshness by: the checker's, so the page and the alert agree.
 func WithFreshness(c checker.Config) Option {
 	return func(h *handler) { h.fresh = c.WithDefaults() }
@@ -103,10 +106,17 @@ type handler struct {
 	auth   *auth.Authenticator
 	fresh  checker.Config
 	now    func() time.Time
+	ready  func() error  // nil: always ready; set, a non-nil error keeps /readyz at 503 (the daemon is still waiting for ClickHouse)
 	credit credit.Source // nil: the credit state is not configured (GET /v1/credit answers 503)
 }
 
 func (h *handler) readyz(w http.ResponseWriter, r *http.Request) {
+	if h.ready != nil {
+		if err := h.ready(); err != nil {
+			writeErr(w, http.StatusServiceUnavailable, err)
+			return
+		}
+	}
 	if err := h.st.Ping(r.Context()); err != nil {
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return

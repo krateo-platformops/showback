@@ -161,6 +161,16 @@ func (s *Store) redact(text string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(text, s.pass, "[redacted]"), chQuote(s.pass), "[redacted]")
 }
 
+// redactedError carries a message already stripped of the password and keeps the original error for errors.As (the start-up wait
+// classifies ClickHouse exceptions by code); its own text never includes the original's.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+
 // Migrate creates the database and applies the embedded DDL (idempotent: every statement is
 // CREATE ... IF NOT EXISTS, except the price dictionary, which is CREATE OR REPLACE so it picks
 // up the configured credentials).
@@ -195,7 +205,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if err := s.conn.Exec(ctx, stmt); err != nil {
 			// The dictionary statement carries the password: neither it nor an error that
 			// echoes it may reach the log.
-			return fmt.Errorf("applying ddl: %s\n%s", s.redact(err.Error()), s.redact(stmt))
+			return &redactedError{msg: fmt.Sprintf("applying ddl: %s\n%s", s.redact(err.Error()), s.redact(stmt)), err: err}
 		}
 	}
 	if err := s.applyRawTTL(ctx); err != nil {

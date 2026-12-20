@@ -27,6 +27,7 @@ import (
 	"github.com/krateo-platformops/showback/internal/credit"
 	"github.com/krateo-platformops/showback/internal/derive"
 	"github.com/krateo-platformops/showback/internal/handlers"
+	"github.com/krateo-platformops/showback/internal/startup"
 	"github.com/krateo-platformops/showback/internal/store"
 )
 
@@ -78,15 +79,12 @@ func main() {
 	}
 	defer st.Close()
 
-	if envBool("MIGRATE", true) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		if err := st.Migrate(ctx); err != nil {
-			cancel()
-			log.Error("migration failed", slog.Any("err", err))
-			os.Exit(1)
-		}
-		cancel()
+	waitTimeout, err := envDuration("CLICKHOUSE_WAIT_TIMEOUT", 0)
+	if err != nil {
+		log.Error("CLICKHOUSE_WAIT_TIMEOUT", slog.Any("err", err))
+		os.Exit(1)
 	}
+	var gate startup.Gate
 
 	az, err := buildAuth(log)
 	if err != nil {
@@ -112,7 +110,7 @@ func main() {
 		}
 	}
 
-	opts := []handlers.Option{handlers.WithFreshness(cc)}
+	opts := []handlers.Option{handlers.WithFreshness(cc), handlers.WithReady(gate.Ready)}
 	// GET /v1/credit: the credit state ConfigMap. Unset (the chart sets both with the composition pages), the endpoint answers 503; nothing
 	// here defaults to a cluster's names.
 	if ns, name := os.Getenv("CREDIT_STATE_NAMESPACE"), os.Getenv("CREDIT_STATE_NAME"); ns != "" || name != "" {
@@ -144,7 +142,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + envStr("PORT", "8080"),
-		Handler:           mux,
+		Handler:           gate.Wrap(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -157,6 +155,34 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
+
+	// The HTTP server is up before ClickHouse is: /healthz answers 200 (liveness, so a pod that is correctly waiting is not killed),
+	// /readyz answers 503 and the data endpoints 503 until the schema is migrated.
+	serveErr := make(chan error, 1)
+	go func() {
+		log.Info("showback listening", slog.String("addr", srv.Addr), slog.String("database", cfg.Database))
+		serveErr <- srv.ListenAndServe()
+	}()
+
+	// Wait for ClickHouse and migrate, retrying transient errors (DNS, refused, timeout, not ready) with a capped backoff; a permanent
+	// one (authentication, a SQL error in the embedded DDL) exits. Nothing below that writes or reads rows runs before this succeeds.
+	if envBool("MIGRATE", true) {
+		w := startup.Waiter{Log: log, Backoff: startup.DefaultBackoff, Deadline: waitTimeout}
+		err := w.Wait(ctx, "migration", func(c context.Context) error {
+			c, cancel := context.WithTimeout(c, 2*time.Minute)
+			defer cancel()
+			return st.Migrate(c)
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			log.Error("migration failed", slog.Any("err", err))
+			os.Exit(1)
+		}
+	}
+	gate.Open()
+	log.Info("showback ready")
 
 	// The showback.krateo.io controllers (PriceList, Charge, MeterDefinition): off unless the chart enables them, because they need the
 	// CRDs and the grants the chart ships with them.
@@ -204,8 +230,7 @@ func main() {
 		go checker.Run(ctx, st, cc)
 	}
 
-	log.Info("showback listening", slog.String("addr", srv.Addr), slog.String("database", cfg.Database))
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Error("server failed", slog.Any("err", err))
 		os.Exit(1)
 	}

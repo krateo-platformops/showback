@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Fixed (start-up waits for ClickHouse instead of crash-looping)
+
+- When the cluster scaled up from zero the showback pod started before ClickHouse, the migration failed (`lookup <clickhouse service>: no such
+  host`), the process exited and the pod sat in CrashLoopBackOff, whose backoff (up to 5 minutes) left an ingestion gap well past ClickHouse's own
+  recovery. The HTTP server now starts first and the connection and migration are retried with a capped exponential backoff (1s doubling to 30s),
+  each attempt logged at info level with its class (`dns`, `connection-refused`, `timeout`, `clickhouse-not-ready`). `/healthz` stays `200` and
+  `/readyz` (and every data endpoint) is `503` until the schema is migrated; the derivation, checker and controller loops start only
+  after that. Authentication failures and SQL errors in the embedded DDL are permanent and still exit non-zero at once.
+- New `CLICKHOUSE_WAIT_TIMEOUT` (default `0`: wait indefinitely for transient errors). The chart's probes needed no change.
+- A migration SQL error now keeps the ClickHouse exception code (still without the password), which the classifier reads.
+- `hack/wait-e2e.sh` (run by the `image-smoke` job) starts showback first and ClickHouse 30s later and asserts `/readyz` becomes `200` with
+  `RestartCount` 0.
+
 - Third-party images are at their latest stable release, each pinned by version and digest: the Go builder (golang 1.27.5, Debian trixie), the distroless runtime base (static, Debian 13), ClickHouse 26.11.25.11 in CI and the end-to-end scripts, busybox 1.38.0 and curl 8.24.0 (also the default image of the price-list loader Job, `priceList.load.image`).
 ### Added (a custom from/to on the Utilization pages)
 

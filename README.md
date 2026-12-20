@@ -84,7 +84,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 | `GET` | `/v1/credit?tenant=<t>` | Page read: the tenant's AI credit from the credit state ConfigMap (`CREDIT_STATE_NAMESPACE`, `CREDIT_STATE_NAME`, `CREDIT_STATE_CACHE_TTL` (10s); the chart sets them with `portal.composition`): `{plan, state, reason?, allowanceUsd, spentUsd, windowStart, windowEnd, checkedAt}`, `state` being `active` or `suspended` (any state the enforcer writes that is not `active` reads as suspended). The tenant is the tenant label's value or the namespace name. No entry, or no ConfigMap: `{"state":"unmetered"}` with `200` (no credit applies). An entry that is not valid JSON of the documented types: `502`, with nothing of it in the answer. Unknown fields are ignored. Per tenant only (`tenant` is required, once, `400` otherwise) and, like the other tenant reads, no token: the tenant RESTAction guard pins the path. `503` when no ConfigMap is configured. |
 | `POST` | `/v1/observed` | Post observed denominators (`{"rows": [...]}`), source `ledger-reader`. |
 | `POST` | `/v1/heartbeat` | Report a feed's state for a tenant, source `ledger-reader`; only `ok` advances the watermark. |
-| `GET` | `/healthz`, `/readyz` | Probes. |
+| `GET` | `/healthz`, `/readyz` | Probes. `/healthz` is `200` as soon as the process serves, also while it waits for ClickHouse (liveness: a pod that is correctly waiting is not killed). `/readyz` is `503` until ClickHouse answers and the schema is migrated, and again if ClickHouse stops answering. Until then every other endpoint answers `503`. See [Start-up](#start-up). |
 
 Snowplow widgets consume `GET /v1/showback` through a `RESTAction`
 (see `examples/restaction-showback-monthly.yaml`).
@@ -363,6 +363,21 @@ upgrade. A database without the old column (new, empty or already migrated) is n
 Usage POSTed between the views being dropped and recreated is stored but not rated; run
 `POST /v1/admin/rerate` for that window if writers were not stopped.
 
+## Start-up
+
+showback may start before ClickHouse (a cluster scaling up from zero starts both at once). It does not exit and crash-loop: the HTTP
+server comes up first and the schema migration is retried until ClickHouse answers, with a capped exponential backoff (1s doubling to
+30s). Each failed attempt is logged at info level with its class (`dns`, `connection-refused`, `timeout`, `clickhouse-not-ready`).
+
+- While waiting, `/healthz` is `200` and `/readyz` is `503`; the data endpoints answer `503`. The derivation, checker and
+  controller loops start only after the migration succeeded.
+- **Transient** errors are waited out: DNS not found, connection refused or reset, timeouts, ClickHouse not-ready codes. With
+  `CLICKHOUSE_WAIT_TIMEOUT` set, the process exits non-zero when the wait exceeds it; unset (`0`) it waits indefinitely.
+- **Permanent** errors exit non-zero at once with the error: authentication failure, a SQL error in the embedded DDL, and any error
+  that is not recognised, so a misconfiguration is not hidden behind endless retries.
+- The chart's probes already fit this (liveness `/healthz`, readiness `/readyz`); it needs no value.
+- `hack/wait-e2e.sh` proves it on every PR: showback starts, ClickHouse 30s later, and showback becomes ready with `RestartCount` 0.
+
 ## Run
 
 ```sh
@@ -522,6 +537,7 @@ helm install showback chart/showback \
 | `RAW_RETENTION_MONTHS` | `13` | Months raw rows are kept (chart: `retention.rawMonths`); `0` keeps them forever: see Retention |
 | `ZERO_PRICE_TENANTS` | `sandbox-test` | Comma-separated tenants whose usage is never priced (chart: `rating.zeroPriceTenants`); set but empty means none: see Zero-price tenants |
 | `MIGRATE` | `true` | Apply embedded DDL at startup |
+| `CLICKHOUSE_WAIT_TIMEOUT` | `0` | Longest the start-up waits for ClickHouse (a Go duration); `0` waits indefinitely for transient errors: see [Start-up](#start-up) |
 | `PORT` | `8080` | HTTP port |
 | `AUTH_MODE` | `enforce` | `enforce` or `off` (tests only): see Write authorization |
 | `AUTH_AUDIENCE` | `showback` | Audience a caller's token must be issued for |
