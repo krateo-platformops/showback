@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added (lease-epoch fencing of billing)
+
+- A usage record may carry `piece_epoch` (optional, unsigned): the Lease's `leaseTransitions` of the process that sampled the piece, read when it acquired the Lease (migration 023: `usage_records.piece_epoch` and `showback_records.piece_epoch`, `Nullable(UInt32)`, appended last, in no key; the rating view copies it; NULL = a writer that sends none, rated as it always was). It is not part of the record id. `GET /v1/capabilities` also answers `usagePieceEpoch: true`.
+- Where pieces of one (tenant, source, window) overlap, a piece is rated for the part of it that no piece of a HIGHER epoch covers: the newer epoch's piece is rated whole, the older one's quantity is scaled by the share of its span nobody newer covers (a level held uniformly over the piece), and a piece fully covered is rated 0 (still a rated row, never a tariff gap). This is `Store.Fence`, a pure function of `usage_records` that rewrites the rated rows when they differ: never at insert (the rating view rates each row alone and inserts race), but after every `POST /v1/admin/rerate` and every five minutes over the last 72 hours, so a re-posted piece is brought back on the next pass and a pass that finds nothing to change writes nothing. `usage_records` is never changed. Disjoint pieces (a clean handover) and windows of one epoch are not touched. Rows with no epoch neither trim nor are trimmed.
+- Two pieces of one series and one epoch that overlap must not happen: nothing is trimmed or summed silently, the window is counted and logged with the marker `showback.fence.same_epoch_overlap`.
+- Not fenced, by design: raw reads of `usage_records` (`/v1/usage/sum`, utilization, the unattributed view) still sum every piece, so an overlap shows there as the evidence it is; billing (`showback_records` and the rollups) does not.
+
 ### Added (one-minute utilization samples, off by default)
 
 - A non-billable one-minute series beside the five-minute windows. `usage_samples_1m` (migration 021) holds what a feed saw in a minute, per tenant and per composition, `usage_samples_1h` (022) its hourly rollup (minutes seen, mean, peak, newest), kept without a limit; the raw minutes are kept `samples.retentionDays` (30). Nothing rates a sample: the rating view reads `usage_records` only, so a window is still priced once per window. `POST /v1/samples` takes the rows (writer source authorized per row, a bad row refuses the batch, a re-post replaces the minute); `GET /v1/capabilities` answers `usageSamples`.

@@ -250,6 +250,8 @@ every reader sums rows, so the pieces of a window add up to its value. Absent me
 (`piece_end`); both are stored as columns of `usage_records` and `showback_records` (the epoch for absent), never as tags, so per-tag rollups show
 no piece key. A record without them is exactly what it was. `GET /v1/capabilities` (public) answers `{"usagePieces": true}`; a showback that predates pieces answers 404, which is how a writer learns it must not send them. `POST /v1/observed` rows take `piece_start` for the same reason.
 
+**Lease epoch.** A usage record may carry `piece_epoch` (optional unsigned integer): the Lease's `leaseTransitions` when its sampler acquired the Lease. Where two pieces of one (tenant, source, window) overlap (a holder frozen past the lease duration finishing a poll after its successor took over), the piece with the lower epoch is rated only for the part no higher epoch covers; the higher one is rated whole, and a fully covered piece is rated 0. The fence runs after every re-rate and every five minutes over the last 72 hours, never at insert; `usage_records` keeps every piece as posted. `GET /v1/capabilities` answers `usagePieceEpoch: true`; a writer that sends an epoch must refuse to start against a showback that does not.
+
 A usage record may carry a `class` (for example a database size), a `composition_id` and a `blueprint_version` (all optional; JSON
 `composition_id`, `blueprint_version`, `class`, with `compositionId` and `blueprintVersion` accepted as spellings). Rating resolves the price valid at
 `window_start`, **most specific first**:

@@ -37,6 +37,11 @@ type UsageRecord struct {
 	// own record_id, so two pieces are two rows; a re-post of a piece replaces it.
 	PieceStart *time.Time `json:"piece_start,omitempty"`
 	PieceEnd   *time.Time `json:"piece_end,omitempty"`
+
+	// PieceEpoch is the lease epoch (the Lease's leaseTransitions at acquisition) of the process that sampled the record. Optional: a
+	// record without it is rated as it always was. Of two overlapping pieces of one window, the one with the lower epoch is trimmed
+	// by the overlap when the window is rated. It is not part of the record id.
+	PieceEpoch *uint32 `json:"piece_epoch,omitempty"`
 }
 
 // UnmarshalJSON reads a usage record strictly (an unknown field is an error, as for every payload of the API). The three

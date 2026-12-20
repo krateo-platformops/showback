@@ -31,6 +31,12 @@ import (
 	"github.com/krateo-platformops/showback/internal/store"
 )
 
+// The fence looks back this far (a frozen holder's late piece is for a recent window) and runs this often.
+const (
+	fenceLookback = 72 * time.Hour
+	fenceEvery    = 5 * time.Minute
+)
+
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
@@ -236,6 +242,27 @@ func main() {
 		}
 		go derive.Run(ctx, st, dc)
 	}
+	// Lease-epoch fencing of billing (internal/store/fence.go): every few minutes the recent windows are re-read and a piece that a newer
+	// lease epoch overlaps is rated for what no newer piece covers. A pure function of the stored rows, so a pass that finds nothing to
+	// change writes nothing, and a re-posted piece (rated whole by the view when it arrives) is brought back on the next pass.
+	go func() {
+		for {
+			now := time.Now().UTC()
+			if r, err := st.Fence(ctx, now.Add(-fenceLookback), now.Add(time.Hour)); err != nil {
+				log.Warn("fence pass failed", slog.Any("err", err))
+			} else if r.Rewritten > 0 {
+				log.Info("fence: pieces trimmed by a newer lease epoch", slog.Int("windows", r.Windows), slog.Int("trimmed", r.Trimmed), slog.Int("rewritten", r.Rewritten))
+				if err := st.RefreshRollups(ctx); err != nil {
+					log.Warn("rollup refresh after the fence failed", slog.Any("err", err))
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(fenceEvery):
+			}
+		}
+	}()
 	// The hourly rollup of the one-minute samples (idempotent: it re-rolls the last two hours each pass, so a late minute is folded in).
 	if st.SamplesEnabled() {
 		go func() {
