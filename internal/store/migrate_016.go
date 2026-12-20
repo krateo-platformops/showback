@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
 )
 
 // Migration 016: zero-price tenants.
@@ -31,7 +33,12 @@ func zeroTenantsLiteral(tenants []string) (string, error) {
 
 var ratingList = regexp.MustCompile(`has\(CAST\((\[[^\]]*\]), 'Array\(String\)'\), tenant\)`)
 
-func (s *Store) dropStaleRatingView(ctx context.Context) error {
+// refreshStaleRatingView brings the rating view to the current definition in place. The view is the only path a usage row takes to
+// showback_records, and the previous instance keeps ingesting while a new one migrates (a rolling update), so it is never dropped: a
+// row inserted between a DROP and the CREATE that follows would never be rated, and nothing re-rates it. ALTER TABLE ... MODIFY
+// QUERY swaps the SELECT of a materialized view with a TO table atomically: a concurrent insert is rated by the old query or the new
+// one, and both write a row to showback_records. Its target table, and so every rated row, is kept.
+func (s *Store) refreshStaleRatingView(ctx context.Context) error {
 	const view = "mv_usage_to_showback"
 	q, ok, err := s.createQuery(ctx, view)
 	if err != nil {
@@ -42,13 +49,38 @@ func (s *Store) dropStaleRatingView(ctx context.Context) error {
 	}
 	want, _ := zeroTenantsLiteral(s.zeroTenants)
 	// ClickHouse prints the stored query with spaces after commas; the names have none.
-	// A view from before the class-aware lookup (migration 017) has no price_key: it is recreated too.
+	// A view from before the class-aware lookup (migration 017) has no price_key, one from before pieces (019) no piece_start.
 	if m := ratingList.FindStringSubmatch(q); m != nil && strings.ReplaceAll(m[1], " ", "") == want && strings.Contains(q, "price_key") && strings.Contains(q, "piece_start") {
 		return nil
 	}
-	if err := s.conn.Exec(ctx, fmt.Sprintf("DROP VIEW IF EXISTS %s.%s", s.db, view)); err != nil {
-		return fmt.Errorf("016: dropping %s: %w", view, err)
+	sel, err := s.ratingSelect()
+	if err != nil {
+		return fmt.Errorf("016: %w", err)
 	}
-	s.log.Info("migration 016/017: rating view recreated (zero-price tenants or class-aware lookup)", "view", view, "tenants", s.zeroTenants)
+	// The setting is obsolete (always on) in recent ClickHouse and required before it became the default.
+	mctx := clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"allow_experimental_alter_materialized_view_structure": 1}))
+	if err := s.conn.Exec(mctx, fmt.Sprintf("ALTER TABLE %s.%s MODIFY QUERY %s", s.db, view, sel)); err != nil {
+		return fmt.Errorf("016: modifying the query of %s in place: %w", view, err)
+	}
+	s.log.Info("migration 016/017/019: rating view query replaced in place (zero-price tenants, class-aware lookup, pieces)", "view", view, "tenants", s.zeroTenants)
 	return nil
+}
+
+// ratingSelect is the SELECT of the rating view as ddl/006 defines it for this store's settings.
+func (s *Store) ratingSelect() (string, error) {
+	stmts, err := statementsFor(s.db, s.user, s.pass, s.rawMonths, s.zeroTenants)
+	if err != nil {
+		return "", err
+	}
+	head := "CREATE MATERIALIZED VIEW IF NOT EXISTS " + s.db + ".mv_usage_to_showback"
+	for _, st := range stmts {
+		if i := strings.Index(st, head); i >= 0 {
+			j := strings.Index(st[i:], "\nAS\n")
+			if j < 0 {
+				break
+			}
+			return st[i+j+4:], nil
+		}
+	}
+	return "", fmt.Errorf("the rating view is not in the embedded DDL")
 }

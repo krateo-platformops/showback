@@ -14,8 +14,8 @@ import (
 // gains it: the epoch means "the piece that starts with its window": a row from before reads as that, which is exactly the key it had, and a full-window row posted after the migration has the same key, so a replay still replaces it.
 //
 // Usage records carry the span of their piece as two optional fields (usage_records and showback_records gain piece_start and
-// piece_end, appended last, not in a key; the epoch means "starts/ends with its window"). The rating view copies them and is
-// recreated when it is still on the older definition (its target table, so every rated row, is kept).
+// piece_end, appended last, not in a key; the epoch means "starts/ends with its window"). The rating view copies them and has its
+// query replaced in place (ALTER ... MODIFY QUERY, never DROP: a row inserted meanwhile by a pod that still serves would go unrated).
 //
 // The unattributed view (ddl/017) sums the pieces of a window; a view still on the older definition is dropped here and the DDL pass
 // recreates it (it has no data of its own). Re-running is a no-op.

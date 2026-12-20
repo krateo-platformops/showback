@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -170,5 +172,81 @@ func TestPieceSpanIsAFieldNotATag(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: piece bounds %q, want %q (epoch = starts or ends with its window; kept through a re-rate)", tbl, got, want)
 		}
+	}
+}
+
+// A rolling update: the previous instance keeps ingesting while the new one migrates. Every row inserted during the migration is rated
+// exactly once, whichever definition of the rating view saw it. (A DROP VIEW followed by CREATE leaves a window in which rows are never
+// rated; the view's query is replaced in place instead.)
+func TestRatingViewIsReplacedWithoutLosingConcurrentInserts(t *testing.T) {
+	st := testStore(t, "ratinginplace")
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d := st.db
+	// An estate that is past the price-list rebuild of migration 017 (the one step that has to drop the view, documented) but whose rating
+	// view predates pieces: put the previous definition back, in place.
+	sel, err := st.ratingSelect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := strings.Replace(sel, ",\n    piece_start,\n    piece_end", "", 1)
+	if prev == sel {
+		t.Fatal("the rating select has no piece columns to take out")
+	}
+	exec(t, st, fmt.Sprintf("ALTER TABLE %s.mv_usage_to_showback MODIFY QUERY %s", d, prev))
+	if q := scalar(t, st, fmt.Sprintf(`SELECT toString(position(create_table_query, 'piece_start') > 0) FROM system.tables WHERE database = '%s' AND name = 'mv_usage_to_showback'`, d)); q != "0" && q != "false" {
+		t.Fatalf("the previous definition was not put back: %s", q)
+	}
+	var mu sync.Mutex
+	var ids []string
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() { // the previous instance: the old column set, as fast as it can
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			id := fmt.Sprintf("old-pod-%06d", i)
+			err := st.conn.Exec(context.Background(), fmt.Sprintf(`INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source) VALUES
+			  ('%s','o','acme','compute','vm-1','cpu',1,'core-hour','2026-02-10 10:00:00','2026-02-10 11:00:00',{},'adapter')`, d, id))
+			if err != nil {
+				t.Errorf("insert %s: %v", id, err)
+				return
+			}
+			mu.Lock()
+			ids = append(ids, id)
+			mu.Unlock()
+			time.Sleep(2 * time.Millisecond)
+		}
+	}()
+	time.Sleep(200 * time.Millisecond)
+	if err := st.Migrate(ctx); err != nil {
+		close(stop)
+		<-done
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	close(stop)
+	<-done
+	if q := scalar(t, st, fmt.Sprintf(`SELECT toString(position(create_table_query, 'piece_start') > 0) FROM system.tables WHERE database = '%s' AND name = 'mv_usage_to_showback'`, d)); q != "1" && q != "true" {
+		t.Errorf("the rating view was not brought to the current definition: %s", q)
+	}
+	mu.Lock()
+	n := len(ids)
+	mu.Unlock()
+	if n < 50 {
+		t.Fatalf("only %d rows were inserted around the migration", n)
+	}
+	got := scalar(t, st, fmt.Sprintf(`SELECT toString(count()) || '/' || toString(uniqExact(record_id)) FROM %s.showback_records FINAL WHERE startsWith(record_id, 'old-pod-')`, d))
+	if want := fmt.Sprintf("%d/%d", n, n); got != want {
+		t.Errorf("rated rows %s, want %s: every row inserted during the migration is rated exactly once", got, want)
+	}
+	if u := scalar(t, st, fmt.Sprintf(`SELECT toString(count()) FROM %s.usage_records FINAL WHERE startsWith(record_id, 'old-pod-')`, d)); u != fmt.Sprint(n) {
+		t.Errorf("usage rows %s, want %d", u, n)
 	}
 }

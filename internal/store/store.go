@@ -197,8 +197,8 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.dropStaleRollupViews(ctx); err != nil {
 		return err
 	}
-	// The rating view embeds the zero-price list: one of another list is dropped and recreated.
-	if err := s.dropStaleRatingView(ctx); err != nil {
+	// The rating view embeds the zero-price list and the columns it copies: one on another definition has its query replaced in place.
+	if err := s.refreshStaleRatingView(ctx); err != nil {
 		return err
 	}
 	stmts, err := statementsFor(s.db, s.user, s.pass, s.rawMonths, s.zeroTenants)
