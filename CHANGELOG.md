@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed (lease-epoch fencing)
+
+- The migration backfills `fence_candidates` from `usage_records` (idempotent: min/max aggregates), so rows that never passed through the insert-time feed (an ATTACH or backup restore, a copied partition) are fenced too instead of silently not. Tests now also cover two Leases with two tenures each in one window (it fails when the Lease is dropped from the fence's grouping) and a zero-length span (it fails without the guard). Documented, not changed: the spans of two tenures use each sampler pod's own clock, and a renamed Lease is a different Lease.
+
 ### Added (lease-epoch fencing of billing)
 
 - A usage record may carry its sampler's tenure of the sampling Lease: `piece_epoch` (optional, unsigned; the Lease's `leaseTransitions` when it acquired the Lease), `piece_lease` (`<namespace>/<name>`) and `piece_lease_at` (the Lease's creation time, Unix seconds), all three or none (400 otherwise). Migration 023 adds `piece_epoch Nullable(UInt32)`, `piece_lease String` and `piece_lease_at UInt32` to `usage_records` and `showback_records`, appended last, in no key; the rating view copies them; NULL / '' / 0 = a writer that sends none, rated as it always was. None is part of the record id. `GET /v1/capabilities` also answers `usagePieceEpoch: true`.
