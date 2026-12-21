@@ -240,7 +240,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 // the materialized-view chain.
 func (s *Store) InsertUsage(ctx context.Context, records []UsageRecord) error {
 	batch, err := s.conn.PrepareBatch(ctx, fmt.Sprintf(
-		"INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source, composition_id, blueprint_version, class, piece_start, piece_end, piece_epoch)", s.db))
+		"INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source, composition_id, blueprint_version, class, piece_start, piece_end, piece_epoch, piece_lease, piece_lease_at)", s.db))
 	if err != nil {
 		return err
 	}
@@ -252,7 +252,7 @@ func (s *Store) InsertUsage(ctx context.Context, records []UsageRecord) error {
 		if err := batch.Append(
 			r.RecordID, r.Org, r.Tenant, r.Blueprint, r.ResourceID, r.Metric,
 			r.Quantity, r.Unit, r.WindowStart.UTC(), r.WindowEnd.UTC(), tags, r.Source,
-			r.CompositionID, r.BlueprintVersion, r.Class, pieceBound(r.PieceStart), pieceBound(r.PieceEnd), r.PieceEpoch,
+			r.CompositionID, r.BlueprintVersion, r.Class, pieceBound(r.PieceStart), pieceBound(r.PieceEnd), r.PieceEpoch, r.PieceLease, r.PieceLeaseAt,
 		); err != nil {
 			return err
 		}
@@ -469,10 +469,10 @@ func (s *Store) Rerate(ctx context.Context, from, to time.Time) error {
 	stmt := fmt.Sprintf(`
 		INSERT INTO %[1]s.usage_records
 		       (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source, ingested_at,
-		        composition_id, blueprint_version, class, piece_start, piece_end, piece_epoch)
+		        composition_id, blueprint_version, class, piece_start, piece_end, piece_epoch, piece_lease, piece_lease_at)
 		SELECT record_id, org, tenant, blueprint, resource_id, metric, quantity, unit,
 		       window_start, window_end, tags, source, now64(3) AS ingested_at,
-		       composition_id, blueprint_version, class, piece_start, piece_end, piece_epoch
+		       composition_id, blueprint_version, class, piece_start, piece_end, piece_epoch, piece_lease, piece_lease_at
 		  FROM %[1]s.usage_records FINAL
 		 WHERE window_start >= ? AND window_start < ?`, s.db)
 	if err := s.conn.Exec(ctx, stmt, from.UTC(), to.UTC()); err != nil {

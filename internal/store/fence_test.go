@@ -31,9 +31,18 @@ func piece(t *testing.T, st *Store, id string, level float64, start, end time.Du
 
 func pieceOf(t *testing.T, st *Store, res, id string, level float64, start, end time.Duration, epoch *uint32) UsageRecord {
 	t.Helper()
+	return pieceIn(t, st, "ns/meter", 1780000000, res, id, level, start, end, epoch)
+}
+
+// pieceIn posts a piece of Lease `lease` (created at leaseAt) for the series of resource `res`.
+func pieceIn(t *testing.T, st *Store, lease string, leaseAt uint32, res, id string, level float64, start, end time.Duration, epoch *uint32) UsageRecord {
+	t.Helper()
 	ws, we := w0, w0.Add(5*time.Minute)
 	r := UsageRecord{RecordID: id, Org: "o", Tenant: "acme", Blueprint: "web-app", ResourceID: res, Metric: "compute.cpu", Unit: "core", CompositionID: "c1",
 		Quantity: level * (end - start).Seconds() / (5 * time.Minute).Seconds(), WindowStart: ws, WindowEnd: we, Source: "host-meter", PieceEpoch: epoch}
+	if epoch != nil {
+		r.PieceLease, r.PieceLeaseAt = lease, leaseAt
+	}
 	if start > 0 {
 		ps := ws.Add(start)
 		r.PieceStart = &ps
@@ -255,24 +264,62 @@ func TestFenceLeavesSingleEpochWindowsAsTheyAre(t *testing.T) {
 	}
 }
 
-// The SQL factor is the Go reference for random overlapping pieces of several epochs and series.
+// refFactor is a reference written apart from the SQL and from factorOf: it works at millisecond resolution, marking for each piece the
+// milliseconds covered by a piece of a higher order of the SAME Lease and the SAME series of the same window.
+type refPiece struct {
+	id, lease, series string
+	win               int
+	order             uint64
+	a, b              int // ms offsets inside the 5-minute window
+}
+
+func refFactor(p refPiece, all []refPiece) float64 {
+	covered := make([]bool, p.b-p.a)
+	for _, o := range all {
+		if o.win != p.win || o.lease != p.lease || o.series != p.series || o.order <= p.order {
+			continue
+		}
+		for ms := o.a; ms < o.b; ms++ {
+			if ms >= p.a && ms < p.b {
+				covered[ms-p.a] = true
+			}
+		}
+	}
+	n := 0
+	for _, c := range covered {
+		if !c {
+			n++
+		}
+	}
+	return float64(n) / float64(len(covered))
+}
+
+// The SQL factor equals the reference for random overlapping pieces of several epochs, series and Leases (two Leases, one of them recreated
+// later with a count back at 0): a piece is trimmed only by a higher order of its own series and Lease.
 func TestFenceSQLMatchesTheReference(t *testing.T) {
 	st, _, _ := fenceStore(t, "fence9")
 	rnd := rand.New(rand.NewSource(7))
 	const windowMs = 5 * 60 * 1000
-	var rowsGo []fenceRow
-	for w := 0; w < 12; w++ {
+	type lease struct {
+		name string
+		at   uint32
+	}
+	leases := []lease{{"ns/child-reader", 1780000000}, {"ns/host-meter", 1780000100}, {"ns/child-reader", 1780900000}} // the third: the first recreated
+	var all []refPiece
+	ctx := context.Background()
+	for w := 0; w < 10; w++ {
 		ws := w0.Add(time.Duration(w) * 5 * time.Minute)
-		nPieces := 2 + rnd.Intn(4)
-		for p := 0; p < nPieces; p++ {
+		for p := 0; p < 3+rnd.Intn(4); p++ {
 			a := rnd.Intn(windowMs - 1000)
 			b := a + 1000 + rnd.Intn(windowMs-a-999)
-			epoch := uint32(1 + rnd.Intn(3))
-			for _, res := range []string{"c1", "c2"} {
+			l := leases[rnd.Intn(len(leases))]
+			epoch := uint32(rnd.Intn(4))
+			for _, res := range []string{"c1", "c2", "c3"} {
 				id := fmt.Sprintf("w%d-p%d-%s", w, p, res)
 				ps, pe := ws.Add(time.Duration(a)*time.Millisecond), ws.Add(time.Duration(b)*time.Millisecond)
 				r := UsageRecord{RecordID: id, Org: "o", Tenant: "acme", Blueprint: "web-app", ResourceID: res, Metric: "compute.cpu", Unit: "core",
-					CompositionID: res, Quantity: float64(b-a) / windowMs, WindowStart: ws, WindowEnd: ws.Add(5 * time.Minute), Source: "host-meter", PieceEpoch: ep(epoch), PieceStart: &ps, PieceEnd: &pe}
+					Quantity: float64(b-a) / windowMs, WindowStart: ws, WindowEnd: ws.Add(5 * time.Minute), Source: "host-meter", PieceEpoch: ep(epoch),
+					PieceLease: l.name, PieceLeaseAt: l.at, PieceStart: &ps, PieceEnd: &pe}
 				if a == 0 {
 					r.PieceStart = nil
 				}
@@ -282,14 +329,14 @@ func TestFenceSQLMatchesTheReference(t *testing.T) {
 				if err := r.Validate(); err != nil {
 					t.Fatal(err)
 				}
-				if err := st.InsertUsage(context.Background(), []UsageRecord{r}); err != nil {
+				if err := st.InsertUsage(ctx, []UsageRecord{r}); err != nil {
 					t.Fatal(err)
 				}
-				rowsGo = append(rowsGo, fenceRow{id: id, tenant: "acme", source: "host-meter", ws: ws, start: ps, end: pe, epoch: epoch, q: r.Quantity})
+				all = append(all, refPiece{id, l.name, res, w, uint64(l.at)<<32 | uint64(epoch), a, b})
 			}
 		}
 	}
-	rs, err := st.conn.Query(context.Background(), fmt.Sprintf(`SELECT record_id, factor FROM %s.showback_fence`, st.db))
+	rs, err := st.conn.Query(ctx, fmt.Sprintf(`SELECT record_id, factor FROM %s.showback_fence`, st.db))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,37 +350,117 @@ func TestFenceSQLMatchesTheReference(t *testing.T) {
 		sql[id] = f
 	}
 	rs.Close()
-	groups := map[fenceKey][]fenceRow{}
-	for _, r := range rowsGo {
-		k := fenceKey{r.tenant, r.source, r.ws}
-		groups[k] = append(groups[k], r)
-	}
-	checked, trimmed := 0, 0
-	for _, g := range groups {
-		epochs := map[uint32]bool{}
-		for _, r := range g {
-			epochs[r.epoch] = true
+	trimmed, crossLease, crossSeries := 0, 0, 0
+	for _, p := range all {
+		want := refFactor(p, all)
+		got, in := sql[p.id]
+		if !in {
+			got = 1 // no factor row: not in a multi-order group
 		}
-		for _, r := range g {
-			want := factorOf(r, g)
-			got, ok := sql[r.id]
-			if len(epochs) == 1 {
-				if ok {
-					t.Errorf("%s: a factor row for a single-epoch window", r.id)
+		if math.Abs(got-want) > 1e-3 { // the reference is exact to the millisecond, the view to the millisecond too; rounding only
+			t.Errorf("%s: SQL factor %v (row %v), reference %v", p.id, got, in, want)
+		}
+		if want < 1 {
+			trimmed++
+		}
+		// A piece that would be trimmed if leases or series were mixed, and is not: the test proves isolation, not only agreement.
+		for _, o := range all {
+			if o.win == p.win && o.order > p.order && o.b > p.a && o.a < p.b {
+				if o.lease != p.lease && o.series == p.series {
+					crossLease++
 				}
-				continue
-			}
-			if !ok || math.Abs(got-want) > 1e-12 {
-				t.Errorf("%s: SQL factor %v (present %v), reference %v", r.id, got, ok, want)
-			}
-			checked++
-			if want < 1 {
-				trimmed++
+				if o.series != p.series && o.lease == p.lease {
+					crossSeries++
+				}
 			}
 		}
 	}
-	if checked < 50 || trimmed < 10 {
-		t.Errorf("the random set exercised too little: %d rows checked, %d trimmed", checked, trimmed)
+	if trimmed < 15 || crossLease < 15 || crossSeries < 15 {
+		t.Errorf("the random set exercised too little: %d trimmed, %d cross-lease and %d cross-series overlaps", trimmed, crossLease, crossSeries)
+	}
+}
+
+// The child reader and the sandbox meter post the same source and tenant in the same windows with the epochs of two different Leases: an
+// epoch of one is never compared with an epoch of the other, so neither is trimmed.
+func TestFenceNeverComparesTwoLeases(t *testing.T) {
+	st, _, _ := fenceStore(t, "fence11")
+	pieceIn(t, st, "ns/child-reader", 1780000000, "c1", "cr", 1, 0, 5*time.Minute, ep(9))
+	pieceIn(t, st, "ns/host-meter", 1780000000, "c1", "sb", 1, 0, 5*time.Minute, ep(1))
+	if got := ratedRows(t, st); got != "cr:1:10 sb:1:10" {
+		t.Errorf("rated: %s: the sandbox piece must not be trimmed by the child reader's epoch", got)
+	}
+	if got := scalar(t, st, fmt.Sprintf(`SELECT toString(count()) FROM %s.showback_fence`, st.db)); got != "0" {
+		t.Errorf("%s factor rows for pieces of two Leases", got)
+	}
+}
+
+// A piece of one series is never trimmed by a higher epoch of another series of the same Lease and window: the old holder (epoch 4) posted
+// compositions A and B, the successor (5) only A; B keeps its whole piece, A is trimmed.
+func TestFenceTrimsOnlyTheSameSeries(t *testing.T) {
+	st, _, _ := fenceStore(t, "fence12")
+	pieceOf(t, st, "A", "a-old", 1, 0, 3*time.Minute, ep(4))
+	pieceOf(t, st, "B", "b-old", 1, 0, 3*time.Minute, ep(4))
+	pieceOf(t, st, "A", "a-new", 1, 2*time.Minute, 5*time.Minute, ep(5))
+	if got := ratedRows(t, st); got != "a-new:0.6:6 a-old:0.4:4 b-old:0.6:6" {
+		t.Errorf("rated: %s: B has no newer piece and must be rated whole", got)
+	}
+}
+
+// A Lease deleted and created again restarts its count at 0 but is newer: a frozen holder from before (epoch 7 of the old Lease) does not
+// outrank the new holder (epoch 0 of the recreated one); the new piece is whole and the old one is trimmed by it.
+func TestFenceOrdersARecreatedLeaseAfterTheOldOne(t *testing.T) {
+	st, _, _ := fenceStore(t, "fence13")
+	pieceIn(t, st, "ns/meter", 1780000000, "c1", "old", 1, 0, 3*time.Minute, ep(7))
+	pieceIn(t, st, "ns/meter", 1780900000, "c1", "new", 1, 2*time.Minute, 5*time.Minute, ep(0))
+	if got := ratedRows(t, st); got != "new:0.6:6 old:0.4:4" {
+		t.Errorf("rated: %s: the recreated Lease's piece must win", got)
+	}
+}
+
+// An epoch without its Lease (or a Lease without an epoch) is refused: it would be compared with something it cannot be compared with.
+func TestEpochNeedsItsLease(t *testing.T) {
+	base := func() UsageRecord {
+		return UsageRecord{Org: "o", Tenant: "t", Blueprint: "b", ResourceID: "r", Metric: "m", Quantity: 1, Unit: "u", WindowStart: w0, WindowEnd: w0.Add(5 * time.Minute)}
+	}
+	for name, mod := range map[string]func(*UsageRecord){
+		"epoch only":     func(r *UsageRecord) { r.PieceEpoch = ep(1) },
+		"epoch no stamp": func(r *UsageRecord) { r.PieceEpoch, r.PieceLease = ep(1), "ns/n" },
+		"lease only":     func(r *UsageRecord) { r.PieceLease, r.PieceLeaseAt = "ns/n", 5 },
+	} {
+		r := base()
+		mod(&r)
+		if err := r.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	r := base()
+	r.PieceEpoch, r.PieceLease, r.PieceLeaseAt = ep(0), "ns/n", 5
+	if err := r.Validate(); err != nil {
+		t.Errorf("a complete tenure: %v", err)
+	}
+	if err := (&UsageRecord{}).UnmarshalJSON([]byte(`{"piece_lease":"ns/n","piece_lease_at":5,"piece_epoch":2}`)); err != nil {
+		t.Errorf("the tenure on the wire: %v", err)
+	}
+}
+
+// The candidates index names the (source, Lease, window) keys with more than one order (the handover windows) and nothing else, so the fence
+// reads usage_records only for those; the fence still gives a factor only to a series that has two orders itself.
+func TestFenceCandidatesNameOnlyMultiOrderWindows(t *testing.T) {
+	st, _, _ := fenceStore(t, "fence14")
+	count := func() string {
+		return scalar(t, st, fmt.Sprintf(`SELECT toString(count()) FROM (SELECT source, piece_lease, window_start FROM %s.fence_candidates GROUP BY 1, 2, 3 HAVING min(lo) < max(hi))`, st.db))
+	}
+	pieceOf(t, st, "A", "a1", 1, 0, 5*time.Minute, ep(1)) // one order in the window: not a candidate
+	pieceOf(t, st, "B", "b0", 1, 0, 5*time.Minute, ep(1))
+	if got := count(); got != "0" {
+		t.Errorf("candidate keys in a one-tenure window: %s", got)
+	}
+	pieceOf(t, st, "B", "b1", 1, 3*time.Minute, 5*time.Minute, ep(2)) // a second tenure in the window: the window is a candidate
+	if got := count(); got != "1" {
+		t.Errorf("candidate keys with more than one order: %s, want 1", got)
+	}
+	if got := scalar(t, st, fmt.Sprintf(`SELECT arrayStringConcat(arraySort(groupArray(record_id)), ' ') FROM %s.showback_fence`, st.db)); got != "b0 b1" {
+		t.Errorf("factor rows: %s, want the two pieces of B only (A has one tenure of its own)", got)
 	}
 }
 
@@ -394,13 +521,19 @@ func TestMigrate023_AddsPieceEpochAndSwapsTheView(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldSel := strings.Replace(sel, ",\n    piece_epoch\nFROM", "\nFROM", 1)
+	oldSel := strings.Replace(sel, ",\n    piece_epoch,\n    piece_lease,\n    piece_lease_at\nFROM", "\nFROM", 1)
 	if oldSel == sel {
-		t.Fatal("the rating view does not end with piece_epoch")
+		t.Fatal("the rating view does not end with the lease columns")
 	}
 	exec(t, st, "DROP VIEW "+st.db+".mv_usage_to_showback")
-	exec(t, st, "ALTER TABLE "+st.db+".usage_records DROP COLUMN piece_epoch")
-	exec(t, st, "ALTER TABLE "+st.db+".showback_records DROP COLUMN piece_epoch")
+	exec(t, st, "DROP VIEW "+st.db+".mv_usage_fence_candidates")
+	exec(t, st, "DROP VIEW "+st.db+".showback_fence")
+	exec(t, st, "DROP VIEW "+st.db+".showback_rated")
+	for _, tbl := range []string{"usage_records", "showback_records"} {
+		for _, c := range []string{"piece_epoch", "piece_lease", "piece_lease_at"} {
+			exec(t, st, "ALTER TABLE "+st.db+"."+tbl+" DROP COLUMN "+c)
+		}
+	}
 	exec(t, st, "CREATE MATERIALIZED VIEW "+st.db+".mv_usage_to_showback TO "+st.db+".showback_records AS "+oldSel)
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)

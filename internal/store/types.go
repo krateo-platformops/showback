@@ -42,6 +42,12 @@ type UsageRecord struct {
 	// record without it is rated as it always was. Of two overlapping pieces of one window, the one with the lower epoch is trimmed
 	// by the overlap when the window is rated. It is not part of the record id.
 	PieceEpoch *uint32 `json:"piece_epoch,omitempty"`
+	// PieceLease and PieceLeaseAt say which Lease the epoch belongs to ("<namespace>/<name>") and when that Lease was created (Unix
+	// seconds). An epoch is comparable only within one Lease (a child reader and a sandbox meter hold different ones), and a Lease deleted
+	// and created again restarts its count at 0, so pieces are ordered by (piece_lease_at, piece_epoch) and only against pieces of the same
+	// Lease. All three are sent together or none is.
+	PieceLease   string `json:"piece_lease,omitempty"`
+	PieceLeaseAt uint32 `json:"piece_lease_at,omitempty"`
 }
 
 // UnmarshalJSON reads a usage record strictly (an unknown field is an error, as for every payload of the API). The three
@@ -109,6 +115,12 @@ func (u *UsageRecord) Validate() error {
 		return fmt.Errorf("piece_end must be inside the window")
 	case u.PieceStart != nil && u.PieceEnd != nil && !u.PieceEnd.After(*u.PieceStart):
 		return fmt.Errorf("piece_end must be after piece_start")
+	case u.PieceEpoch != nil && (u.PieceLease == "" || u.PieceLeaseAt == 0):
+		return fmt.Errorf("piece_epoch needs piece_lease and piece_lease_at: an epoch means something only within one Lease")
+	case u.PieceEpoch == nil && (u.PieceLease != "" || u.PieceLeaseAt != 0):
+		return fmt.Errorf("piece_lease and piece_lease_at need piece_epoch")
+	case len(u.PieceLease) > 320:
+		return fmt.Errorf("piece_lease is longer than a namespace/name")
 	}
 	if u.Source == "" {
 		u.Source = DefaultSource

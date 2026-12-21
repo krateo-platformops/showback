@@ -13,13 +13,13 @@ import (
 // Two processes sample a tenant's child one after the other (a rollout hands the sampling over), each holding the sampler Lease for
 // its tenure, and each posts a piece of the window it covered. The Lease keeps the tenures disjoint under its own timing assumptions,
 // but it is not a fence: a holder frozen past the lease duration can finish one more poll after a successor took over, and then two
-// pieces of one window overlap. Every piece therefore carries the lease epoch (the Lease's leaseTransitions when its holder acquired
-// it), and a piece is rated for the part of it that no piece of a HIGHER epoch of the same (tenant, source, window) covers:
+// pieces of one window overlap. Every piece therefore carries its tenure: the Lease ("<namespace>/<name>") and its creation time, and the
+// epoch (the Lease's leaseTransitions when its holder acquired it). Pieces are ordered by (lease creation, epoch), which keeps a recreated
+// Lease (count back at 0) ahead of a holder from before; they are compared only within ONE Lease (the child reader and the sandbox meter hold
+// different Leases and post the same source) and only within ONE series (a piece of one series never trims another). A piece is rated for
+// the part of it that no piece of a HIGHER order of its series and Lease covers:
 //
-//	factor = (the length of its span not covered by a span of an epoch > its own) / (the length of its span)
-//
-// The newer epoch's piece is rated whole; a piece fully covered is rated 0 (its row stays rated, never a tariff gap); rows with no epoch
-// neither trim nor are trimmed. The trim assumes the level held over the piece is uniform (a piece is one integral).
+//	factor = (the length of its span not covered by a span of a higher order) / (the length of its span)
 //
 // WHERE IT RUNS: IN THE READ PATH, never at insert and never as a stored value. The rating view rates each row alone, as it arrives, and
 // inserts race, so the factor is a function of the stored usage rows computed when they are read: the view showback_fence (ddl/005b) is
@@ -42,34 +42,40 @@ type FenceResult struct {
 }
 
 type fenceRow struct {
-	id, tenant, source, series string
-	ws                         time.Time
-	start, end                 time.Time
-	epoch                      uint32
-	q                          float64
+	id, tenant, source, lease, series string
+	ws                                time.Time
+	start, end                        time.Time
+	ord                               uint64 // piece_lease_at * 2^32 + piece_epoch
+	q                                 float64
 }
 
+// fenceKey is what one fence compares within: pieces of one series, one Lease and one window. An epoch means something only within a Lease,
+// and a piece of one series never trims another series.
 type fenceKey struct {
-	tenant, source string
-	ws             time.Time
+	lease, series, tenant string
+	ws                    time.Time
 }
+
+func (r fenceRow) key() fenceKey { return fenceKey{r.lease, r.series, r.tenant, r.ws} }
 
 type span struct{ s, e time.Time }
+
+// seriesKey is what one meter reads: the parts of a record's id.
+const seriesSQL = "concat(org, '|', source, '|', blueprint, '|', resource_id, '|', metric, '|', composition_id, '|', class)"
 
 // FenceReport reads the pieces of the windows starting in [from, to) and reports what the fence does with them (it changes nothing). See the file comment.
 func (s *Store) FenceReport(ctx context.Context, from, to time.Time) (FenceResult, error) {
 	var res FenceResult
 	rows, err := s.conn.Query(ctx, fmt.Sprintf(`
-		SELECT record_id, tenant, source, window_start, window_end, piece_start, piece_end, piece_epoch, quantity,
-		       concat(blueprint, '|', resource_id, '|', metric, '|', composition_id, '|', class)
+		SELECT record_id, tenant, source, piece_lease, window_start, window_end, piece_start, piece_end,
+		       toUInt64(piece_lease_at) * 4294967296 + assumeNotNull(piece_epoch) AS ord, quantity, %[2]s AS series
 		  FROM %[1]s.usage_records FINAL
-		 WHERE window_start >= ? AND window_start < ? AND piece_epoch IS NOT NULL
-		   AND (tenant, source, window_start) IN (
-		       SELECT tenant, source, window_start FROM %[1]s.usage_records FINAL
-		        WHERE window_start >= ? AND window_start < ? AND piece_epoch IS NOT NULL
-		        GROUP BY tenant, source, window_start
-		       HAVING uniqExact(piece_epoch) > 1
-		           OR count() > uniqExact(concat(blueprint, '|', resource_id, '|', metric, '|', composition_id, '|', class)))`, s.db),
+		 WHERE window_start >= ? AND window_start < ? AND piece_epoch IS NOT NULL AND piece_lease != ''
+		   AND (tenant, piece_lease, %[2]s, window_start) IN (
+		       SELECT tenant, piece_lease, %[2]s, window_start FROM %[1]s.usage_records FINAL
+		        WHERE window_start >= ? AND window_start < ? AND piece_epoch IS NOT NULL AND piece_lease != ''
+		        GROUP BY tenant, piece_lease, %[2]s, window_start
+		       HAVING uniqExact(piece_lease_at, piece_epoch) > 1 OR count() > 1)`, s.db, seriesSQL),
 		from.UTC(), to.UTC(), from.UTC(), to.UTC())
 	if err != nil {
 		return res, fmt.Errorf("fence report: reading the pieces: %w", err)
@@ -79,8 +85,7 @@ func (s *Store) FenceReport(ctx context.Context, from, to time.Time) (FenceResul
 	for rows.Next() {
 		var r fenceRow
 		var we, ps, pe time.Time
-		var ep *uint32
-		if err := rows.Scan(&r.id, &r.tenant, &r.source, &r.ws, &we, &ps, &pe, &ep, &r.q, &r.series); err != nil {
+		if err := rows.Scan(&r.id, &r.tenant, &r.source, &r.lease, &r.ws, &we, &ps, &pe, &r.ord, &r.q, &r.series); err != nil {
 			return res, fmt.Errorf("fence: %w", err)
 		}
 		r.ws = r.ws.UTC()
@@ -91,12 +96,10 @@ func (s *Store) FenceReport(ctx context.Context, from, to time.Time) (FenceResul
 		if pe.Unix() > 0 {
 			r.end = pe.UTC()
 		}
-		if ep == nil || !r.end.After(r.start) {
+		if !r.end.After(r.start) {
 			continue
 		}
-		r.epoch = *ep
-		k := fenceKey{r.tenant, r.source, r.ws}
-		groups[k] = append(groups[k], r)
+		groups[r.key()] = append(groups[r.key()], r)
 		res.Rows++
 	}
 	if err := rows.Err(); err != nil {
@@ -111,7 +114,7 @@ func (s *Store) FenceReport(ctx context.Context, from, to time.Time) (FenceResul
 		if sameEpochOverlap(g) {
 			res.SameEpochOverlap++
 			s.log.Warn("showback.fence.same_epoch_overlap: two pieces of one series and one epoch overlap; nothing is trimmed, an operator should look",
-				slog.String("tenant", k.tenant), slog.String("source", k.source), slog.Time("window", k.ws))
+				slog.String("tenant", k.tenant), slog.String("lease", k.lease), slog.String("series", k.series), slog.Time("window", k.ws))
 		}
 		for _, r := range g {
 			if factorOf(r, g) < 1 {
@@ -126,7 +129,7 @@ func (s *Store) FenceReport(ctx context.Context, from, to time.Time) (FenceResul
 func factorOf(r fenceRow, g []fenceRow) float64 {
 	var higher []span
 	for _, o := range g {
-		if o.epoch > r.epoch {
+		if o.ord > r.ord {
 			higher = append(higher, span{o.start, o.end})
 		}
 	}
@@ -173,15 +176,11 @@ func overlapLen(a span, merged []span) time.Duration {
 	return d
 }
 
-// sameEpochOverlap reports two rows of one series and one epoch, with different record ids, whose spans overlap.
+// sameEpochOverlap reports two rows of one series, one Lease and one tenure (equal order), with different record ids, whose spans overlap.
 func sameEpochOverlap(g []fenceRow) bool {
-	type k struct {
-		series string
-		epoch  uint32
-	}
-	by := map[k][]fenceRow{}
+	by := map[uint64][]fenceRow{}
 	for _, r := range g {
-		by[k{r.series, r.epoch}] = append(by[k{r.series, r.epoch}], r)
+		by[r.ord] = append(by[r.ord], r)
 	}
 	for _, rs := range by {
 		sort.Slice(rs, func(i, j int) bool { return rs[i].start.Before(rs[j].start) })

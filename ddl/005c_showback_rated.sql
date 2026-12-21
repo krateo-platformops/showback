@@ -12,7 +12,7 @@ SELECT
     r.currency AS currency, r.price_list_id AS price_list_id, r.rated AS rated, r.rating_status AS rating_status,
     r.window_start AS window_start, r.window_end AS window_end, r.tags AS tags, r.rated_at AS rated_at,
     r.composition_id AS composition_id, r.blueprint_version AS blueprint_version, r.class AS class,
-    r.piece_start AS piece_start, r.piece_end AS piece_end, r.piece_epoch AS piece_epoch
+    r.piece_start AS piece_start, r.piece_end AS piece_end, r.piece_epoch AS piece_epoch, r.piece_lease AS piece_lease, r.piece_lease_at AS piece_lease_at
 FROM
 (
     SELECT *, if(ifNull(f_id, '') = '', toFloat64(1), ifNull(f_factor, toFloat64(1))) AS fence_factor

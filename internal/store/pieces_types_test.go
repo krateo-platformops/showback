@@ -59,7 +59,7 @@ func TestPieceEpochJSON(t *testing.T) {
 	for _, c := range []struct {
 		u    *UsageRecord
 		json string
-	}{{&none, base + `}`}, {&zero, base + `,"piece_epoch":0}`}, {&five, base + `,"piece_epoch":5}`}} {
+	}{{&none, base + `}`}, {&zero, base + `,"piece_epoch":0,"piece_lease":"ns/n","piece_lease_at":1780000000}`}, {&five, base + `,"piece_epoch":5,"piece_lease":"ns/n","piece_lease_at":1780000000}`}} {
 		if err := json.Unmarshal([]byte(c.json), c.u); err != nil {
 			t.Fatal(err)
 		}
@@ -74,7 +74,7 @@ func TestPieceEpochJSON(t *testing.T) {
 		t.Errorf("the epoch changed the record id: %s %s %s", none.RecordID, zero.RecordID, five.RecordID)
 	}
 	var bad UsageRecord
-	if err := json.Unmarshal([]byte(base+`,"piece_epoch":-1}`), &bad); err == nil {
+	if err := json.Unmarshal([]byte(base+`,"piece_epoch":-1,"piece_lease":"ns/n","piece_lease_at":5}`), &bad); err == nil {
 		t.Error("a negative epoch was accepted")
 	}
 }
