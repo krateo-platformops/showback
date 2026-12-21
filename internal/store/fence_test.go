@@ -615,3 +615,35 @@ func TestFenceNeverTrimsAZeroLengthSpan(t *testing.T) {
 		t.Errorf("rated: %s: the empty span must keep its stored quantity", got)
 	}
 }
+
+// The insert-time view and the backfill select the same rows by the same keys with the same min/max order: the backfill IS the view's SELECT
+// (one definition), and the view as ClickHouse stored it carries each part of it. A change to either that the other does not follow fails here.
+func TestFenceCandidatesBackfillAndFeedShareOneDefinition(t *testing.T) {
+	st, _, _ := fenceStore(t, "fence18")
+	stmt, err := backfillFenceCandidatesStatement(st.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, ok, err := st.createQuery(context.Background(), "mv_usage_fence_candidates")
+	if err != nil || !ok {
+		t.Fatalf("the feed view: %v %v", ok, err)
+	}
+	// ClickHouse stores its own formatting (parenthesised operands): compare without parentheses and blanks.
+	norm := strings.NewReplacer("(", "", ")", "", " ", "", "\n", "", "\t", "").Replace
+	stmt, view = norm(stmt), norm(view)
+	for _, part := range []string{
+		"piece_epoch IS NOT NULL", "piece_lease != ''", "GROUP BY source, piece_lease, window_start",
+		"min(toUInt64(piece_lease_at) * 4294967296 + assumeNotNull(piece_epoch))", "max(toUInt64(piece_lease_at) * 4294967296 + assumeNotNull(piece_epoch))",
+	} {
+		part = norm(part)
+		if !strings.Contains(stmt, part) {
+			t.Errorf("the backfill lacks %q:\n%s", part, stmt)
+		}
+		if !strings.Contains(view, part) {
+			t.Errorf("the feed view lacks %q:\n%s", part, view)
+		}
+	}
+	if !strings.HasPrefix(stmt, norm("INSERT INTO "+st.db+".fence_candidates (source, piece_lease, window_start, lo, hi)")) {
+		t.Errorf("the backfill's column list: %s", stmt)
+	}
+}
