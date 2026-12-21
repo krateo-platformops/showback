@@ -38,6 +38,10 @@ func TestStatements(t *testing.T) {
 		return ""
 	}
 
+	if r := find("showback_rated\n"); !strings.Contains(r, "showback_records AS r FINAL") || !strings.Contains(r, "showback_fence") {
+		t.Errorf("showback_rated must read the deduplicated rated table joined to the fence factors: %s", r)
+	}
+
 	// Dedup-aware rollups: both daily rollup MVs must be refreshable full
 	// recomputes over the deduplicated (FINAL) rated table, excluding
 	// unrated (dead-letter) rows. An insert-time incremental MV would
@@ -47,8 +51,9 @@ func TestStatements(t *testing.T) {
 		if !strings.Contains(s, "REFRESH EVERY") {
 			t.Errorf("%s must be a refreshable materialized view", strings.TrimSpace(mv))
 		}
-		if !strings.Contains(s, "showback_records FINAL") {
-			t.Errorf("%s must read the deduplicated source (FINAL)", strings.TrimSpace(mv))
+		// showback_rated is the deduplicated (FINAL) rated table with the lease-epoch fence applied; the rollups must not bypass it.
+		if !strings.Contains(s, "showback_rated") || strings.Contains(s, "showback_records FINAL") {
+			t.Errorf("%s must read the deduplicated, fenced source (showback_rated)", strings.TrimSpace(mv))
 		}
 		if !strings.Contains(s, "rated = 1") {
 			t.Errorf("%s must exclude unrated rows", strings.TrimSpace(mv))

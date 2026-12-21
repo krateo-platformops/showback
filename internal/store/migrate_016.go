@@ -48,7 +48,7 @@ func (s *Store) refreshStaleRatingView(ctx context.Context) error {
 	want, _ := zeroTenantsLiteral(s.zeroTenants)
 	// ClickHouse prints the stored query with spaces after commas; the names have none.
 	// A view from before the class-aware lookup (migration 017) has no price_key, one from before pieces (019) no piece_start.
-	if m := ratingList.FindStringSubmatch(q); m != nil && strings.ReplaceAll(m[1], " ", "") == want && strings.Contains(q, "price_key") && strings.Contains(q, "piece_start") {
+	if m := ratingList.FindStringSubmatch(q); m != nil && strings.ReplaceAll(m[1], " ", "") == want && strings.Contains(q, "price_key") && strings.Contains(q, "piece_start") && strings.Contains(q, "piece_epoch") && strings.Contains(q, "piece_lease_at") {
 		return nil
 	}
 	sel, err := s.ratingSelect()

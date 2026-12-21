@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // Migration 015: raw retention.
@@ -59,7 +60,8 @@ func (s *Store) dropStaleRollupViews(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		if m := viewRetention.FindStringSubmatch(q); m != nil && m[1] == strconv.Itoa(s.rawMonths) {
+		// A rollup that still reads showback_records directly (before the lease-epoch fence, migration 023) is recreated too, to read showback_rated.
+		if m := viewRetention.FindStringSubmatch(q); m != nil && m[1] == strconv.Itoa(s.rawMonths) && strings.Contains(q, "showback_rated") {
 			continue
 		}
 		if err := s.conn.Exec(ctx, fmt.Sprintf("DROP VIEW IF EXISTS %s.%s", s.db, v)); err != nil {

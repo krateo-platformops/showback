@@ -283,5 +283,12 @@ func TestGrants_Lifecycle(t *testing.T) {
 		}
 		exec(t, admin, "TRUNCATE TABLE "+db+".usage_observed") // exercise counts the unattributed rows it creates itself
 		exercise(t, app)
+		// The lease-epoch fence (023) as the application user too: pieces of two tenures in one window go through the insert-time candidates
+		// feed and are read through showback_rated, with no privilege beyond grants.sql.
+		pieceIn(t, app, "ns/meter", 1780000000, "c1", "fo", 1, 0, 3*time.Minute, ep(4))
+		pieceIn(t, app, "ns/meter", 1780000000, "c1", "fn", 1, 2*time.Minute, 5*time.Minute, ep(5))
+		if got := scalar(t, app, "SELECT toString(round(sum(quantity), 6)) FROM "+db+".showback_rated WHERE tenant = 'acme' AND metric = 'compute.cpu'"); got != "1" {
+			t.Errorf("the fenced window sums to %s, want 1 (0.4 + 0.6)", got)
+		}
 	})
 }

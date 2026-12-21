@@ -13,4 +13,6 @@ package store
 
 // ttlTables are the tables that carry the raw retention TTL. rawTables (the two that carry the usage columns) is not extended:
 // migrations 017 and 019 add usage columns to it.
-func ttlTables() []string { return append(append([]string{}, rawTables...), "usage_observed") }
+func ttlTables() []string {
+	return append(append([]string{}, rawTables...), "usage_observed", "fence_candidates")
+}
