@@ -29,3 +29,22 @@ func (s *Store) migratePieceEpoch(ctx context.Context) error {
 	}
 	return nil
 }
+
+// backfillFenceCandidates puts the (source, Lease, window) keys of every usage row that carries a tenure into fence_candidates, with the lowest and
+// highest order they have. fence_candidates is an AggregatingMergeTree of min/max, so this is idempotent and safe beside the insert-time feed. Without
+// it, a usage_records restored from a backup would leave the fence silently off for the restored windows (showback_fence reads usage_records only for
+// the keys fence_candidates lists). It reads three columns of the epoch rows, once per start.
+func (s *Store) backfillFenceCandidates(ctx context.Context) error {
+	err := s.conn.Exec(ctx, fmt.Sprintf(`
+		INSERT INTO %[1]s.fence_candidates (source, piece_lease, window_start, lo, hi)
+		SELECT source, piece_lease, window_start,
+		       min(toUInt64(piece_lease_at) * 4294967296 + assumeNotNull(piece_epoch)),
+		       max(toUInt64(piece_lease_at) * 4294967296 + assumeNotNull(piece_epoch))
+		  FROM %[1]s.usage_records
+		 WHERE piece_epoch IS NOT NULL AND piece_lease != ''
+		 GROUP BY source, piece_lease, window_start`, s.db))
+	if err != nil {
+		return fmt.Errorf("023: backfilling fence_candidates: %w", err)
+	}
+	return nil
+}

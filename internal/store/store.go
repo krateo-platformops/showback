@@ -226,6 +226,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return &redactedError{msg: fmt.Sprintf("applying ddl: %s\n%s", s.redact(err.Error()), s.redact(stmt)), err: err}
 		}
 	}
+	// The fence reads usage_records only for the windows fence_candidates names; rows that never passed through its insert-time feed (restored by
+	// ATTACH or from a backup, a partition copied in, rows written before the view existed) are put there now. Re-running changes nothing.
+	if err := s.backfillFenceCandidates(ctx); err != nil {
+		return err
+	}
 	if err := s.applyRawTTL(ctx); err != nil {
 		return err
 	}
