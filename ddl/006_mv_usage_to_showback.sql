@@ -62,5 +62,8 @@ SELECT
     blueprint_version,
     class,
     piece_start,
-    piece_end
+    piece_end,
+    piece_epoch,
+    piece_lease,
+    piece_lease_at
 FROM {{database}}.usage_records

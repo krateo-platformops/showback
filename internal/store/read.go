@@ -103,11 +103,23 @@ func (s *Store) CompositionItems(ctx context.Context, tenant, compositionID stri
 		`SELECT blueprint, metric, class, unit, currency,
 		        multiIf(rated = 1, 'priced', rating_status = 'showback_only', 'showback_only', 'unpriced') AS status,
 		        sum(quantity) AS quantity, sum(ifNull(cost, 0)) AS cost
-		   FROM %s.showback_records FINAL
-		  WHERE tenant = ? AND composition_id = ? AND window_start >= toDateTime64(?, 3, 'UTC') AND window_start < toDateTime64(?, 3, 'UTC')
+		   FROM
+		   (
+		       -- The rated rows with the lease-epoch fence applied (the same as showback_rated, ddl/005c), the factors read for this tenant and
+		       -- these windows only so the filter reaches usage_records.
+		       SELECT r.blueprint AS blueprint, r.metric AS metric, r.class AS class, r.unit AS unit, r.currency AS currency, r.rated AS rated,
+		              r.rating_status AS rating_status,
+		              r.quantity * ff AS quantity, if(r.rated = 1, r.quantity * ff * r.unit_price, r.cost) AS cost
+		         FROM (SELECT *, if(ifNull(f_id, '') = '', toFloat64(1), ifNull(f_factor, toFloat64(1))) AS ff
+		                 FROM %[1]s.showback_records AS r FINAL
+		                 LEFT JOIN (SELECT record_id AS f_id, factor AS f_factor FROM %[1]s.showback_fence
+		                             WHERE tenant = ? AND window_start >= toDateTime64(?, 3, 'UTC') AND window_start < toDateTime64(?, 3, 'UTC')) AS f
+		                        ON r.record_id = f.f_id
+		                WHERE r.tenant = ? AND r.composition_id = ? AND r.window_start >= toDateTime64(?, 3, 'UTC') AND r.window_start < toDateTime64(?, 3, 'UTC')) AS r
+		   )
 		  GROUP BY blueprint, metric, class, unit, currency, status
 		  ORDER BY metric, class, status`, s.db),
-		tenant, compositionID, from.UTC().Format(sumTime), to.UTC().Format(sumTime))
+		tenant, from.UTC().Format(sumTime), to.UTC().Format(sumTime), tenant, compositionID, from.UTC().Format(sumTime), to.UTC().Format(sumTime))
 	if err != nil {
 		return nil, err
 	}

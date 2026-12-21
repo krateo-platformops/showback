@@ -31,6 +31,12 @@ import (
 	"github.com/krateo-platformops/showback/internal/store"
 )
 
+// The fence report looks back this far and runs this often (it limits the report only: the fence itself has no horizon).
+const (
+	fenceLookback = 72 * time.Hour
+	fenceEvery    = 5 * time.Minute
+)
+
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
@@ -236,6 +242,24 @@ func main() {
 		}
 		go derive.Run(ctx, st, dc)
 	}
+	// Lease-epoch fencing of billing is applied when rated rows are read (showback_fence and showback_rated, ddl/005b-c): nothing is stored
+	// and nothing here changes a row. This loop only reports, every few minutes, a window whose pieces overlap inside ONE epoch, which must not
+	// happen and is never trimmed or summed in silence (marker showback.fence.same_epoch_overlap).
+	go func() {
+		for {
+			now := time.Now().UTC()
+			if r, err := st.FenceReport(ctx, now.Add(-fenceLookback), now.Add(time.Hour)); err != nil {
+				log.Warn("fence report failed", slog.Any("err", err))
+			} else if r.SameEpochOverlap > 0 || r.Trimmed > 0 {
+				log.Info("fence: pieces overlapped by a newer lease epoch are rated for what no newer piece covers", slog.Int("windows", r.Windows), slog.Int("trimmed", r.Trimmed), slog.Int("sameEpochOverlaps", r.SameEpochOverlap))
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(fenceEvery):
+			}
+		}
+	}()
 	// The hourly rollup of the one-minute samples (idempotent: it re-rolls the last two hours each pass, so a late minute is folded in).
 	if st.SamplesEnabled() {
 		go func() {
