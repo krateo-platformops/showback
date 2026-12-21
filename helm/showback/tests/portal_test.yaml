@@ -1,4 +1,5 @@
 suite: Cost showback portal page set
+values: [../ci/render-values.yaml]
 release: {name: t, namespace: krateo-system}
 templates:
   - templates/portal/page-platform.yaml

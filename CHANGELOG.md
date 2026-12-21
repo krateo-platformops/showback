@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed (BREAKING: `clickhouse.address` has no default)
+
+- **Before you upgrade:** `clickhouse.address` (string, `host:port`) is now required. The chart used to default it to `clickhouse.observability.svc:9000`, a host this chart does not install; the render is now refused, naming the key, when it is unset or empty (`values.schema.json` and the template both say so). To keep today's behaviour set `clickhouse.address=clickhouse.observability.svc:9000`; for any other ClickHouse, its own `host:port`. Anything that renders the chart with defaults (a gate, a test) supplies it: the chart ships `helm/showback/ci/render-values.yaml` for that, and the CI steps, the portal render helpers and the unit tests use it.
+
 ### Fixed (start on the estate of the previous release, as the application user)
 
 - 0.13.0 to 0.13.2 crash-loop when they upgrade an existing estate with the privileges krateo-observability 0.1.110 gives `showback_app`: migration 019 (`usage_observed`'s sorting key, `MODIFY ORDER BY`) needs `ALTER ORDER BY`, and the in-place swap of the rating view's query (016) needs `ALTER VIEW MODIFY QUERY`; both were refused with "Not enough privileges". CI missed it because the grants test only started on an empty database and on two old snapshots, and the end-to-end jobs run as a user that can do anything. `TestGrants_Lifecycle` now also upgrades the estate that 0.12.9 leaves (its `ddl/` as tagged, `testdata/release-0.12.9`) as `showback_app` with exactly `hack/clickhouse/grants.sql`, and `prove-grants.sh` runs a planted control: with the statement of 0.1.110 (`grants.0.1.110.sql`) that upgrade must be refused on `ALTER ORDER BY`. Every release that changes the schema adds the snapshot of the release before it.

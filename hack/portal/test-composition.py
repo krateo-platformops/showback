@@ -41,7 +41,7 @@ try:
         "no tenantView": ["--set", "portal.enabled=true", "--set", "compositionShowback.enabled=true", "--set", "portal.composition.enabled=true"],
         "no compositionShowback": ["--set", "tenantView.enabled=true", "--set", "portal.enabled=true", "--set", "portal.composition.enabled=true"],
     }.items():
-        r = L.run("helm", "template", "t", os.path.join(tmp, "chart"), "-n", "krateo-system", *L.KYVERNO, *args, check=False)
+        r = L.run("helm", "template", "t", os.path.join(tmp, "chart"), "-n", "krateo-system", "--set", "clickhouse.address=clickhouse.example.test:9000", *L.KYVERNO, *args, check=False)
         gates[name] = r.returncode != 0
 finally:
     shutil.rmtree(tmp)

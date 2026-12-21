@@ -1,4 +1,5 @@
 suite: reads across tenants (the signed-in admin's JWT)
+values: [../ci/render-values.yaml]
 release: {name: t, namespace: krateo-system}
 templates:
   - templates/deployment.yaml

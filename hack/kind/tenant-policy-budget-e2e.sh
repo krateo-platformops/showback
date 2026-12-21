@@ -57,7 +57,7 @@ budget_errors() { bglog | grep -c 'cost budget' || true; }
 
 render() {  # render CHART_DIR OUT [extra helm args]: the ClusterRoles Kyverno aggregates and every GeneratingPolicy of the chart
   local c=$1 out=$2; shift 2
-  helm template t "$c" -n krateo-system --api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy \
+  helm template t "$c" -n krateo-system --set clickhouse.address=clickhouse.krateo-system.svc:9000 --api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy \
     --api-versions policies.kyverno.io/v1/MutatingPolicy --set tenantView.enabled=true --set portal.enabled=true --set compositionShowback.enabled=true \
     --set compositionShowback.charges.policies.enabled=true --set portal.composition.enabled=true "$@" \
     | python3 -I -c '

@@ -1,0 +1,23 @@
+# clickhouse.address has no default: unset is refused and names the key; a value passes through unchanged.
+suite: clickhouse.address is required
+release: {name: t, namespace: krateo-system}
+templates: [templates/deployment.yaml]
+tests:
+  - it: refuses the chart's own defaults, naming the key (there is no default host)
+    asserts:
+      - failedTemplate: {errorPattern: "clickhouse"}
+  - it: refuses an empty address, naming the key
+    set: {clickhouse.address: ""}
+    asserts:
+      - failedTemplate: {errorPattern: "clickhouse.address"}
+  - it: refuses a render that sets no clickhouse block at all
+    set: {clickhouse: null}
+    asserts:
+      - failedTemplate: {errorPattern: "clickhouse"}
+  - it: passes the address through to the pod, as is
+    values: [../ci/render-values.yaml]
+    set: {clickhouse.address: "ch.example.test:9440"}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: CLICKHOUSE_ADDR, value: "ch.example.test:9440"}

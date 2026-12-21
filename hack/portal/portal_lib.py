@@ -35,7 +35,7 @@ def render(tmp, *extra):
             p = os.path.join(c, f)
             text = open(p).read()
             open(p, "w").write(text.replace("CHART_VERSION", "0.0.0"))
-    out = run("helm", "template", "t", c, "-n", "krateo-system", *KYVERNO, *extra).stdout
+    out = run("helm", "template", "t", c, "-n", "krateo-system", "--set", "clickhouse.address=clickhouse.example.test:9000", *KYVERNO, *extra).stdout
     return [d for d in yaml.safe_load_all(out) if d]
 
 

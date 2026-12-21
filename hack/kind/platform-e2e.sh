@@ -187,7 +187,7 @@ expect "$(k -n tenant-dave get rolebinding showback-page-reader -o jsonpath='{.s
 k label ns plain-ns krateo.io/tenant=true krateo.io/tenant-user=pat >/dev/null
 waitFor 90 sh -c "[ \"\$(kubectl -n plain-ns get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n plain-ns get rolebinding showback-page-reader" && pass "a namespace labelled later gets the page" || fail "plain-ns: $(page_count plain-ns)"
 # The objects are what the static path renders: same object bodies (labels and annotations that Kyverno adds are not compared).
-helm template t "$S/showback" -n $NS --api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy \
+helm template t "$S/showback" -n $NS --set clickhouse.address=clickhouse.$NS.svc:9000 --api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy \
   --set tenantView.enabled=true --set portal.enabled=true --set 'portal.tenant.namespaces={alice}' --set portal.tenant.users.alice=alice -s templates/portal/page-tenant.yaml >"$S/static.yaml"
 same=0; diffs=0
 while read -r o; do

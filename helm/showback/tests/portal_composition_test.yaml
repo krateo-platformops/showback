@@ -1,4 +1,5 @@
 suite: composition-level portal pages
+values: [../ci/render-values.yaml]
 release: {name: t, namespace: krateo-system}
 templates:
   - templates/portal/costs-platform.yaml

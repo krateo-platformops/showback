@@ -161,7 +161,7 @@
         "address": {
           "type": "string",
           "minLength": 1,
-          "description": "ClickHouse native-protocol address (host:port)."
+          "description": "ClickHouse native-protocol address (host:port), for example clickhouse.<namespace>.svc:9000. Required, no default."
         },
         "database": {
           "type": "string",

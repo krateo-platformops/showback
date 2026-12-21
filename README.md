@@ -565,8 +565,8 @@ Helm chart in `chart/showback` (values validated by
 `values.schema.json`):
 
 ```sh
-helm install showback chart/showback \
-  --set clickhouse.address=clickhouse.observability.svc:9000
+helm install showback helm/showback \
+  --set clickhouse.address=<clickhouse-host>:9000
 ```
 
 ## Configuration

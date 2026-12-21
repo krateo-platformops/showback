@@ -1,4 +1,5 @@
 suite: optional platform pieces
+values: [../ci/render-values.yaml]
 release: {name: t, namespace: krateo-system}
 templates: [templates/*.yaml]
 tests:
