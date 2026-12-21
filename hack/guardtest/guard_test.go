@@ -39,7 +39,7 @@ func render(t *testing.T, extra ...string) policy {
 		b, _ := os.ReadFile(filepath.Join(chart, f))
 		os.WriteFile(filepath.Join(chart, f), []byte(strings.ReplaceAll(string(b), "CHART_VERSION", "0.0.0")), 0o644)
 	}
-	args := append([]string{"template", "t", chart, "-n", "krateo-system", "--api-versions", "policies.kyverno.io/v1/GeneratingPolicy",
+	args := append([]string{"template", "t", chart, "-f", filepath.Join(chart, "ci", "render-values.yaml"), "-n", "krateo-system", "--api-versions", "policies.kyverno.io/v1/GeneratingPolicy",
 		"--api-versions", "policies.kyverno.io/v1/ValidatingPolicy", "--set", "tenantView.enabled=true", "-s", "templates/tenant-view-guard-policy.yaml"}, extra...)
 	out, err := exec.Command("helm", args...).CombinedOutput()
 	if err != nil {
