@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,43 @@ func applySnapshotAs(t *testing.T, st *Store, dir, user, pass string) {
 		}
 		if err := st.conn.Exec(ctx, sql); err != nil {
 			t.Fatalf("legacy %s: %v", f, err)
+		}
+	}
+}
+
+// applyReleaseSnapshotAs creates the schema a released binary leaves on a fresh install: testdata/<dir> is that release's ddl/ directory as
+// tagged (git show <tag>:ddl/...), rendered with the same tokens the binary renders them with (the raw retention in months, no zero-price
+// tenants, the dictionary source credentials). The estate it makes is what an upgrade starts from.
+func applyReleaseSnapshotAs(t *testing.T, st *Store, dir, user, pass string, rawMonths int) {
+	t.Helper()
+	ctx := context.Background()
+	if err := st.conn.Exec(ctx, "CREATE DATABASE "+st.db); err != nil {
+		t.Fatal(err)
+	}
+	zero, err := zeroTenantsLiteral(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := ""
+	if user != "" {
+		auth = " USER '" + chQuote(user) + "' PASSWORD '" + chQuote(pass) + "'"
+	}
+	files, _ := filepath.Glob("testdata/" + dir + "/*.sql")
+	sort.Strings(files)
+	if len(files) == 0 {
+		t.Fatalf("no snapshot in testdata/%s", dir)
+	}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sql := strings.ReplaceAll(string(raw), "{{database}}", st.db)
+		sql = strings.ReplaceAll(sql, "{{raw_months}}", strconv.Itoa(rawMonths))
+		sql = strings.ReplaceAll(sql, "{{zero_price_tenants}}", zero)
+		sql = strings.ReplaceAll(sql, "{{source_auth}}", auth)
+		if err := st.conn.Exec(ctx, sql); err != nil {
+			t.Fatalf("release snapshot %s: %v", f, err)
 		}
 	}
 }

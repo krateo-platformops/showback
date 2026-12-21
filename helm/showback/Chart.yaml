@@ -24,6 +24,10 @@ annotations:
   # 1.8.194: the month Select's defaultValue (its own apiRef) no longer freezes the page, and a Table column can group thousands (numberFormat).
   # 1.8.221: the RangePicker can name the query parameters it writes (queryParamFrom / queryParamTo), so the Utilization pages offer a custom from/to.
   # hack/portal/test-portal.py validates every widget of the page set against the CRDs of exactly this version. The installer refuses a pin below it.
+  # 0.1.111: krateo-observability gives showback_app ALTER MODIFY ORDER BY and ALTER VIEW MODIFY QUERY on showback.* (hack/clickhouse/grants.sql, generated from its values.yaml
+  # at the pin in hack/clickhouse/grants-source/SOURCE; a CI step keeps this floor equal to the chart release pinned there).
+  krateo.io/requires-krateo-observability: ">= 0.1.111"
+  krateo.io/requires-krateo-observability-reason: "loud start failure: below 0.1.111 showback_app lacks ALTER ORDER BY and ALTER VIEW MODIFY QUERY on showback.*, so migrations 019 (usage_observed sorting key) and 016 (rating view swapped in place) are refused with 'Not enough privileges' and the new pod crash-loops; the old pod keeps serving"
   krateo.io/requires-frontend: ">= 1.8.221"
   krateo.io/requires-frontend-reason: "loud runtime failure: below 1.8.194 a URL-bound Select whose defaultValue comes from its own apiRef re-keys its own read, unmounts and remounts in a loop, and the page stays on its loading skeleton; below 1.8.221 the RangePicker of the Utilization pages ignores queryParamFrom / queryParamTo and writes epoch seconds"
   krateo.io/requires-frontend-crd: ">= 1.8.221"

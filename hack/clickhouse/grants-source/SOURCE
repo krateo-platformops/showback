@@ -1,0 +1,11 @@
+# Where the showback_app grants come from: krateo-observability's values.yaml, pinned by release tag, commit and the file's git blob sha.
+# hack/clickhouse/grants.sql is GENERATED from the statement at this pin (check-observability-grants.py write); the lifecycle test proves it
+# minimal-sufficient (prove-grants.sh). The check fetches the file at the commit, computes its git blob sha and compares it with `blob` (a moved tag, a
+# hand-edited pin or a changed file is a red run), then requires grants.sql to be exactly that statement.
+repo: krateo-platformops/observability
+path: charts/krateo-observability/values.yaml
+key: clickstack.clickhouse.cluster.spec.settings.extraUsersConfig.users.showback_app.grants[0].query
+tag: 3.1.187
+chart: krateo-observability 0.1.111
+commit: 5e3b33b9a39507b575422071257b8b05c953bcc0
+blob: 432aa5370d95581f4c6c84dde459ef4b3cb0c3bb
