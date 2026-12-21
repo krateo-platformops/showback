@@ -178,6 +178,20 @@ auth:
 
 The other read endpoints (`GET /v1/showback`, `GET /v1/pricelists`) are unchanged.
 
+### Why a request was refused
+
+Every refusal (a `401` or a `403`, on a write, on `GET /v1/usage/sum`, on a read across tenants) is logged at warning level with one structured field,
+`reason`, a value of this fixed set, so that an operator can tell a client that sends no token from one whose token expired without seeing the token.
+The status code and the response body do not change and do not name it. The log line also carries the request path (and, on the write and
+`usage/sum` refusals that already did, the writer's user name and the source or metric). It never carries the token, the subject, an e-mail address, a
+claim or a group name of a signed-in user.
+
+`401`: `no_token`, `token_rejected` (the cluster's TokenReview did not authenticate it for the audience), `jwt_not_configured` (a read across tenants,
+with `auth.jwt` or `auth.adminGroups` unset), `malformed_token`, `alg_not_allowed`, `key_set_unavailable`, `unknown_key`, `bad_signature`,
+`wrong_issuer`, `wrong_audience`, `no_expiry`, `expired`, `not_yet_valid`.
+`403`: `not_admin_group` (a person in none of the admin groups), `not_a_person` (the `principal` claim is not the required one), `delegated` (an `act`
+claim: someone acts on the subject's behalf), `not_admin_writer`, `not_reader`, `metric_not_readable`, `source_not_permitted`.
+
 ### Write authorization
 
 Every write needs `Authorization: Bearer <token>`, a ServiceAccount token issued for the
