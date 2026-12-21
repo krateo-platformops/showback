@@ -253,36 +253,19 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-      - name: Pinned observability release (hack/clickhouse/grants-source/SOURCE)
-        id: obsref
-        run: |
-          set -euo pipefail
-          pin() { sed -n "s/^$1: //p" hack/clickhouse/grants-source/SOURCE; }
-          for k in tag commit blob; do
-            [ -n "$(pin $k)" ] && [ "$(pin $k)" != TODO ] || { echo "::error::hack/clickhouse/grants-source/SOURCE has no $k yet: pin the krateo-observability release that carries the grants"; exit 1; }
-          done
-          echo "tag=$(pin tag)" >> "$GITHUB_OUTPUT"; echo "commit=$(pin commit)" >> "$GITHUB_OUTPUT"; echo "blob=$(pin blob)" >> "$GITHUB_OUTPUT"
-      # Public. Only the values.yaml of the pinned chart is read.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: krateo-platformops/observability
-          ref: ${{ steps.obsref.outputs.tag }}
-          path: observability
-          persist-credentials: false
       - name: krateo-observability grants showback_app exactly what showback needs
-        # The tag must still point at the pinned commit and the file's blob must be the pinned one (a moved tag or a hand-edited pin is a red run); then the
-        # statement showback_app gets there must equal hack/clickhouse/grants.sql, the list the lifecycle test proves minimal-sufficient on an UPGRADE of the previous
-        # release's estate. The planted control compares the pinned chart with what 0.1.110 granted (a fixture) and must report a mismatch.
+        # hack/clickhouse/grants.sql is generated from the statement krateo-observability gives showback_app at the pin in hack/clickhouse/grants-source/SOURCE (tag,
+        # commit, the values.yaml blob). The check fetches the file at the pinned commit (anonymous, public), requires its git blob sha to be the pinned one (a moved tag or a
+        # hand-edited pin is a red run), requires ALTER ORDER BY and ALTER VIEW MODIFY QUERY on showback.*, and requires grants.sql to be that statement, privilege for
+        # privilege. The planted control compares the pinned statement with what 0.1.110 granted (a fixture) and must report a mismatch.
         run: |
           set -euo pipefail
           python -m pip install --quiet pyyaml
-          cd observability
-          [ "$(git rev-parse HEAD)" = "${{ steps.obsref.outputs.commit }}" ] || { echo "::error::tag ${{ steps.obsref.outputs.tag }} is not commit ${{ steps.obsref.outputs.commit }}"; exit 1; }
-          [ "$(git rev-parse HEAD:charts/krateo-observability/values.yaml)" = "${{ steps.obsref.outputs.blob }}" ] || { echo "::error::values.yaml at the tag is not the pinned blob"; exit 1; }
-          cd ..
-          V=observability/charts/krateo-observability/values.yaml
-          python -I hack/clickhouse/check-observability-grants.py "$V"
-          python -I hack/clickhouse/check-observability-grants.py "$V" --against hack/clickhouse/grants.0.1.110.sql --expect-mismatch
+          python -I hack/clickhouse/check-observability-grants.py check
+          python -I hack/clickhouse/check-observability-grants.py check --against hack/clickhouse/grants.0.1.110.sql --expect-mismatch
+          want=">= $(sed -n 's/^chart: krateo-observability //p' hack/clickhouse/grants-source/SOURCE)"
+          have=$(sed -n 's/^  krateo.io\/requires-krateo-observability: "\(.*\)"$/\1/p' helm/showback/Chart.yaml)
+          [ "$have" = "$want" ] || { echo "::error::Chart.yaml floor '$have' is not '$want' (the chart release hack/clickhouse/grants-source/SOURCE pins)"; exit 1; }
       - name: ClickHouse without a default user, then prove the grants
         run: |
           set -euo pipefail

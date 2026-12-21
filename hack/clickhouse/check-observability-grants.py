@@ -1,17 +1,67 @@
 #!/usr/bin/env python3
-"""Prove that krateo-observability gives showback_app exactly the privileges showback needs.
+"""Showback's ClickHouse grants come from krateo-observability, pinned in hack/clickhouse/grants-source/SOURCE (tag, commit, blob).
 
-  usage: check-observability-grants.py <observability values.yaml> [--against FILE] [--expect-mismatch]
+  check-observability-grants.py check [--against FILE] [--expect-mismatch] [--values FILE]
+      fetch charts/krateo-observability/values.yaml AT THE PINNED COMMIT through the anonymous GitHub raw endpoint, compute its git blob sha and require it to equal
+      `blob` (a mismatch fails), read the statement at `key`, require ALTER ORDER BY (ALTER MODIFY ORDER BY) and ALTER VIEW MODIFY QUERY on showback.*, and
+      require it to equal hack/clickhouse/grants.sql (or FILE), privilege for privilege. --expect-mismatch inverts the comparison (the planted control: the statement
+      0.1.110 granted must NOT equal the pinned one). --values reads a local file instead of fetching (offline tests; the blob is then not checked).
+  check-observability-grants.py write
+      write hack/clickhouse/grants.sql from the statement at the pin, so it is generated, not copied by hand.
 
-Reads the `showback_app` user's grants statement from the chart's values.yaml (the checkout of the tag pinned in hack/clickhouse/observability-ref) and compares it, as a
-set of (scope, privilege), with hack/clickhouse/grants.sql (or FILE): the statement the lifecycle test proves minimal-sufficient. Equal: exit 0. With --expect-mismatch the
-exit status is inverted, which is how CI runs the planted control (the 0.1.110 statement must NOT equal the pinned source).
+Run it with `python -I`; it needs PyYAML.
 """
+import hashlib
+import os
 import re
 import sys
-import os
+import urllib.request
 
 import yaml
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SOURCE = os.path.join(HERE, "grants-source", "SOURCE")
+GRANTS = os.path.join(HERE, "grants.sql")
+# ClickHouse prints ALTER MODIFY ORDER BY as ALTER ORDER BY: one privilege, two spellings.
+ALIASES = {"ALTER MODIFY ORDER BY": "ALTER ORDER BY"}
+REQUIRED = [("showback.*", "ALTER ORDER BY"), ("showback.*", "ALTER VIEW MODIFY QUERY")]
+
+
+def pin():
+    out = {}
+    for line in open(SOURCE):
+        if line.startswith("#") or ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        out[k.strip()] = v.strip()
+    for k in ("repo", "path", "key", "tag", "commit", "blob"):
+        if not out.get(k) or out[k] == "TODO":
+            sys.exit("%s has no %s: pin the krateo-observability release that carries the grants" % (SOURCE, k))
+    return out
+
+
+def fetch(p):
+    url = "https://raw.githubusercontent.com/%s/%s/%s" % (p["repo"], p["commit"], p["path"])
+    with urllib.request.urlopen(url, timeout=60) as r:  # anonymous, public
+        data = r.read()
+    sha = hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    if sha != p["blob"]:
+        sys.exit("%s at commit %s has git blob %s, not the pinned %s: the pin or the file changed" % (p["path"], p["commit"], sha, p["blob"]))
+    return data
+
+
+def at_key(doc, key):
+    node = doc
+    for part in key.split("."):
+        m = re.fullmatch(r"([^\[\]]+)(?:\[(\d+)\])?", part)
+        node = node[m.group(1)]
+        if m.group(2) is not None:
+            node = node[int(m.group(2))]
+    return node
+
+
+def statement(values_text, key):
+    return str(at_key(yaml.safe_load(values_text), key)).strip()
 
 
 def privileges(stmt):
@@ -23,7 +73,7 @@ def privileges(stmt):
         m = re.match(r"^(.*?) ON (\S+)$", tok)
         if m:
             pending.append(m.group(1).strip())
-            out.update((m.group(2), p) for p in pending)
+            out.update((m.group(2), ALIASES.get(p, p)) for p in pending)
             pending = []
         else:
             pending.append(tok)
@@ -32,48 +82,54 @@ def privileges(stmt):
     return out
 
 
-def find(node, key):
-    if isinstance(node, dict):
-        for k, v in node.items():
-            if k == key:
-                return v
-            r = find(v, key)
-            if r is not None:
-                return r
-    elif isinstance(node, list):
-        for v in node:
-            r = find(v, key)
-            if r is not None:
-                return r
-    return None
+def read_grants(path):
+    return " ".join(l for l in open(path).read().splitlines() if not l.startswith("--"))
 
 
-def main(argv):
-    args = [a for a in argv[1:] if not a.startswith("--")]
-    expect_mismatch = "--expect-mismatch" in argv
-    against = argv[argv.index("--against") + 1] if "--against" in argv else None
-    if against:
-        args = [a for a in args if a != against]
-    values = yaml.safe_load(open(args[0]))
-    user = find(values, "showback_app")
-    if not user or not user.get("grants"):
-        sys.exit("no showback_app grants in %s" % args[0])
-    if len(user["grants"]) != 1:
-        sys.exit("users.d reads only the first grants item; showback_app has %d" % len(user["grants"]))
-    source = privileges(user["grants"][0]["query"])
-    here = os.path.dirname(os.path.abspath(__file__))
-    mine_file = against or os.path.join(here, "grants.sql")
-    mine = privileges(" ".join(l for l in open(mine_file).read().splitlines() if not l.startswith("--")))
+def source_statement(argv):
+    p = pin()
+    if "--values" in argv:
+        text = open(argv[argv.index("--values") + 1]).read()
+    else:
+        text = fetch(p).decode()
+    return p, statement(text, p["key"])
+
+
+def check(argv):
+    p, stmt = source_statement(argv)
+    source = privileges(stmt)
+    for scope, priv in REQUIRED:
+        if (scope, priv) not in source:
+            print("the pinned statement lacks %s ON %s" % (priv, scope))
+            return 1
+    against = argv[argv.index("--against") + 1] if "--against" in argv else GRANTS
+    mine = privileges(read_grants(against))
     missing, extra = sorted(mine - source), sorted(source - mine)
-    for s, p in missing:
-        print("observability does NOT grant: %s ON %s" % (p, s))
-    for s, p in extra:
-        print("observability grants more than showback needs: %s ON %s" % (p, s))
+    for s, q in missing:
+        print("observability does NOT grant: %s ON %s" % (q, s))
+    for s, q in extra:
+        print("observability grants more than %s lists: %s ON %s" % (os.path.relpath(against), q, s))
     equal = not missing and not extra
     if equal:
-        print("showback_app grants equal %s (%d privileges)" % (os.path.relpath(mine_file), len(mine)))
-    return 0 if equal != expect_mismatch else 1
+        print("showback_app at %s (%s) equals %s (%d privileges)" % (p["tag"], p["commit"][:12], os.path.relpath(against), len(mine)))
+    return 0 if equal != ("--expect-mismatch" in argv) else 1
+
+
+def write(argv):
+    p, stmt = source_statement(argv)
+    with open(GRANTS, "w") as f:
+        f.write("-- GENERATED by hack/clickhouse/check-observability-grants.py write from krateo-observability %s (commit %s), key\n" % (p["tag"], p["commit"][:12]))
+        f.write("-- %s\n-- of %s. Do not edit by hand: move the pin in hack/clickhouse/grants-source/SOURCE and regenerate.\n" % (p["key"], p["path"]))
+        f.write("-- The privileges showback needs and no others, ONE statement (users.d reads only the first grants item): scoped to showback's database, except SYSTEM RELOAD\n")
+        f.write("-- DICTIONARY, which ClickHouse only grants globally. hack/clickhouse/prove-grants.sh proves it minimal-sufficient: the lifecycle test, which also upgrades the\n")
+        f.write("-- estate the previous release leaves, passes with the full list and fails with any single privilege removed.\n")
+        f.write(stmt + "\n")
+    print("wrote %s from %s" % (os.path.relpath(GRANTS), p["tag"]))
+    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd not in ("check", "write"):
+        sys.exit(__doc__)
+    sys.exit({"check": check, "write": write}[cmd](sys.argv[2:]))

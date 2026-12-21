@@ -554,3 +554,96 @@ func TestMigrate023_AddsPieceEpochAndSwapsTheView(t *testing.T) {
 		t.Errorf("rated rows: %s (the old row is kept, read as no epoch; the new one carries its epoch)", got)
 	}
 }
+
+// A usage_records restored from a backup (or rows written before the insert-time feed existed) never passed through mv_usage_fence_candidates:
+// the fence would silently do nothing for them. The migration puts them in fence_candidates; running it again changes nothing.
+func TestMigrateBackfillsFenceCandidatesOfRestoredRows(t *testing.T) {
+	st, _, _ := fenceStore(t, "fence15")
+	ctx := context.Background()
+	exec(t, st, "DROP VIEW "+st.db+".mv_usage_fence_candidates") // the rows come in with no feed, as an ATTACH does
+	piece(t, st, "old", 1, 0, 3*time.Minute, ep(4))
+	piece(t, st, "new", 1, 2*time.Minute, 5*time.Minute, ep(5))
+	if got := scalar(t, st, fmt.Sprintf(`SELECT toString(count()) FROM %s.fence_candidates`, st.db)); got != "0" {
+		t.Fatalf("test setup: %s candidate rows without the feed", got)
+	}
+	if got := ratedRows(t, st); got != "new:0.6:6 old:0.6:6" {
+		t.Fatalf("test setup: the fence is already on without candidates: %s", got)
+	}
+	for i := 0; i < 2; i++ { // the second run proves it idempotent
+		if err := st.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := ratedRows(t, st); got != "new:0.6:6 old:0.4:4" {
+			t.Errorf("after migrate %d the restored window is not fenced: %s", i+1, got)
+		}
+	}
+	if got := scalar(t, st, fmt.Sprintf(`SELECT toString(count()) FROM (SELECT 1 FROM %s.fence_candidates GROUP BY source, piece_lease, window_start HAVING min(lo) < max(hi))`, st.db)); got != "1" {
+		t.Errorf("candidate keys with two orders: %s, want 1", got)
+	}
+}
+
+// Two Leases in ONE window, each with two tenures (the real double handover): each Lease's pieces are fenced among themselves and never by the
+// other Lease's. Fails when the Lease is dropped from the grouping of the fence (a single-order-per-Lease test cannot: the candidate filter alone
+// excludes those windows).
+func TestFenceTwoLeasesWithTwoOrdersEachInOneWindow(t *testing.T) {
+	st, _, _ := fenceStore(t, "fence16")
+	pieceIn(t, st, "ns/child-reader", 1780000000, "c1", "cr-old", 1, 0, 3*time.Minute, ep(4))
+	pieceIn(t, st, "ns/child-reader", 1780000000, "c1", "cr-new", 1, 2*time.Minute, 5*time.Minute, ep(5))
+	pieceIn(t, st, "ns/host-meter", 1780000000, "c1", "hm-old", 2, 0, 4*time.Minute, ep(1))
+	pieceIn(t, st, "ns/host-meter", 1780000000, "c1", "hm-new", 2, 3*time.Minute, 5*time.Minute, ep(2))
+	// child-reader: old keeps [0, 2m) = 1 x 2/5 = 0.4, new whole 0.6. host-meter: old keeps [0, 3m) = 2 x 3/5 = 1.2, new whole 2 x 2/5 = 0.8.
+	if got := ratedRows(t, st); got != "cr-new:0.6:6 cr-old:0.4:4 hm-new:0.8:8 hm-old:1.2:12" {
+		t.Errorf("rated: %s", got)
+	}
+}
+
+// A piece whose bounds are equal after the millisecond rounding of the stored columns has no length: it is never trimmed (and never divides by
+// zero), whatever is posted beside it. Fails without the guard on the span's length.
+func TestFenceNeverTrimsAZeroLengthSpan(t *testing.T) {
+	st, _, _ := fenceStore(t, "fence17")
+	ps, pe := w0.Add(time.Second), w0.Add(time.Second+400*time.Microsecond) // the same millisecond
+	z := UsageRecord{RecordID: "zero", Org: "o", Tenant: "acme", Blueprint: "web-app", ResourceID: "c1", Metric: "compute.cpu", Unit: "core", CompositionID: "c1",
+		Quantity: 0.01, WindowStart: w0, WindowEnd: w0.Add(5 * time.Minute), Source: "host-meter", PieceEpoch: ep(4), PieceLease: "ns/meter", PieceLeaseAt: 1780000000, PieceStart: &ps, PieceEnd: &pe}
+	if err := z.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertUsage(context.Background(), []UsageRecord{z}); err != nil {
+		t.Fatal(err)
+	}
+	piece(t, st, "wide", 1, 0, 5*time.Minute, ep(5)) // a higher tenure covering it
+	if got := ratedRows(t, st); got != "wide:1:10 zero:0.01:0.1" {
+		t.Errorf("rated: %s: the empty span must keep its stored quantity", got)
+	}
+}
+
+// The insert-time view and the backfill select the same rows by the same keys with the same min/max order: the backfill IS the view's SELECT
+// (one definition), and the view as ClickHouse stored it carries each part of it. A change to either that the other does not follow fails here.
+func TestFenceCandidatesBackfillAndFeedShareOneDefinition(t *testing.T) {
+	st, _, _ := fenceStore(t, "fence18")
+	stmt, err := backfillFenceCandidatesStatement(st.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, ok, err := st.createQuery(context.Background(), "mv_usage_fence_candidates")
+	if err != nil || !ok {
+		t.Fatalf("the feed view: %v %v", ok, err)
+	}
+	// ClickHouse stores its own formatting (parenthesised operands): compare without parentheses and blanks.
+	norm := strings.NewReplacer("(", "", ")", "", " ", "", "\n", "", "\t", "").Replace
+	stmt, view = norm(stmt), norm(view)
+	for _, part := range []string{
+		"piece_epoch IS NOT NULL", "piece_lease != ''", "GROUP BY source, piece_lease, window_start",
+		"min(toUInt64(piece_lease_at) * 4294967296 + assumeNotNull(piece_epoch))", "max(toUInt64(piece_lease_at) * 4294967296 + assumeNotNull(piece_epoch))",
+	} {
+		part = norm(part)
+		if !strings.Contains(stmt, part) {
+			t.Errorf("the backfill lacks %q:\n%s", part, stmt)
+		}
+		if !strings.Contains(view, part) {
+			t.Errorf("the feed view lacks %q:\n%s", part, view)
+		}
+	}
+	if !strings.HasPrefix(stmt, norm("INSERT INTO "+st.db+".fence_candidates (source, piece_lease, window_start, lo, hi)")) {
+		t.Errorf("the backfill's column list: %s", stmt)
+	}
+}
