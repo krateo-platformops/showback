@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/krateo-platformops/showback/internal/auth"
 	"github.com/krateo-platformops/showback/internal/store"
 )
 
@@ -36,7 +37,7 @@ func (h *handler) requireLedgerReader(w http.ResponseWriter, r *http.Request) bo
 		return false
 	}
 	if h.auth.Enforcing() && !h.auth.SourceAllowed(user, store.SourceLedgerReader) {
-		h.log.Warn("ledger write denied", slog.String("user", user), slog.String("path", r.URL.Path))
+		h.log.Warn("ledger write denied", slog.String("user", user), slog.String("path", r.URL.Path), reasonAttr(auth.ReasonSourceNotPermitted))
 		writeErr(w, http.StatusForbidden, fmt.Errorf("source %q is not permitted for %s", store.SourceLedgerReader, user))
 		return false
 	}
@@ -316,7 +317,7 @@ func (h *handler) ingestSamples(w http.ResponseWriter, r *http.Request) {
 	if h.auth.Enforcing() {
 		for i := range body.Rows {
 			if src := body.Rows[i].Source; !h.auth.SourceAllowed(user, src) {
-				h.log.Warn("sample write denied", slog.String("user", user), slog.String("source", src), slog.Int("row", i))
+				h.log.Warn("sample write denied", slog.String("user", user), slog.String("source", src), slog.Int("row", i), reasonAttr(auth.ReasonSourceNotPermitted))
 				writeErr(w, http.StatusForbidden, fmt.Errorf("source %q is not permitted for %s", src, user))
 				return
 			}

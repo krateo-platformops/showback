@@ -219,7 +219,7 @@ func (v *JWTVerifier) key(ctx context.Context, kid string) (*rsa.PublicKey, erro
 			if k, ok := v.keys[kid]; ok {
 				return k, nil // keep serving the last good set through an outage of the key endpoint
 			}
-			return nil, fmt.Errorf("%w: key set unavailable: %v", ErrInvalidJWT, err)
+			return nil, &refusal{ReasonKeySetUnavailable, ErrInvalidJWT, fmt.Sprintf("%s: key set unavailable: %v", ErrInvalidJWT, err)}
 		}
 		v.keys, v.fetched = keys, now
 	}
@@ -231,7 +231,7 @@ func (v *JWTVerifier) key(ctx context.Context, kid string) (*rsa.PublicKey, erro
 			return k, nil
 		}
 	}
-	return nil, fmt.Errorf("%w: unknown signing key", ErrInvalidJWT)
+	return nil, &refusal{ReasonUnknownKey, ErrInvalidJWT, ErrInvalidJWT.Error() + ": unknown signing key"}
 }
 
 func b64(s string) ([]byte, error) { return base64.RawURLEncoding.DecodeString(s) }
@@ -239,27 +239,29 @@ func b64(s string) ([]byte, error) { return base64.RawURLEncoding.DecodeString(s
 // Verify checks the signature, the algorithm, the issuer, the audience, the expiry and the not-before of a compact JWT, and returns its
 // subject and groups. Every refusal wraps ErrInvalidJWT.
 func (v *JWTVerifier) Verify(ctx context.Context, token string) (Claims, error) {
-	bad := func(why string) (Claims, error) { return Claims{}, fmt.Errorf("%w: %s", ErrInvalidJWT, why) }
+	bad := func(r Reason, why string) (Claims, error) {
+		return Claims{}, &refusal{r, ErrInvalidJWT, ErrInvalidJWT.Error() + ": " + why}
+	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
-		return bad("not a compact JWT")
+		return bad(ReasonMalformed, "not a compact JWT")
 	}
 	hb, err1 := b64(parts[0])
 	pb, err2 := b64(parts[1])
 	sig, err3 := b64(parts[2])
 	if err1 != nil || err2 != nil || err3 != nil {
-		return bad("not base64url")
+		return bad(ReasonMalformed, "not base64url")
 	}
 	var h struct {
 		Alg string `json:"alg"`
 		Kid string `json:"kid"`
 	}
 	if json.Unmarshal(hb, &h) != nil {
-		return bad("unreadable header")
+		return bad(ReasonMalformed, "unreadable header")
 	}
 	hash, ok := v.algs[h.Alg] // "none", HS* and anything not configured are refused here
 	if !ok {
-		return bad("algorithm not allowed")
+		return bad(ReasonAlgNotAllowed, "algorithm not allowed")
 	}
 	key, err := v.key(ctx, h.Kid)
 	if err != nil {
@@ -268,28 +270,28 @@ func (v *JWTVerifier) Verify(ctx context.Context, token string) (Claims, error) 
 	hh := hash.New()
 	hh.Write([]byte(parts[0] + "." + parts[1]))
 	if rsa.VerifyPKCS1v15(key, hash, hh.Sum(nil), sig) != nil {
-		return bad("bad signature")
+		return bad(ReasonBadSignature, "bad signature")
 	}
 	var c map[string]any
 	if json.Unmarshal(pb, &c) != nil {
-		return bad("unreadable claims")
+		return bad(ReasonMalformed, "unreadable claims")
 	}
 	if iss, _ := c["iss"].(string); iss != v.cfg.Issuer {
-		return bad("wrong issuer")
+		return bad(ReasonWrongIssuer, "wrong issuer")
 	}
 	if v.cfg.Audience != "" && !audContains(c["aud"], v.cfg.Audience) {
-		return bad("wrong audience")
+		return bad(ReasonWrongAudience, "wrong audience")
 	}
 	now := v.cfg.Now()
 	exp, ok := c["exp"].(float64)
 	if !ok {
-		return bad("no expiry")
+		return bad(ReasonNoExpiry, "no expiry")
 	}
 	if now.After(time.Unix(int64(exp), 0).Add(v.cfg.Leeway)) {
-		return bad("expired")
+		return bad(ReasonExpired, "expired")
 	}
 	if nbf, ok := c["nbf"].(float64); ok && now.Add(v.cfg.Leeway).Before(time.Unix(int64(nbf), 0)) {
-		return bad("not yet valid")
+		return bad(ReasonNotYetValid, "not yet valid")
 	}
 	sub, _ := c["sub"].(string)
 	principal, _ := c["principal"].(string)
@@ -349,7 +351,7 @@ func (a *Authenticator) AdminJWTConfigured() bool {
 // valid but none of its groups is an admin group.
 func (a *Authenticator) VerifyAdmin(ctx context.Context, token string) (string, error) {
 	if !a.AdminJWTConfigured() {
-		return "", fmt.Errorf("%w: no JWT verification is configured", ErrInvalidJWT)
+		return "", &refusal{ReasonNotConfigured, ErrInvalidJWT, ErrInvalidJWT.Error() + ": no JWT verification is configured"}
 	}
 	c, err := a.jwt.Verify(ctx, token)
 	if err != nil {
@@ -357,13 +359,16 @@ func (a *Authenticator) VerifyAdmin(ctx context.Context, token string) (string, 
 	}
 	// A read across tenants is for a person acting for themselves: not a service or an agent (principal), and not anyone acting on a user's
 	// behalf (act), whatever groups the token carries.
-	if c.Delegated || (a.jwt.cfg.RequirePrincipal != "" && c.Principal != a.jwt.cfg.RequirePrincipal) {
-		return c.Subject, ErrForbidden
+	if c.Delegated {
+		return c.Subject, &refusal{ReasonDelegated, ErrForbidden, ErrForbidden.Error()}
+	}
+	if a.jwt.cfg.RequirePrincipal != "" && c.Principal != a.jwt.cfg.RequirePrincipal {
+		return c.Subject, &refusal{ReasonNotAPerson, ErrForbidden, ErrForbidden.Error()}
 	}
 	for _, g := range c.Groups {
 		if _, ok := a.adminGroups[g]; ok {
 			return c.Subject, nil
 		}
 	}
-	return c.Subject, ErrForbidden
+	return c.Subject, &refusal{ReasonNotAdminGroup, ErrForbidden, ErrForbidden.Error()}
 }
