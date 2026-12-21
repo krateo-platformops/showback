@@ -1,0 +1,4 @@
+# Values the release gates and the CI steps render this chart with. `clickhouse.address` has no default (the chart refuses to render
+# without it), so every render that is not a real install supplies it here. A stand-in host: nothing resolves it.
+clickhouse:
+  address: clickhouse.example.test:9000

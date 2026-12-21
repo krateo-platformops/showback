@@ -10,7 +10,7 @@ EXPECT = {"showback-unattributed": "Low", "showback-feed-stale": "Medium"}
 
 
 def render(chart, *extra):
-    out = subprocess.run(["helm", "template", "showback", chart, "-n", "krateo-system", *extra],
+    out = subprocess.run(["helm", "template", "showback", chart, "-n", "krateo-system", "--set", "clickhouse.address=clickhouse.example.test:9000", *extra],
                          capture_output=True, text=True, check=True).stdout
     return [d for d in yaml.safe_load_all(out) if d and d.get("kind") == "Alert"
             and d["apiVersion"].startswith("observability.krateo.io/")]

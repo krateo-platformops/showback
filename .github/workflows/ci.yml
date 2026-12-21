@@ -75,22 +75,31 @@ jobs:
           git diff --quiet -- helm/showback/Chart.yaml && { echo "::error::Chart.yaml has no CHART_VERSION placeholder"; exit 1; } || true
           git diff --quiet -- helm/showback/values.yaml && { echo "::error::values.yaml image tag is not the CHART_VERSION placeholder"; exit 1; } || true
       - name: Lint chart
-        run: helm lint helm/showback
+        run: helm lint helm/showback -f helm/showback/ci/render-values.yaml
       - name: Template chart
-        run: helm template test helm/showback > /dev/null
+        run: helm template test helm/showback -f helm/showback/ci/render-values.yaml > /dev/null
+      - name: clickhouse.address has no default (schema, and the template when the schema is skipped)
+        run: |
+          set -euo pipefail
+          c=helm/showback
+          for flag in "" "--skip-schema-validation"; do
+            if out=$(helm template t $c $flag 2>&1); then echo "::error::rendered with no clickhouse.address ($flag)"; exit 1; fi
+            echo "$out" | grep -q 'address' || { echo "::error::the refusal does not name clickhouse.address ($flag): $out"; exit 1; }
+          done
+          helm template t $c --set clickhouse.address=ch.example.test:9000 | grep -A1 'name: CLICKHOUSE_ADDR' | grep -q 'value: "ch.example.test:9000"'
       - name: Auth rendering and refusals
         run: |
           set -euo pipefail
           c=helm/showback
-          out=$(helm template t $c -n krateo-system --set-json 'auth.writers=[{"user":"system:serviceaccount:krateo-system:c","sources":["s"]}]')
+          out=$(helm template t $c -f $c/ci/render-values.yaml -n krateo-system --set-json 'auth.writers=[{"user":"system:serviceaccount:krateo-system:c","sources":["s"]}]')
           echo "$out" | grep -q 'name: system:auth-delegator'
           echo "$out" | grep -A1 'name: AUTH_MODE' | grep -q 'value: "enforce"'
           echo "$out" | grep -A1 'name: AUTH_WRITERS' | grep -q 'system:serviceaccount:krateo-system:c'
-          if helm template t $c --set auth.mode=off | grep -q 'auth-delegator'; then echo "::error::auth-delegator bound with auth off"; exit 1; fi
+          if helm template t $c -f $c/ci/render-values.yaml --set auth.mode=off | grep -q 'auth-delegator'; then echo "::error::auth-delegator bound with auth off"; exit 1; fi
           for bad in 'auth.mode=warn' 'auth.audience=' 'auth.bogus=1'; do
-            if helm template t $c --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
+            if helm template t $c -f $c/ci/render-values.yaml --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
           done
-          if helm template t $c --set-json 'auth.writers=[{"user":"x","admn":true}]' >/dev/null 2>&1; then echo "::error::accepted a misspelt writer field"; exit 1; fi
+          if helm template t $c -f $c/ci/render-values.yaml --set-json 'auth.writers=[{"user":"x","admn":true}]' >/dev/null 2>&1; then echo "::error::accepted a misspelt writer field"; exit 1; fi
       - name: Chart unit tests (helm-unittest)
         run: |
           set -euo pipefail
@@ -124,10 +133,10 @@ jobs:
           c=helm/showback
           kv=(--api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy)
           # fail closed without Kyverno, never a silent skip
-          if helm template t $c --set tenantView.enabled=true >/dev/null 2>&1; then echo "::error::tenantView rendered without Kyverno"; exit 1; fi
-          helm template t $c "${kv[@]}" --set tenantView.enabled=true | grep -q 'kind: GeneratingPolicy'
+          if helm template t $c -f $c/ci/render-values.yaml --set tenantView.enabled=true >/dev/null 2>&1; then echo "::error::tenantView rendered without Kyverno"; exit 1; fi
+          helm template t $c -f $c/ci/render-values.yaml "${kv[@]}" --set tenantView.enabled=true | grep -q 'kind: GeneratingPolicy'
           # a loader Job is named after a hash of what it runs: same spec same name, any change a new name
-          job() { helm template t $c --set priceList.load.enabled=true --set priceList.load.configMapName=pl "$@" | grep -E '^  name: t-showback-pricelist-loader-'; }
+          job() { helm template t $c -f $c/ci/render-values.yaml --set priceList.load.enabled=true --set priceList.load.configMapName=pl "$@" | grep -E '^  name: t-showback-pricelist-loader-'; }
           [ "$(job)" = "$(job)" ] || { echo "::error::unstable Job name"; exit 1; }
           [ "$(job)" != "$(job --set-string priceList.load.revision=2)" ] || { echo "::error::revision did not rename the Job"; exit 1; }
           [ "$(job)" != "$(job --set priceList.load.image=x:1)" ] || { echo "::error::image did not rename the Job"; exit 1; }
@@ -136,11 +145,11 @@ jobs:
         run: |
           set -euo pipefail
           c=helm/showback
-          helm template t $c | grep -A1 'name: RAW_RETENTION_MONTHS' | grep -q 'value: "13"'
-          helm template t $c --set retention.rawMonths=6 | grep -A1 'name: RAW_RETENTION_MONTHS' | grep -q 'value: "6"'
-          helm template t $c --set retention.rawMonths=0 | grep -A1 'name: RAW_RETENTION_MONTHS' | grep -q 'value: "0"'
+          helm template t $c -f $c/ci/render-values.yaml | grep -A1 'name: RAW_RETENTION_MONTHS' | grep -q 'value: "13"'
+          helm template t $c -f $c/ci/render-values.yaml --set retention.rawMonths=6 | grep -A1 'name: RAW_RETENTION_MONTHS' | grep -q 'value: "6"'
+          helm template t $c -f $c/ci/render-values.yaml --set retention.rawMonths=0 | grep -A1 'name: RAW_RETENTION_MONTHS' | grep -q 'value: "0"'
           for bad in 'retention.rawMonths=-1' 'retention.rawMonths=1.5' 'retention.rawMonths=abc' 'retention.bogus=1'; do
-            if helm template t $c --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
+            if helm template t $c -f $c/ci/render-values.yaml --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
           done
       - name: Composition showback rendering and refusals
         run: |
@@ -148,30 +157,30 @@ jobs:
           c=helm/showback
           kv=(--api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy --api-versions policies.kyverno.io/v1/MutatingPolicy)
           # off by default: not one CRD, no controller switch
-          if helm template t $c | grep -qE 'showback.krateo.io|CONTROLLERS_ENABLED'; then echo "::error::composition showback rendered by default"; exit 1; fi
-          out=$(helm template t $c -n krateo-system --set compositionShowback.enabled=true --set compositionShowback.charges.policies.enabled=true "${kv[@]}")
+          if helm template t $c -f $c/ci/render-values.yaml | grep -qE 'showback.krateo.io|CONTROLLERS_ENABLED'; then echo "::error::composition showback rendered by default"; exit 1; fi
+          out=$(helm template t $c -f $c/ci/render-values.yaml -n krateo-system --set compositionShowback.enabled=true --set compositionShowback.charges.policies.enabled=true "${kv[@]}")
           [ "$(echo "$out" | grep -c '^kind: CustomResourceDefinition')" = 3 ]
           echo "$out" | grep -q 'name: showback-charge-admin-only'
           echo "$out" | grep -q 'name: showback-charge-created-by'
           echo "$out" | grep -q 'name: showback-tenant-charges'
           echo "$out" | grep -A1 'name: CONTROLLERS_ENABLED' | grep -q 'value: "true"'
           # the Charge policies fail closed without Kyverno
-          if helm template t $c --set compositionShowback.enabled=true --set compositionShowback.charges.policies.enabled=true >/dev/null 2>&1; then echo "::error::Charge policies rendered without Kyverno"; exit 1; fi
+          if helm template t $c -f $c/ci/render-values.yaml --set compositionShowback.enabled=true --set compositionShowback.charges.policies.enabled=true >/dev/null 2>&1; then echo "::error::Charge policies rendered without Kyverno"; exit 1; fi
           for bad in 'compositionShowback.bogus=1' 'compositionShowback.resync=soon' 'compositionShowback.admin.groups={*}' 'compositionShowback.admin.groups={system:authenticated}'; do
-            if helm template t $c --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
+            if helm template t $c -f $c/ci/render-values.yaml --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
           done
           # the composition-level portal pages: off by default (byte-identical render with the portal on), refused without what they read
           base=(--set tenantView.enabled=true --set portal.enabled=true --set compositionShowback.enabled=true "${kv[@]}")
-          helm template t $c -n krateo-system "${base[@]}" > "$RUNNER_TEMP/pages-off.yaml"
+          helm template t $c -f $c/ci/render-values.yaml -n krateo-system "${base[@]}" > "$RUNNER_TEMP/pages-off.yaml"
           if grep -qE 'showback-tenant-costs|page-showback-admin' "$RUNNER_TEMP/pages-off.yaml"; then echo "::error::the composition pages rendered by default"; exit 1; fi
-          out=$(helm template t $c -n krateo-system "${base[@]}" --set portal.composition.enabled=true)
+          out=$(helm template t $c -f $c/ci/render-values.yaml -n krateo-system "${base[@]}" --set portal.composition.enabled=true)
           grep -q 'name: showback-tenant-costs' <<<"$out"
           grep -q 'name: page-showback-admin' <<<"$out"
           grep -q 'showback-tenant-composition' <<<"$out"
           for bad in 'portal.composition.bogus=1' 'portal.composition.aiCredit.defaultPlan=trial' 'portal.composition.credit.configMap.namespace=Bad_NS' 'portal.composition.nav.tenant.path=Costs'; do
-            if helm template t $c -n krateo-system "${base[@]}" --set portal.composition.enabled=true --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
+            if helm template t $c -f $c/ci/render-values.yaml -n krateo-system "${base[@]}" --set portal.composition.enabled=true --set "$bad" >/dev/null 2>&1; then echo "::error::accepted $bad"; exit 1; fi
           done
-          if helm template t $c "${kv[@]}" --set tenantView.enabled=true --set portal.enabled=true --set portal.composition.enabled=true >/dev/null 2>&1; then echo "::error::composition pages rendered without compositionShowback"; exit 1; fi
+          if helm template t $c -f $c/ci/render-values.yaml "${kv[@]}" --set tenantView.enabled=true --set portal.enabled=true --set portal.composition.enabled=true >/dev/null 2>&1; then echo "::error::composition pages rendered without compositionShowback"; exit 1; fi
 
   # The release pipeline's smoke test, run on every PR without pushing, so it is proven
   # before any tag rather than for the first time on a release.

@@ -45,7 +45,7 @@ spec:
               protocol: TCP
           env:
             - name: CLICKHOUSE_ADDR
-              value: {{ .Values.clickhouse.address | quote }}
+              value: {{ required "clickhouse.address is required: the native-protocol address (host:port) of the ClickHouse showback uses, for example clickhouse.<namespace>.svc:9000. The chart has no default" .Values.clickhouse.address | quote }}
             - name: CLICKHOUSE_DATABASE
               value: {{ .Values.clickhouse.database | quote }}
             - name: CLICKHOUSE_USERNAME

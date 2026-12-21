@@ -20,8 +20,9 @@ service:
   port: 8080
 
 clickhouse:
-  # ClickHouse native-protocol address (host:port).
-  address: clickhouse.observability.svc:9000
+  # ClickHouse native-protocol address (host:port), for example clickhouse.<namespace>.svc:9000. REQUIRED, no default: the chart
+  # refuses to render without it, because the host of the ClickHouse that serves the platform is the installation's, not the chart's.
+  # address: <host>:9000
   # Database created/migrated at startup (when migrate is true).
   database: showback
   username: default

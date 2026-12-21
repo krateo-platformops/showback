@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed (BREAKING: `clickhouse.address` has no default)
+
+- **Before you upgrade:** `clickhouse.address` (string, `host:port`) is now required. The chart used to default it to `clickhouse.observability.svc:9000`, a host this chart does not install; the render is now refused, naming the key, when it is unset or empty (`values.schema.json` and the template both say so). To keep today's behaviour set `clickhouse.address=clickhouse.observability.svc:9000`; for any other ClickHouse, its own `host:port`. Anything that renders the chart with defaults (a gate, a test) supplies it: the chart ships `helm/showback/ci/render-values.yaml` for that, and the CI steps, the portal render helpers and the unit tests use it.
+
 ### Changed (the grants proof also runs with the usage samples on)
 
 - `TestGrants_Lifecycle` now also starts showback as the application user with exactly `hack/clickhouse/grants.sql` and `SAMPLES_RETENTION_DAYS=30`, twice (a first start, and the upgrade of the estate release 0.12.9 leaves), and then does everything the samples do: creates the sample tables and sets their retention TTL, writes samples and re-posts one (`POST /v1/samples`), reads them back as `GET /v1/utilization` does (per minute, per composition, and over the hourly rollup), runs the hourly rollup (idempotent), changes the retention, switches it off and on again, and checks that no sample reached the billing tables or the rating views. `prove-grants.sh` requires both of these parts to have run and passed (a skipped part is a failure), and still removes each privilege in turn. Result: no privilege was missing; the documented grants are what the samples need, and no privilege is needed by the samples alone.
