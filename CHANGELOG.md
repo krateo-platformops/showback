@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed (the grants proof also runs with the usage samples on)
+
+- `TestGrants_Lifecycle` now also starts showback as the application user with exactly `hack/clickhouse/grants.sql` and `SAMPLES_RETENTION_DAYS=30`, twice (a first start, and the upgrade of the estate release 0.12.9 leaves), and then does everything the samples do: creates the sample tables and sets their retention TTL, writes samples and re-posts one (`POST /v1/samples`), reads them back as `GET /v1/utilization` does (per minute, per composition, and over the hourly rollup), runs the hourly rollup (idempotent), changes the retention, switches it off and on again, and checks that no sample reached the billing tables or the rating views. `prove-grants.sh` requires both of these parts to have run and passed (a skipped part is a failure), and still removes each privilege in turn. Result: no privilege was missing; the documented grants are what the samples need, and no privilege is needed by the samples alone.
+- The README listed the grants without `ALTER MODIFY ORDER BY` and `ALTER VIEW MODIFY QUERY`, which `hack/clickhouse/grants.sql` has had since the upgrade proof; it now lists exactly the statement of `grants.sql`, and says what the samples need.
+
 ### Fixed (start on the estate of the previous release, as the application user)
 
 - 0.13.0 to 0.13.2 crash-loop when they upgrade an existing estate with the privileges krateo-observability 0.1.110 gives `showback_app`: migration 019 (`usage_observed`'s sorting key, `MODIFY ORDER BY`) needs `ALTER ORDER BY`, and the in-place swap of the rating view's query (016) needs `ALTER VIEW MODIFY QUERY`; both were refused with "Not enough privileges". CI missed it because the grants test only started on an empty database and on two old snapshots, and the end-to-end jobs run as a user that can do anything. `TestGrants_Lifecycle` now also upgrades the estate that 0.12.9 leaves (its `ddl/` as tagged, `testdata/release-0.12.9`) as `showback_app` with exactly `hack/clickhouse/grants.sql`, and `prove-grants.sh` runs a planted control: with the statement of 0.1.110 (`grants.0.1.110.sql`) that upgrade must be refused on `ALTER ORDER BY`. Every release that changes the schema adds the snapshot of the release before it.

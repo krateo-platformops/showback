@@ -535,7 +535,7 @@ change the first `ON` clause). `SYSTEM RELOAD DICTIONARY` is the one exception: 
 grants it globally, not on a database:
 
 ```sql
-GRANT CREATE DATABASE, CREATE TABLE, CREATE DICTIONARY, DROP TABLE, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, ALTER MODIFY TTL, ALTER ADD COLUMN, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*
+GRANT CREATE DATABASE, CREATE TABLE, CREATE DICTIONARY, DROP TABLE, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, ALTER MODIFY TTL, ALTER ADD COLUMN, ALTER MODIFY ORDER BY, ALTER VIEW MODIFY QUERY, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*
 ```
 
 What each is for: `CREATE DATABASE/TABLE/DICTIONARY` (the start-up migration, including the
@@ -546,9 +546,13 @@ periods, the rename copy), `SELECT` (reads, the rating chain, the dictionary's s
 (rating), `OPTIMIZE` (`POST /v1/admin/rerate`), `ALTER MODIFY TTL` (the start-up migration sets or
 removes the raw retention TTL: see Retention), `ALTER ADD COLUMN` (the start-up migration adds the composition columns to an existing
 estate), `SYSTEM RELOAD DICTIONARY` (after a price upsert),
-`SYSTEM VIEWS` (the rollup refresh in re-rating). `hack/clickhouse/grants.sql` is the same
+`ALTER MODIFY ORDER BY` (the start-up migration that changes the sorting key of `usage_observed`), `ALTER VIEW MODIFY QUERY` (the in-place swap of
+the rating view's query), `SYSTEM VIEWS` (the rollup refresh in re-rating). The one-minute usage samples (`SAMPLES_RETENTION_DAYS` above 0) need nothing
+more: their tables are created with `CREATE TABLE`, written and read with `INSERT` and `SELECT` (the hourly rollup is an `INSERT ... SELECT`), and their
+retention is set, changed and removed with `ALTER MODIFY TTL`. `hack/clickhouse/grants.sql` is the same
 statement, and `hack/clickhouse/prove-grants.sh` (CI job `grants`) proves it: against a ClickHouse
-with no `default` user the whole lifecycle passes with these privileges, and fails with any one
+with no `default` user the whole lifecycle passes with these privileges, with the usage samples off and on (a first start and the upgrade of the
+previous release's estate, writing and reading samples, rolling them up, changing and switching off their retention), and fails with any one
 of them removed (`CREATE VIEW` and `DROP VIEW` were in the first list and the proof showed them
 unneeded, so they are not granted).
 
