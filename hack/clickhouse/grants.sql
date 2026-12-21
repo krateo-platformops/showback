@@ -1,7 +1,12 @@
 -- The privileges showback's ClickHouse user needs, and no others: ONE statement (users.d reads only
 -- the first grants item). Scoped to showback's database, except SYSTEM RELOAD DICTIONARY, which
 -- ClickHouse only grants globally (it cannot be given on a database).
+-- This is what showback needs to start on an estate left by the previous release, as the one application user (the lifecycle test upgrades
+-- the estate of 0.12.9 with it): ALTER ORDER BY (migration 019 rebuilds usage_observed's sorting key), ALTER VIEW MODIFY QUERY (the rating
+-- view's query is swapped in place, migration 016), ALTER ADD COLUMN (new columns on the raw tables, 017/019/023), ALTER MODIFY TTL (raw
+-- retention, 015/020/021), CREATE TABLE (tables, views and the sample tables), SELECT/INSERT/OPTIMIZE (the service), dictGet and SYSTEM
+-- RELOAD DICTIONARY (the price dictionary). hack/clickhouse/check-observability-grants.py proves krateo-observability grants exactly this.
 -- Proven minimal-sufficient by hack/clickhouse/prove-grants.sh: the full list passes the whole
 -- lifecycle test against a ClickHouse without a `default` user, and removing any single privilege
 -- makes it fail.
-GRANT CREATE DATABASE, CREATE TABLE, CREATE DICTIONARY, DROP TABLE, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, ALTER MODIFY TTL, ALTER ADD COLUMN, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*
+GRANT CREATE DATABASE, CREATE TABLE, CREATE DICTIONARY, DROP TABLE, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, ALTER MODIFY TTL, ALTER ADD COLUMN, ALTER ORDER BY, ALTER VIEW MODIFY QUERY, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*

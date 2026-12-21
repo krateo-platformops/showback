@@ -12,14 +12,18 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 : "${CH_CONTAINER:?}" "${ADMIN_PASSWORD:?}" "${APP_PASSWORD:?}"
 CH() { docker exec -e P="$ADMIN_PASSWORD" "$CH_CONTAINER" sh -c 'clickhouse-client --user admin --password "$P" -q "$0"' "$1"; }
-# The statement is "GRANT <db privileges> ON showback.*, <global privileges> ON *.*".
-stmt=$(grep -v '^--' hack/clickhouse/grants.sql | tr '\n' ' ' | sed -E 's/^[[:space:]]*GRANT[[:space:]]+//; s/[[:space:]]*$//')
-dbpart=${stmt%% ON showback.*,*}; globpart=${stmt#*ON showback.*, }; globpart=${globpart% ON \*.\*}
-IFS=',' read -ra dbp <<<"$dbpart"; IFS=',' read -ra glp <<<"$globpart"
+# The statement is "GRANT <db privileges> ON showback.*, <global privileges> ON *.*". parse_privs FILE sets privs=(db:... global:...).
 trim() { local x=$1; x=${x#"${x%%[![:space:]]*}"}; x=${x%"${x##*[![:space:]]}"}; printf '%s' "$x"; }
-privs=(); for x in "${dbp[@]}"; do privs+=("db:$(trim "$x")"); done; for x in "${glp[@]}"; do privs+=("global:$(trim "$x")"); done
+parse_privs() {
+  local stmt dbpart globpart x
+  stmt=$(grep -v '^--' "$1" | tr '\n' ' ' | sed -E 's/^[[:space:]]*GRANT[[:space:]]+//; s/[[:space:]]*$//')
+  dbpart=${stmt%% ON showback.*,*}; globpart=${stmt#*ON showback.*, }; globpart=${globpart% ON \*.\*}
+  IFS=',' read -ra dbp <<<"$dbpart"; IFS=',' read -ra glp <<<"$globpart"
+  privs=(); for x in "${dbp[@]}"; do privs+=("db:$(trim "$x")"); done; for x in "${glp[@]}"; do privs+=("global:$(trim "$x")"); done
+}
+parse_privs hack/clickhouse/grants.sql
 echo "privileges (${#privs[@]}): ${privs[*]}"
-export SHOWBACK_TEST_CLICKHOUSE=127.0.0.1:9000 SHOWBACK_TEST_APP_USER=showback_app SHOWBACK_TEST_APP_PASSWORD="$APP_PASSWORD" \
+export SHOWBACK_TEST_CLICKHOUSE="${SHOWBACK_TEST_CLICKHOUSE:-127.0.0.1:9000}" SHOWBACK_TEST_APP_USER=showback_app SHOWBACK_TEST_APP_PASSWORD="$APP_PASSWORD" \
   SHOWBACK_TEST_ADMIN_USER=admin SHOWBACK_TEST_ADMIN_PASSWORD="$ADMIN_PASSWORD"
 run() { # run NAME PRIV...: the lifecycle test as showback_app holding exactly PRIV...; returns go test's status
   local name=$1; shift
@@ -39,6 +43,12 @@ run() { # run NAME PRIV...: the lifecycle test as showback_app holding exactly P
 }
 TMPOUT=$(mktemp); trap 'rm -f "$TMPOUT"' EXIT
 FAILS=0
+# PLANTED CONTROL: the statement krateo-observability 0.1.110 gives showback_app (hack/clickhouse/grants.0.1.110.sql) must be REFUSED by the upgrade of the estate
+# of the previous release, at the migration that needs ALTER ORDER BY. If this passes, the lifecycle no longer upgrades an estate and proves nothing about migrations.
+full=("${privs[@]}"); parse_privs hack/clickhouse/grants.0.1.110.sql; old=("${privs[@]}"); privs=("${full[@]}")
+if run "0.1.110 grants" "${old[@]}"; then echo "FAIL  planted control: the lifecycle PASSES with the grants production has today"; FAILS=$((FAILS+1))
+elif grep -q 'ALTER ORDER BY' "$TMPOUT"; then echo "PASS  planted control: with the grants of 0.1.110 the upgrade of the 0.12.9 estate is refused (ALTER ORDER BY)"
+else echo "FAIL  planted control: the lifecycle failed with the grants of 0.1.110, but not on ALTER ORDER BY"; sed 's/^/      /' "$TMPOUT" | tail -20; FAILS=$((FAILS+1)); fi
 # The statement users.d gets must itself be accepted: ClickHouse refuses to start otherwise.
 if run full "${privs[@]}"; then echo "PASS  full grants: the lifecycle passes with no default user"
 else echo "FAIL  full grants: the lifecycle fails"; sed 's/^/      /' "$TMPOUT" | tail -40

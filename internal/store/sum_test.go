@@ -257,4 +257,31 @@ func TestGrants_Lifecycle(t *testing.T) {
 		}
 		exercise(t, app)
 	})
+
+	// The estate the PREVIOUS RELEASE left, in place, upgraded by the new binary as the one application user: every migration since then
+	// (the observed-pieces rebuild with MODIFY ORDER BY, the in-place swap of the rating view, new columns, the sample tables, raw TTL)
+	// runs with only the privileges of grants.sql. A fresh install and the older snapshots above do not reach them.
+	t.Run("estate of release 0.12.9", func(t *testing.T) {
+		dropDB()
+		applyReleaseSnapshotAs(t, admin, "release-0.12.9", adminU, adminP, 13)
+		exec(t, admin, fmt.Sprintf(`INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source) VALUES
+			('rel1','o','legacy','compute','r1','cpu',1,'u','2026-01-10 10:00:00','2026-01-10 11:00:00',{},'adapter')`, db))
+		exec(t, admin, fmt.Sprintf(`INSERT INTO %s.usage_observed (feed, tenant, metric, window_start, window_end, quantity, unit, source) VALUES
+			('external','legacy','repo.count','2026-01-10 10:00:00','2026-01-10 11:00:00',1,'repo','ledger-reader')`, db))
+		app := openAs(t, db, appU, appP)
+		if err := app.Migrate(ctx); err != nil {
+			t.Fatalf("migrate the estate of 0.12.9 as the application user: %v", err)
+		}
+		if err := app.Migrate(ctx); err != nil {
+			t.Fatalf("migrate it again: %v", err)
+		}
+		if n := scalar(t, admin, "SELECT count() FROM "+db+".usage_records FINAL WHERE tenant = 'legacy'"); n != "1" {
+			t.Errorf("the old usage row did not survive: %s", n)
+		}
+		if n := scalar(t, admin, "SELECT count() FROM "+db+".usage_observed WHERE tenant = 'legacy'"); n != "1" {
+			t.Errorf("the old observed row did not survive: %s", n)
+		}
+		exec(t, admin, "TRUNCATE TABLE "+db+".usage_observed") // exercise counts the unattributed rows it creates itself
+		exercise(t, app)
+	})
 }

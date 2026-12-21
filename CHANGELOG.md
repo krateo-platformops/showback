@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed (start on the estate of the previous release, as the application user)
+
+- 0.13.0 to 0.13.2 crash-loop when they upgrade an existing estate with the privileges krateo-observability 0.1.110 gives `showback_app`: migration 019 (`usage_observed`'s sorting key, `MODIFY ORDER BY`) needs `ALTER ORDER BY`, and the in-place swap of the rating view's query (016) needs `ALTER VIEW MODIFY QUERY`; both were refused with "Not enough privileges". CI missed it because the grants test only started on an empty database and on two old snapshots, and the end-to-end jobs run as a user that can do anything. `TestGrants_Lifecycle` now also upgrades the estate that 0.12.9 leaves (its `ddl/` as tagged, `testdata/release-0.12.9`) as `showback_app` with exactly `hack/clickhouse/grants.sql`, and `prove-grants.sh` runs a planted control: with the statement of 0.1.110 (`grants.0.1.110.sql`) that upgrade must be refused on `ALTER ORDER BY`. Every release that changes the schema adds the snapshot of the release before it.
+- `hack/clickhouse/grants.sql` now lists `ALTER ORDER BY` and `ALTER VIEW MODIFY QUERY` on `showback.*` (the privileges of every migration of 0.13.x: `ALTER ORDER BY` 019, `ALTER VIEW MODIFY QUERY` 016, `ALTER ADD COLUMN` 017/019, `ALTER MODIFY TTL` 015/020/021, `CREATE TABLE` for tables, views and the sample tables). `check-observability-grants.py` compares the statement the pinned krateo-observability chart (`hack/clickhouse/grants-source/SOURCE`: tag, commit, blob) gives `showback_app` with it, set for set. The chart's `krateo.io/requires-krateo-observability` floor is added when the release that carries both privileges is known.
+
 ### Added (one-minute utilization samples, off by default)
 
 - A non-billable one-minute series beside the five-minute windows. `usage_samples_1m` (migration 021) holds what a feed saw in a minute, per tenant and per composition, `usage_samples_1h` (022) its hourly rollup (minutes seen, mean, peak, newest), kept without a limit; the raw minutes are kept `samples.retentionDays` (30). Nothing rates a sample: the rating view reads `usage_records` only, so a window is still priced once per window. `POST /v1/samples` takes the rows (writer source authorized per row, a bad row refuses the batch, a re-post replaces the minute); `GET /v1/capabilities` answers `usageSamples`.

@@ -1,0 +1,10 @@
+# Where the showback_app grants come from: krateo-observability's values.yaml, at a release tag, pinned by tag, commit and the file's git blob sha.
+# hack/clickhouse/grants.sql (what showback needs, proven minimal-sufficient by prove-grants.sh) must equal the statement at this pin: CI checks out
+# the tag, requires HEAD == commit and the blob of the path == blob, then compares the statement set for set (check-observability-grants.py).
+# TODO: tag, commit and blob are not set until the observability release that carries ALTER ORDER BY and ALTER VIEW MODIFY QUERY exists.
+repo: krateo-platformops/observability
+path: charts/krateo-observability/values.yaml
+key: showback_app.grants[0].query
+tag: TODO
+commit: TODO
+blob: TODO
