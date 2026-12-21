@@ -60,6 +60,7 @@ func (h *handler) crossTenantRead(w http.ResponseWriter, r *http.Request) bool {
 	token, ok := bearerToken(r)
 	if !ok {
 		w.Header().Set("WWW-Authenticate", "Bearer")
+		h.refused(r, http.StatusUnauthorized, auth.ReasonNoToken)
 		writeErr(w, http.StatusUnauthorized, errors.New("a read across tenants needs the signed-in admin's token (an Authorization Bearer header); to read without one, name exactly one tenant with tenant=NAME"))
 		return false
 	}
@@ -68,11 +69,11 @@ func (h *handler) crossTenantRead(w http.ResponseWriter, r *http.Request) bool {
 	case err == nil:
 		return true
 	case errors.Is(err, auth.ErrForbidden):
-		// Nothing derived from the token is logged (not even the subject): the path and the verdict are enough to audit.
-		h.log.Warn("cross-tenant read denied: not an admin", slog.String("path", r.URL.Path))
+		// Nothing derived from the token is logged (not even the subject): the path and the reason are enough to audit.
+		h.log.Warn("cross-tenant read denied: not an admin", slog.String("path", r.URL.Path), reasonAttr(auth.ReasonOf(err)))
 		writeErr(w, http.StatusForbidden, errors.New("a read across tenants is for platform admins"))
 	default:
-		h.log.Warn("cross-tenant read: token refused", slog.String("path", r.URL.Path))
+		h.log.Warn("cross-tenant read: token refused", slog.String("path", r.URL.Path), reasonAttr(auth.ReasonOf(err)))
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		writeErr(w, http.StatusUnauthorized, errors.New("invalid token"))
 	}

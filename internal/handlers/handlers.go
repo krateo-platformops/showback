@@ -156,7 +156,7 @@ func (h *handler) ingestUsage(w http.ResponseWriter, r *http.Request) {
 		for i := range records {
 			src := records[i].EffectiveSource()
 			if !h.auth.SourceAllowed(user, src) {
-				h.log.Warn("usage write denied", slog.String("user", user), slog.String("source", src), slog.Int("record", i))
+				h.log.Warn("usage write denied", slog.String("user", user), slog.String("source", src), slog.Int("record", i), reasonAttr(auth.ReasonSourceNotPermitted))
 				msg := fmt.Sprintf("source %q is not permitted for %s", src, user)
 				if records[i].Source == "" {
 					msg = fmt.Sprintf("source %q (the default of a record without source) is not permitted for %s", src, user)
@@ -369,6 +369,14 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// refused logs one refusal (a 401 or a 403) with its reason: the path, the status and one value of the fixed set auth.Reasons. Nothing taken from
+// the request but the path is in it: no token, no user, no claim, no group.
+func (h *handler) refused(r *http.Request, status int, reason auth.Reason) {
+	h.log.Warn("request refused", slog.String("path", r.URL.Path), slog.Int("status", status), reasonAttr(reason))
+}
+
+func reasonAttr(reason auth.Reason) slog.Attr { return slog.String("reason", string(reason)) }
+
 func writeErr(w http.ResponseWriter, code int, err error) {
 	writeJSON(w, code, map[string]string{"error": err.Error()})
 }
@@ -388,6 +396,7 @@ func (h *handler) authenticate(w http.ResponseWriter, r *http.Request) (string, 
 	token, ok := bearerToken(r)
 	if !ok {
 		w.Header().Set("WWW-Authenticate", "Bearer")
+		h.refused(r, http.StatusUnauthorized, auth.ReasonNoToken)
 		writeErr(w, http.StatusUnauthorized, errors.New("authorization: Bearer <token> is required"))
 		return "", false
 	}
@@ -400,6 +409,7 @@ func (h *handler) authenticate(w http.ResponseWriter, r *http.Request) (string, 
 		writeErr(w, http.StatusServiceUnavailable, errors.New("token review unavailable"))
 	default:
 		w.Header().Set("WWW-Authenticate", "Bearer")
+		h.refused(r, http.StatusUnauthorized, auth.ReasonTokenRejected)
 		writeErr(w, http.StatusUnauthorized, errors.New("invalid token"))
 	}
 	return "", false
@@ -412,7 +422,7 @@ func (h *handler) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if h.auth.Enforcing() && !h.auth.IsAdmin(user) {
-		h.log.Warn("admin write denied", slog.String("user", user), slog.String("path", r.URL.Path))
+		h.log.Warn("admin write denied", slog.String("user", user), slog.String("path", r.URL.Path), reasonAttr(auth.ReasonNotAdminWriter))
 		writeErr(w, http.StatusForbidden, fmt.Errorf("%s is not an admin writer", user))
 		return false
 	}
@@ -506,7 +516,7 @@ func (h *handler) usageSum(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.auth.Enforcing() && !h.auth.IsReader(user) {
-		h.log.Warn("usage read denied", slog.String("user", user))
+		h.log.Warn("usage read denied", slog.String("user", user), reasonAttr(auth.ReasonNotReader))
 		writeErr(w, http.StatusForbidden, fmt.Errorf("%s is not a reader", user))
 		return
 	}
@@ -516,7 +526,7 @@ func (h *handler) usageSum(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.auth.Enforcing() && !h.auth.MetricReadable(user, p.Metric) {
-		h.log.Warn("usage read denied", slog.String("user", user), slog.String("metric", p.Metric))
+		h.log.Warn("usage read denied", slog.String("user", user), slog.String("metric", p.Metric), reasonAttr(auth.ReasonMetricNotReadable))
 		writeErr(w, http.StatusForbidden, fmt.Errorf("%s may not read metric %q", user, p.Metric))
 		return
 	}

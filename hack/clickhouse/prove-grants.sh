@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prove hack/clickhouse/grants.sql minimal-sufficient. Against a ClickHouse that has NO `default`
-# user (users-d.sh) the lifecycle test (internal/store TestGrants_Lifecycle) must
+# user (users-d.sh) the lifecycle test (internal/store TestGrants_Lifecycle, which includes starts with the usage samples ON) must
 #   - pass with the full list, and
 #   - fail when any single privilege of the list is removed.
 # The application user is created with SQL by `admin` (so privileges can be revoked and
@@ -39,6 +39,12 @@ run() { # run NAME PRIV...: the lifecycle test as showback_app holding exactly P
   local rc=$?
   # A skipped test is not a pass.
   if [ $rc = 0 ] && ! grep -q -- '--- PASS: TestGrants_Lifecycle' "$TMPOUT"; then rc=3; fi
+  # Nor is a skipped part: the two starts with the usage samples on must each have run and passed.
+  if [ $rc = 0 ]; then
+    for sub in first_start_with_samples_on estate_of_release_0.12.9_with_samples_on; do
+      grep -q -- "--- PASS: TestGrants_Lifecycle/$sub" "$TMPOUT" || rc=3
+    done
+  fi
   return $rc
 }
 TMPOUT=$(mktemp); trap 'rm -f "$TMPOUT"' EXIT
