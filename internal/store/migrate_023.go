@@ -3,6 +3,10 @@ package store
 import (
 	"context"
 	"fmt"
+	"io/fs"
+	"strings"
+
+	"github.com/krateo-platformops/showback/ddl"
 )
 
 // Migration 023: the lease epoch of a piece.
@@ -30,20 +34,40 @@ func (s *Store) migratePieceEpoch(ctx context.Context) error {
 	return nil
 }
 
-// backfillFenceCandidates puts the (source, Lease, window) keys of every usage row that carries a tenure into fence_candidates, with the lowest and
-// highest order they have. fence_candidates is an AggregatingMergeTree of min/max, so this is idempotent and safe beside the insert-time feed. Without
-// it, a usage_records restored from a backup would leave the fence silently off for the restored windows (showback_fence reads usage_records only for
-// the keys fence_candidates lists). It reads three columns of the epoch rows, once per start.
-func (s *Store) backfillFenceCandidates(ctx context.Context) error {
-	err := s.conn.Exec(ctx, fmt.Sprintf(`
-		INSERT INTO %[1]s.fence_candidates (source, piece_lease, window_start, lo, hi)
-		SELECT source, piece_lease, window_start,
-		       min(toUInt64(piece_lease_at) * 4294967296 + assumeNotNull(piece_epoch)),
-		       max(toUInt64(piece_lease_at) * 4294967296 + assumeNotNull(piece_epoch))
-		  FROM %[1]s.usage_records
-		 WHERE piece_epoch IS NOT NULL AND piece_lease != ''
-		 GROUP BY source, piece_lease, window_start`, s.db))
+// fenceCandidatesFeed is the SELECT of the insert-time view mv_usage_fence_candidates (ddl/001c), the text after its "AS". The backfill runs
+// THIS statement over the rows already in usage_records, so the predicate, the keys and the min/max order of the feed and of the backfill are one
+// definition and cannot drift apart.
+func fenceCandidatesFeed(database string) (string, error) {
+	raw, err := fs.ReadFile(ddl.FS, "001c_mv_usage_fence_candidates.sql")
 	if err != nil {
+		return "", err
+	}
+	_, sel, ok := strings.Cut(string(raw), "\nAS\n")
+	if !ok {
+		return "", fmt.Errorf("ddl/001c has no AS before its SELECT")
+	}
+	return strings.ReplaceAll(sel, "{{database}}", database), nil
+}
+
+func backfillFenceCandidatesStatement(database string) (string, error) {
+	sel, err := fenceCandidatesFeed(database)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("INSERT INTO %s.fence_candidates (source, piece_lease, window_start, lo, hi) %s", database, sel), nil
+}
+
+// backfillFenceCandidates puts the (source, Lease, window) keys of every usage row that carries a tenure into fence_candidates, with the lowest and
+// highest order they have, by the same SELECT the insert-time view runs (fenceCandidatesFeed). fence_candidates is an AggregatingMergeTree of
+// min/max, so this is idempotent and safe beside the feed. Without it, a usage_records restored from a backup would leave the fence silently off for
+// the restored windows (showback_fence reads usage_records only for the keys fence_candidates lists). It reads three columns of the epoch rows,
+// once per start.
+func (s *Store) backfillFenceCandidates(ctx context.Context) error {
+	stmt, err := backfillFenceCandidatesStatement(s.db)
+	if err != nil {
+		return fmt.Errorf("023: %w", err)
+	}
+	if err := s.conn.Exec(ctx, stmt); err != nil {
 		return fmt.Errorf("023: backfilling fence_candidates: %w", err)
 	}
 	return nil
