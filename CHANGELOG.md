@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed (the grants proof also runs with the usage samples on)
+
+- `TestGrants_Lifecycle` now also starts showback as the application user with exactly `hack/clickhouse/grants.sql` and `SAMPLES_RETENTION_DAYS=30`, twice (a first start, and the upgrade of the estate release 0.12.9 leaves), and then does everything the samples do: creates the sample tables and sets their retention TTL, writes samples and re-posts one (`POST /v1/samples`), reads them back as `GET /v1/utilization` does (per minute, per composition, and over the hourly rollup), runs the hourly rollup (idempotent), changes the retention, switches it off and on again, and checks that no sample reached the billing tables or the rating views. `prove-grants.sh` requires both of these parts to have run and passed (a skipped part is a failure), and still removes each privilege in turn. Result: no privilege was missing; the documented grants are what the samples need, and no privilege is needed by the samples alone.
+- The README listed the grants without `ALTER MODIFY ORDER BY` and `ALTER VIEW MODIFY QUERY`, which `hack/clickhouse/grants.sql` has had since the upgrade proof; it now lists exactly the statement of `grants.sql`, and says what the samples need.
+
 ### Added (the reason of a refusal is logged)
 
 - A request that showback refuses with `401` or `403` now logs why, as one structured field `reason` taken from a fixed set of machine-readable values (`no_token`, `token_rejected`, `jwt_not_configured`, `malformed_token`, `alg_not_allowed`, `key_set_unavailable`, `unknown_key`, `bad_signature`, `wrong_issuer`, `wrong_audience`, `no_expiry`, `expired`, `not_yet_valid`, `not_admin_group`, `not_a_person`, `delegated`, `not_admin_writer`, `not_reader`, `metric_not_readable`, `source_not_permitted`), each the branch of the code that refused. A refusal with no token or a rejected one, which logged nothing, now logs one line (`request refused`: path, status, reason). The token, the subject, the claims and the group names of a signed-in user are never logged; status codes and response bodies are unchanged. One test per reason, and a test that no part of the token, the subject or the groups reaches the log. showback exposes no metrics, so there is no label to add.
