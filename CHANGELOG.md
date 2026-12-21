@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added (the reason of a refusal is logged)
+
+- A request that showback refuses with `401` or `403` now logs why, as one structured field `reason` taken from a fixed set of machine-readable values (`no_token`, `token_rejected`, `jwt_not_configured`, `malformed_token`, `alg_not_allowed`, `key_set_unavailable`, `unknown_key`, `bad_signature`, `wrong_issuer`, `wrong_audience`, `no_expiry`, `expired`, `not_yet_valid`, `not_admin_group`, `not_a_person`, `delegated`, `not_admin_writer`, `not_reader`, `metric_not_readable`, `source_not_permitted`), each the branch of the code that refused. A refusal with no token or a rejected one, which logged nothing, now logs one line (`request refused`: path, status, reason). The token, the subject, the claims and the group names of a signed-in user are never logged; status codes and response bodies are unchanged. One test per reason, and a test that no part of the token, the subject or the groups reaches the log. showback exposes no metrics, so there is no label to add.
+
 ### Fixed (start on the estate of the previous release, as the application user)
 
 - 0.13.0 to 0.13.2 crash-loop when they upgrade an existing estate with the privileges krateo-observability 0.1.110 gives `showback_app`: migration 019 (`usage_observed`'s sorting key, `MODIFY ORDER BY`) needs `ALTER ORDER BY`, and the in-place swap of the rating view's query (016) needs `ALTER VIEW MODIFY QUERY`; both were refused with "Not enough privileges". CI missed it because the grants test only started on an empty database and on two old snapshots, and the end-to-end jobs run as a user that can do anything. `TestGrants_Lifecycle` now also upgrades the estate that 0.12.9 leaves (its `ddl/` as tagged, `testdata/release-0.12.9`) as `showback_app` with exactly `hack/clickhouse/grants.sql`, and `prove-grants.sh` runs a planted control: with the statement of 0.1.110 (`grants.0.1.110.sql`) that upgrade must be refused on `ALTER ORDER BY`. Every release that changes the schema adds the snapshot of the release before it.
