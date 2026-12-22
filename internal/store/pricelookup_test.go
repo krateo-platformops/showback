@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"strings"
 	"testing"
 	"time"
@@ -368,4 +369,64 @@ func TestDerive_LifecycleFilterSameAsTheDictionary(t *testing.T) {
 			t.Errorf("no %s window passed the filter", kind)
 		}
 	}
+}
+
+// nullJoins is a context whose queries run with join_use_nulls = 1, a setting someone can put in a user's or the server's profile. The
+// rating view runs with the settings of whoever inserts, so a miss of one of its LEFT JOINs must not turn into NULL there.
+func nullJoins(ctx context.Context) context.Context {
+	return clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"join_use_nulls": 1}))
+}
+
+// With join_use_nulls = 1 the rated rows are the same: every level, nothing matching, charges, otel, zero-price tenant.
+func TestRating_SameAmountsWithJoinUseNulls(t *testing.T) {
+	old, nw := openPair(t, "jun")
+	for _, st := range []*Store{old, nw} {
+		lookupPrices(t, st)
+	}
+	reloadOld(t, old)
+	insertInChunks(t, old, lookupUsage("a"))
+	recs := lookupUsage("a")
+	for i := 0; i < len(recs); i += 1500 {
+		j := min(i+1500, len(recs))
+		if err := nw.InsertUsage(nullJoins(context.Background()), recs[i:j]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sameDump(t, "rated rows with join_use_nulls=1", ratedDump(t, old), ratedDump(t, nw))
+}
+
+// The same for the lifecycle filter of the derivation.
+func TestDerive_LifecycleFilterWithJoinUseNulls(t *testing.T) {
+	_, nw := openPair(t, "jund")
+	ctx := context.Background()
+	lookupPrices(t, nw)
+	t0 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 1, 9, 6, 30, 0, 0, time.UTC)
+	mk := func(id, bp string, start time.Time, e *time.Time) ResourceRevision {
+		return ResourceRevision{Tenant: "acme", ResourceID: id, Type: TypeComposition, Blueprint: bp, BlueprintVersion: "0.1.0", Quantity: 1, Unit: "composition", StartedAt: start, RevisionStart: start, EndedAt: e}
+	}
+	insertRev(t, nw, mk("c-web", "web", t0.Add(-5*time.Hour), &end), mk("c-db", "db", time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC), nil), mk("c-other", "other", time.Date(2026, 1, 12, 8, 0, 0, 0, time.UTC), nil))
+	okHeartbeat(t, nw, FeedExternal, "acme", time.Date(2026, 1, 20, 0, 0, 0, 0, time.UTC))
+	lo, hi := t0.Add(-6*time.Hour), time.Date(2026, 1, 16, 0, 0, 0, 0, time.UTC)
+	rows := func(c context.Context) []string {
+		r, err := nw.conn.Query(c, fmt.Sprintf("SELECT concat(record_id, ' ', metric, ' ', toString(window_start)) FROM (%s) ORDER BY 1", nw.deriveCandidates(lo, hi, time.Minute)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		var out []string
+		for r.Next() {
+			var x string
+			if err := r.Scan(&x); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, x)
+		}
+		return out
+	}
+	plain, nulls := rows(ctx), rows(nullJoins(ctx))
+	if len(plain) < 50 {
+		t.Fatalf("only %d windows: too small to prove anything", len(plain))
+	}
+	sameDump(t, "lifecycle candidates with join_use_nulls=1", plain, nulls)
 }
