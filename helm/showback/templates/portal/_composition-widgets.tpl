@@ -553,7 +553,7 @@ spec:
     placeholder: Last day
     queryParam: range
     size: middle
-    defaultValue: 1d
+    # NO defaultValue: a page may hold at most one URL-bound Select with a preset (the month's), see the README. The RESTAction reads a missing range as one day.
     options:
       - {label: Last hour, value: 1h}
       - {label: Last day, value: 1d}

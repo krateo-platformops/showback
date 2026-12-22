@@ -506,7 +506,7 @@ unless `series=false`; a read across tenants returns the summary only (`series=t
 path, so a tenant's page can only name its own tenant); a read across tenants (no `tenant`) needs the signed-in admin's token, as `GET /v1/feeds`
 does: `401` without a token or with one that does not verify, `403` for a user that is not an admin. `composition_id` and `by` need a `tenant`.
 
-**Pages.** The tenant **Costs** page has a *Utilization range* Select (last hour, day, 7 days, 30 days; `?range=`, a day by default) and, next to it, a
+**Pages.** The tenant **Costs** page has a *Utilization range* Select (last hour, day, 7 days, 30 days; `?range=`; no range in the address means the last day, the Select has no preset of its own) and, next to it, a
 date range picker for a custom window (`?from=` and `?to=`, whole days as RFC 3339 times in the viewer's time zone; set, they win over the Select; clearing
 the picker returns to the preset), a table per
 metric (average, peak, latest, windows) and a table per composition; a composition's detail view shows that composition's rows. The admin
@@ -758,3 +758,22 @@ frontend-crds floor of the chart (the widgets used are all declared there).
 ### After a restore
 
 A restored ledger comes back with rows that are still open; `hack/restore/close-open-rows.sql` ends them at the time their feed last saw them, before showback starts, so that a tenant is not billed for the outage. See `docs/restore.md`.
+
+
+## Rules for the portal pages (frontend up to 1.8.234)
+
+The pages are drawn by the portal's frontend, whose handling of URL-bound Selects has limits that a page must respect or the tab freezes (measured on a
+production build of 1.8.233: the address flipped hundreds of times in half a minute and the page stopped answering).
+
+1. **At most one URL-bound Select with a preset per page.** A preset is a `defaultValue`, or a `widgetDataTemplate` that writes one, on a single-value Select
+   with a `queryParam`. Each Select that has one reads the others' presets into its own request, is remounted, and withdraws its preset; two of them
+   re-trigger each other. The month Select keeps its preset (this month, from the page's own answer). The range Select of the Costs page and of the admin page
+   has none: **a missing parameter means the default**, decided by the RESTAction (no `range` is the last day), and the placeholder says so ("Last day").
+2. **A missing parameter must mean "all" or the default in the RESTAction, never a value the Select invents.** Everything that shows the value (a heading,
+   a link, an export) reads it from the RESTAction's answer, not from the Select.
+3. **Multi-value Selects (`mode: multiple`) carry no preset, and their values hold no comma.** The values are comma-joined in the address, so an option value
+   is the percent-encoded text (jq `@uri`) and the readable text is only the label; the RESTAction passes the encoded text on once and never decodes it.
+   (From frontend 1.8.235 a comma inside a value is escaped with a backslash and the pages can use the readable value; until then the encoded form works before and after.)
+
+`hack/portal/portal_lib.py` (`presets`) counts the presets of every rendered page and `test-portal.py` / `test-composition.py` fail for a second one (with planted
+counter-examples). The limit may be relaxed from frontend 1.8.235, which repairs the remounting.

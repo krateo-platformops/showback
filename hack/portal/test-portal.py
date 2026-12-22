@@ -44,6 +44,10 @@ widgets = [d for d in on if d["apiVersion"].startswith(L.GROUP)]
 plat = [d for d in widgets if d["metadata"]["namespace"] == NS]
 ten = [d for d in widgets if d["metadata"]["namespace"] == "acme"]
 check(len(plat) == 18, f"platform page: 18 widgets ({len(plat)})")
+check(len(L.presets(plat)) <= 1 and len(L.presets(ten)) <= 1 and L.presets(ten) == ["showback-month"], f"at most one URL-bound Select with a preset per page ({L.presets(plat)}, {L.presets(ten)})")
+ctl_ = copy.deepcopy(next(d for d in ten if d["kind"] == "Select"))
+ctl_["metadata"]["name"] = "second"
+check(len(L.presets(ten + [ctl_])) == 2, "PLANTED CONTROL: a second Select with a preset is counted")
 check(len(ten) == 15, f"tenant page: 15 widgets, a month filter but no tenant Select, no price states ({len(ten)})")
 
 # 1b. the GeneratingPolicy generates exactly what the static path renders (same define, placeholders substituted as the policy does)
