@@ -1,0 +1,8 @@
+-- After a restore into a new cluster, BEFORE showback starts: end every open row of the resource ledger at the time its feed last saw it.
+-- The newest revision of each resource without ended_at is written again with ended_at = that tenant's feed_state.last_observed_at (feed
+-- 'external'), ended_estimated = 1 and source = 'restore-close'. A tenant that was never observed is ended at its row's own start.
+-- Feed 'external' is the watermark of every row in this table, compositions included (internal/store/derive.go joins it for every row, and
+-- only the child reader writes the table); a test fails if the feed here and the one in derive.go ever differ.
+-- Older revisions are not touched. Running it twice does nothing the second time. See docs/restore.md.
+-- One statement, no semicolon at the end, no double quote and no dollar sign in the statement itself: a recipe sends the file as one argument.
+INSERT INTO showback.resource_revisions (tenant, org, composition_id, resource_id, type, blueprint, blueprint_version, metric, attributes, quantity, unit, started_at, ended_at, ended_estimated, revision_start, source) SELECT r.tenant, r.org, r.composition_id, r.resource_id, r.type, r.blueprint, r.blueprint_version, r.metric, r.attributes, r.quantity, r.unit, r.started_at, greatest(f.last_observed_at, r.revision_start, r.started_at), 1, r.revision_start, 'restore-close' FROM (SELECT * FROM showback.resource_revisions FINAL ORDER BY revision_start DESC LIMIT 1 BY tenant, composition_id, resource_id, metric) AS r LEFT JOIN (SELECT tenant, last_observed_at FROM showback.feed_state FINAL WHERE feed = 'external' AND last_observed_at > toDateTime64(0, 3, 'UTC')) AS f ON f.tenant = r.tenant WHERE r.ended_at IS NULL SETTINGS join_use_nulls = 0

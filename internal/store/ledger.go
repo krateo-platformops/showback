@@ -13,6 +13,7 @@ const (
 	TypeManagedResource  = "managed-resource"
 	SourceLedgerReader   = "ledger-reader" // the only writer identity of POST /v1/resources, /v1/observed and /v1/heartbeat
 	SourceLedger         = "ledger"        // usage rows derived by showback itself from the ledger
+	SourceRestoreClose   = "restore-close" // ledger rows ended by hack/restore/close-open-rows.sql after a restore (docs/restore.md)
 	SourceCharge         = "charge"        // usage rows of a Charge, written by showback itself
 	SourceGateway        = "gateway"       // the LLM usage writer (the sources of ddl/017 read it by this literal)
 	SourceHostMeter      = "host-meter"    // the compute collector (ddl/017 reads it by this literal)
@@ -456,5 +457,5 @@ func (s *Store) UnattributedOf(ctx context.Context, tenant string, from, to time
 // gateway and host-meter writers, and DefaultSource. The set of sources is open (a third-party adapter names its own); this list is
 // only what a typo in a writer's sources is compared against.
 func BuiltinSources() []string {
-	return []string{SourceGateway, SourceLedgerReader, SourceLedger, SourceCharge, SourceHostMeter, DefaultSource}
+	return []string{SourceGateway, SourceLedgerReader, SourceLedger, SourceRestoreClose, SourceCharge, SourceHostMeter, DefaultSource}
 }
