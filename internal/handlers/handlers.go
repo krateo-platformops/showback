@@ -280,6 +280,10 @@ func (h *handler) queryShowback(w http.ResponseWriter, r *http.Request) {
 		query = h.st.QueryShowbackTags
 	}
 	rows, err := query(r.Context(), q)
+	if errors.Is(err, store.ErrTooManyRows) {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	if err != nil {
 		h.log.Error("showback query failed", slog.Any("err", err))
 		writeErr(w, http.StatusInternalServerError, err)

@@ -232,6 +232,14 @@ func TestTagBreakdown_ValuesAndRemainderAddUpToTheTotal(t *testing.T) {
 			t.Errorf("environment/owner %q: %v, want %v (all: %v)", k, byPair[k], v, byPair)
 		}
 	}
+	// Too many rows is an error, never a cut-short list.
+	old := MaxTagRows
+	MaxTagRows = 2
+	_, err = st.QueryShowbackTags(ctx, QueryParams{Granularity: "daily", TagKeys: []string{"environment", "owner"}})
+	MaxTagRows = old
+	if err != ErrTooManyRows {
+		t.Errorf("a query over the row bound: %v, want ErrTooManyRows", err)
+	}
 	// Bad input is refused, not guessed.
 	for name, q := range map[string]QueryParams{
 		"reserved key":   {TagKeys: []string{"class", "owner"}},

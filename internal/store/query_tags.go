@@ -11,6 +11,14 @@ import (
 // TagFilter is one tag a query requires (key = value); several filters are ANDed.
 type TagFilter struct{ Key, Value string }
 
+// MaxTagRows bounds the rows one multi-tag query returns. The rollup holds one row per distinct tag set of a (tenant, blueprint, metric,
+// currency, day), so a range over many tenants and tag sets can be large: past the bound the query is REFUSED (ErrTooManyRows), never cut
+// short, because a silently truncated list would not add up to the total. A var so that a test can lower it.
+var MaxTagRows = 50000
+
+// ErrTooManyRows is returned by QueryShowbackTags when the answer would exceed MaxTagRows rows: narrow the range, name a tenant, or group by fewer keys.
+var ErrTooManyRows = fmt.Errorf("too many rows: more than %d; narrow the range, name a tenant or group by fewer keys", 50000)
+
 // remainderEpsilon is below what a float sum can leave behind when the total and the per-key sums are the same numbers added in another
 // order: a remainder smaller than this is no remainder.
 const remainderEpsilon = 1e-9
@@ -157,6 +165,7 @@ func (s *Store) QueryShowbackTags(ctx context.Context, q QueryParams) ([]Showbac
 	for i := range q.TagKeys {
 		sel += fmt.Sprintf(", t%d", i)
 	}
+	sel += fmt.Sprintf(" LIMIT %d", MaxTagRows+1)
 	rows, err := s.conn.Query(ctx, sel, args...)
 	if err != nil {
 		return nil, err
@@ -188,7 +197,13 @@ func (s *Store) QueryShowbackTags(ctx context.Context, q QueryParams) ([]Showbac
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) > MaxTagRows {
+		return nil, ErrTooManyRows
+	}
+	return out, nil
 }
 
 func checkTagKey(k string) error {
