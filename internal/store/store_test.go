@@ -60,20 +60,13 @@ func TestStatements(t *testing.T) {
 		}
 	}
 
-	// Half-open price periods: the dictionary must range on the shifted
-	// inclusive upper bound, and its source view must both dedup (FINAL)
-	// and shift valid_to.
-	dict := find("price_dict")
-	if !strings.Contains(dict, "RANGE(MIN valid_from MAX valid_to_incl)") {
-		t.Error("price_dict must range over the half-open [valid_from, valid_to) convention")
-	}
+	// Half-open price periods: the readers test both bounds inclusive, so the view must expose the shifted upper bound, and dedup (FINAL).
 	periods := find("price_periods")
 	if !strings.Contains(periods, "price_list FINAL") || !strings.Contains(periods, "valid_to - INTERVAL 1 SECOND") {
 		t.Error("price_periods must dedup the price list and shift valid_to for half-open ranges")
 	}
 
-	// Coverage sentinel: rating must mark uncovered usage instead of
-	// zero-rating it via the dictionary attribute default.
+	// Coverage sentinel: rating must mark uncovered usage instead of zero-rating it.
 	rating := find("mv_usage_to_showback")
 	if !strings.Contains(rating, "AS rated") || !strings.Contains(rating, "NULL") {
 		t.Error("rating MV must emit the rated sentinel with NULL cost for uncovered usage")
@@ -198,51 +191,37 @@ func TestDDLHasNoServiceColumn(t *testing.T) {
 	}
 }
 
-// The price dictionary reads price_periods through its own connection, so its source must carry
-// the credentials the app is configured with, escaped as a ClickHouse string literal.
-func TestStatementsWithDictionaryCredentials(t *testing.T) {
-	find := func(user, pass string) string {
-		stmts, err := StatementsWith("showback", user, pass)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, s := range stmts {
-			if strings.Contains(s, "DICTIONARY") {
-				if strings.Contains(s, "{{source_auth}}") {
-					t.Errorf("unresolved token: %s", s)
+// Nothing the database stores connects anywhere, so no statement has a place for a credential: no dictionary, no remote source, no
+// placeholder for a user or a password. The rating view looks prices up in price_periods.
+func TestStatementsHoldNoCredentialSlot(t *testing.T) {
+	stmts, err := statementsFor("showback", 13, []string{"sandbox-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, s := range stmts {
+		up := strings.ToUpper(s)
+		for _, bad := range []string{"DICTIONARY", "PASSWORD", "{{source_auth}}", "SOURCE(", "REMOTE(", "URL(", "NAMED COLLECTION", "IDENTIFIED"} {
+			for _, line := range strings.Split(up, "\n") {
+				if strings.HasPrefix(strings.TrimSpace(line), "--") {
+					continue
 				}
-				return s
+				if strings.Contains(line, bad) {
+					t.Errorf("statement %d contains %q: %q", i, bad, line)
+				}
 			}
 		}
-		t.Fatal("no dictionary statement")
-		return ""
-	}
-	d := find("showback_app", "p'w\\x")
-	if !strings.Contains(d, `USER 'showback_app' PASSWORD 'p\'w\\x'`) {
-		t.Errorf("credentials not rendered and escaped: %s", d)
-	}
-	if !strings.HasPrefix(strings.TrimSpace(strings.SplitN(d, "\n", 2)[0]), "--") && !strings.Contains(d, "CREATE OR REPLACE DICTIONARY") {
-		t.Error("the dictionary must be CREATE OR REPLACE so credentials reach an existing one")
-	}
-	// A password that looks like a token is not expanded.
-	if d := find("u", "{{database}}"); !strings.Contains(d, "PASSWORD '{{database}}'") {
-		t.Errorf("password was expanded: %s", d)
-	}
-	// Without credentials the source is unchanged.
-	if d := find("", ""); strings.Contains(d, "USER '") || strings.Contains(d, "PASSWORD '") {
-		t.Errorf("credentials rendered for an empty user: %s", d)
-	}
-}
-
-func TestRedactNeverLeaksThePassword(t *testing.T) {
-	s := &Store{pass: "s3cr'et"}
-	for _, in := range []string{"boom s3cr'et boom", `PASSWORD 's3cr\'et'`} {
-		if out := s.redact(in); strings.Contains(out, "s3cr") {
-			t.Errorf("%q -> %q", in, out)
+		if strings.Contains(s, "{{") {
+			t.Errorf("statement %d has an unresolved token", i)
 		}
 	}
-	if (&Store{}).redact("x") != "x" {
-		t.Error("no password: text unchanged")
+	var rating string
+	for _, s := range stmts {
+		if strings.Contains(s, "mv_usage_to_showback") {
+			rating = s
+		}
+	}
+	if !strings.Contains(rating, "showback.price_periods") || strings.Contains(rating, "dictGet") {
+		t.Errorf("the rating view must read price_periods and no dictionary: %s", rating)
 	}
 }
 

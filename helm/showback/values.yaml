@@ -1,3 +1,5 @@
+# How many pods serve. The Deployment's strategy is not a value: it is Recreate, always (see templates/deployment.yaml). showback owns the
+# schema and migrates it at start-up, so two releases never run at once; an upgrade stops all pods and then starts the new ones.
 replicaCount: 1
 
 image:

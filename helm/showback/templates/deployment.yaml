@@ -6,6 +6,13 @@ metadata:
     {{- include "showback.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  # Recreate, not the default RollingUpdate: showback owns the database schema and migrates it at start-up, so two releases must never
+  # run against one database at once. A release that started during a rolling update would swap the rating view's query back to the one
+  # it knows (and, for a release up to 0.14.0, recreate the price dictionary with the password in its definition) while the new one
+  # has already moved on. The price: the pods stop for a few seconds to a minute at an upgrade. The data endpoints answer 503 until
+  # the new pods are ready; a feed retries (every usage record is idempotent by its record id), see the README.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "showback.selectorLabels" . | nindent 6 }}

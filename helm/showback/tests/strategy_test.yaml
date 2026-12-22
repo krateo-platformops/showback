@@ -1,0 +1,16 @@
+# showback owns the schema and migrates it at start-up: two releases must never run against one database at once, so the
+# Deployment is Recreate whatever the replica count, and the strategy is not a value.
+suite: the Deployment is Recreate
+templates: [templates/deployment.yaml]
+values: [../ci/render-values.yaml]
+release: {name: t, namespace: krateo-system}
+tests:
+  - it: is Recreate with one replica
+    asserts:
+      - equal: {path: spec.strategy.type, value: Recreate}
+      - notExists: {path: spec.strategy.rollingUpdate}
+  - it: is Recreate with several replicas
+    set: {replicaCount: 3}
+    asserts:
+      - equal: {path: spec.replicas, value: 3}
+      - equal: {path: spec.strategy.type, value: Recreate}
