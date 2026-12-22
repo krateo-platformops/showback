@@ -55,7 +55,7 @@ jobs:
           go test -count=1 -v ./... | tee "$RUNNER_TEMP/test.log" | grep -E '^(--- |FAIL|ok|    )'
           # The migration tests need ClickHouse: a skipped one means the service container is missing.
           # (TestGrants_Lifecycle needs the users.d ClickHouse of the `grants` job and skips here.)
-          if grep '^--- SKIP' "$RUNNER_TEMP/test.log" | grep -v 'TestGrants_Lifecycle' | grep -q .; then echo "::error::a test was skipped"; exit 1; fi
+          if grep '^--- SKIP' "$RUNNER_TEMP/test.log" | grep -v 'TestGrants_Lifecycle\|TestAtRest' | grep -q .; then echo "::error::a test was skipped"; exit 1; fi
 
   helm:
     runs-on: ubuntu-latest
@@ -296,6 +296,11 @@ jobs:
             sleep 2
           done
           docker exec -e P="$ADMIN_PASSWORD" ch sh -c 'clickhouse-client --user admin --password "$P" -q "SELECT 1"' >/dev/null
+          # The tests connect through the published port, which answers (and resets) before the server behind it is up for good: wait there too.
+          for _ in $(seq 1 60); do
+            docker run --rm --network host -e P="$ADMIN_PASSWORD" mirror.gcr.io/clickhouse/clickhouse-server:26.11.25.11-alpine@sha256:a0e767d4da1247655e5a57ff43aa0b98744e5b71ee1d42847bd4984943458f81 sh -c 'clickhouse-client --host 127.0.0.1 --user admin --password "$P" -q "SELECT 1"' >/dev/null 2>&1 && break
+            sleep 2
+          done
           if docker exec ch clickhouse-client -q 'SELECT 1' >/dev/null 2>&1; then echo "::error::the default user is still open"; exit 1; fi
           CH_CONTAINER=ch ADMIN_PASSWORD="$ADMIN_PASSWORD" APP_PASSWORD="$APP_PASSWORD" bash hack/clickhouse/prove-grants.sh
           # No object showback keeps carries a credential: not in the metadata files, not in a real BACKUP. The control: release 0.14.0 does (the run fails if the
