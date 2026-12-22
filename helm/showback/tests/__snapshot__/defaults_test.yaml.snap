@@ -35,6 +35,8 @@ renders the same manifests as 0.5.0:
         matchLabels:
           app.kubernetes.io/instance: t
           app.kubernetes.io/name: showback
+      strategy:
+        type: Recreate
       template:
         metadata:
           labels:

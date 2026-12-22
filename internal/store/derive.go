@@ -34,8 +34,8 @@ const derivedColumns = "record_id, org, tenant, blueprint, resource_id, metric, 
 //   - composition.active: the same for a composition at level 1;
 //   - composition.created: quantity 1 in the hour the composition started.
 //
-// The two lifecycle metrics exist only where a price period covers them (a price for the blueprint or for "*"): no price row, no fee, and
-// no tariff-gap row either. record_id is the id UsageRecord computes for the row (source ledger), so a row has the same id whoever writes it.
+// The two lifecycle metrics exist only where a price period covers them (a price for the blueprint or for "*", read from price_periods at
+// the time of the pass): no price row, no fee, and no tariff-gap row either. record_id is the id UsageRecord computes for the row (source ledger), so a row has the same id whoever writes it.
 func (s *Store) deriveCandidates(lo, hi time.Time, grace time.Duration) string {
 	const inf = "toDateTime64('2106-01-01 00:00:00', 3, 'UTC')"
 	loU, hiU := lo.UTC().Unix(), hi.UTC().Unix()
@@ -96,10 +96,20 @@ FROM
     FROM %[2]s.feed_state FINAL
     WHERE feed = 'external' AND last_observed_at > toDateTime64(0, 3, 'UTC')
   ) AS wm USING (tenant)
+  LEFT JOIN
+  (
+    SELECT blueprint AS pb, metric AS pm, groupArray((valid_from, valid_to_incl)) AS own
+    FROM %[2]s.price_periods WHERE class = '' GROUP BY pb, pm
+  ) AS po ON w.blueprint = po.pb AND w.metric = po.pm
+  LEFT JOIN
+  (
+    SELECT metric AS am, groupArray((valid_from, valid_to_incl)) AS any_bp
+    FROM %[2]s.price_periods WHERE blueprint = '*' AND class = '' GROUP BY am
+  ) AS pa ON w.metric = pa.am
   WHERE wsu >= %[3]d AND wsu < %[4]d AND wsu + 3600 + %[5]d <= wm.watermark
     AND (metric NOT IN ('composition.active', 'composition.created')
-         OR dictGet('%[2]s.price_dict', 'price_list_id', (blueprint, metric, ''), toDateTime(wsu)) != ''
-         OR dictGet('%[2]s.price_dict', 'price_list_id', ('*', metric, ''), toDateTime(wsu)) != '')
+         OR arrayExists(p -> p.1 <= toDateTime(wsu) AND toDateTime(wsu) <= p.2, own)
+         OR arrayExists(p -> p.1 <= toDateTime(wsu) AND toDateTime(wsu) <= p.2, any_bp))
 )`, inf, s.db, loU, hiU, int64(grace.Seconds()))
 }
 

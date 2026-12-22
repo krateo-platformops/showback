@@ -8,6 +8,9 @@
       0.1.110 granted must NOT equal the pinned one). --values reads a local file instead of fetching (offline tests; the blob is then not checked).
   check-observability-grants.py write
       write hack/clickhouse/grants.sql from the statement at the pin, so it is generated, not copied by hand.
+  check-observability-grants.py smaller
+      offline: hack/clickhouse/grants.smaller.sql must be grants.sql without exactly the privileges of the price dictionary (CREATE DICTIONARY,
+      dictGet, SYSTEM RELOAD DICTIONARY ON *.*), nothing else removed, nothing added.
 
 Run it with `python -I`; it needs PyYAML.
 """
@@ -115,6 +118,25 @@ def check(argv):
     return 0 if equal != ("--expect-mismatch" in argv) else 1
 
 
+GRANTS_SMALLER = os.path.join(HERE, "grants.smaller.sql")
+DICTIONARY_ONLY = {("showback.*", "CREATE DICTIONARY"), ("showback.*", "dictGet"), ("*.*", "SYSTEM RELOAD DICTIONARY")}
+
+
+def smaller(argv):
+    current, small = privileges(read_grants(GRANTS)), privileges(read_grants(GRANTS_SMALLER))
+    dropped, added = current - small, small - current
+    ok = True
+    if dropped != DICTIONARY_ONLY:
+        print("grants.smaller.sql drops %s, expected exactly the dictionary privileges %s" % (sorted(dropped), sorted(DICTIONARY_ONLY)))
+        ok = False
+    if added:
+        print("grants.smaller.sql adds %s" % sorted(added))
+        ok = False
+    if ok:
+        print("grants.smaller.sql is grants.sql without the %d dictionary privileges (%d privileges left)" % (len(DICTIONARY_ONLY), len(small)))
+    return 0 if ok else 1
+
+
 def write(argv):
     p, stmt = source_statement(argv)
     with open(GRANTS, "w") as f:
@@ -130,6 +152,6 @@ def write(argv):
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
-    if cmd not in ("check", "write"):
+    if cmd not in ("check", "write", "smaller"):
         sys.exit(__doc__)
-    sys.exit({"check": check, "write": write}[cmd](sys.argv[2:]))
+    sys.exit({"check": check, "write": write, "smaller": smaller}[cmd](sys.argv[2:]))

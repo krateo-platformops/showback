@@ -223,10 +223,10 @@ want "ops cannot write usage"           "$(post ops /v1/usage $TOK "[$(rec ops1 
 PRICE='{"priceListId":"p","blueprint":"b","metric":"m","unit":"u","unitPrice":0.05,"validFrom":"2026-01-01T00:00:00Z"}'
 want "ops loads a price"                "$(post ops /v1/pricelists $TOK "$PRICE")" 202
 
-step "5b. the price dictionary prices with showback's own credentials (no default user exists)"
+step "5b. usage is priced with showback's own credentials alone (no default user exists, and no dictionary with a second connection)"
 want "ops rerates after the price"      "$(post ops '/v1/admin/rerate?from=2026-01-01&to=2026-01-02' $TOK '')" 202
 n=$(CH "SELECT count() FROM showback.showback_records FINAL WHERE resource_id = 'own1' AND rated = 1" 2>&1)
-want "the usage is priced (dictGet works)" "$n" 1
+want "the usage is priced (price_periods lookup works)" "$n" 1
 n=$(CH "SELECT toString(round(cost, 6)) FROM showback.showback_records FINAL WHERE resource_id = 'own1'" 2>&1)
 want "...at the loaded price"            "$n" 0.05
 if k -n $NS exec deploy/clickhouse -- clickhouse-client -q 'SELECT 1' >/dev/null 2>&1; then fail "the default user is open"; else pass "the default user is closed"; fi

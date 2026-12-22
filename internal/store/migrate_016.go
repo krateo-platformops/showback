@@ -47,8 +47,9 @@ func (s *Store) refreshStaleRatingView(ctx context.Context) error {
 	}
 	want, _ := zeroTenantsLiteral(s.zeroTenants)
 	// ClickHouse prints the stored query with spaces after commas; the names have none.
-	// A view from before the class-aware lookup (migration 017) has no price_key, one from before pieces (019) no piece_start.
-	if m := ratingList.FindStringSubmatch(q); m != nil && strings.ReplaceAll(m[1], " ", "") == want && strings.Contains(q, "price_key") && strings.Contains(q, "piece_start") && strings.Contains(q, "piece_epoch") && strings.Contains(q, "piece_lease_at") {
+	// A view that still looks prices up in the dictionary (any release up to 0.14.0, migration 024) names price_dict; the current one reads
+	// price_periods. One from before pieces (019) has no piece_start.
+	if m := ratingList.FindStringSubmatch(q); m != nil && strings.ReplaceAll(m[1], " ", "") == want && strings.Contains(q, "price_periods") && !strings.Contains(q, "price_dict") && strings.Contains(q, "piece_start") && strings.Contains(q, "piece_epoch") && strings.Contains(q, "piece_lease_at") {
 		return nil
 	}
 	sel, err := s.ratingSelect()
@@ -67,13 +68,13 @@ func (s *Store) refreshStaleRatingView(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("016: modifying the query of %s in place: %w", view, err)
 	}
-	s.log.Info("migration 016/017/019: rating view query replaced in place (zero-price tenants, class-aware lookup, pieces)", "view", view, "tenants", s.zeroTenants)
+	s.log.Info("migration 016/017/019/024: rating view query replaced in place (zero-price tenants, class-aware lookup, pieces, prices read from price_periods)", "view", view, "tenants", s.zeroTenants)
 	return nil
 }
 
 // ratingSelect is the SELECT of the rating view as ddl/006 defines it for this store's settings.
 func (s *Store) ratingSelect() (string, error) {
-	stmts, err := statementsFor(s.db, s.user, s.pass, s.rawMonths, s.zeroTenants)
+	stmts, err := statementsFor(s.db, s.rawMonths, s.zeroTenants)
 	if err != nil {
 		return "", err
 	}

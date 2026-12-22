@@ -77,11 +77,17 @@ func applySnapshotAs(t *testing.T, st *Store, dir, user, pass string) {
 // tenants, the dictionary source credentials). The estate it makes is what an upgrade starts from.
 func applyReleaseSnapshotAs(t *testing.T, st *Store, dir, user, pass string, rawMonths int) {
 	t.Helper()
+	applyReleaseSnapshotZero(t, st, dir, user, pass, rawMonths, nil)
+}
+
+// applyReleaseSnapshotZero is applyReleaseSnapshotAs for a release started with the given zero-price tenants.
+func applyReleaseSnapshotZero(t *testing.T, st *Store, dir, user, pass string, rawMonths int, zeroTenants []string) {
+	t.Helper()
 	ctx := context.Background()
 	if err := st.conn.Exec(ctx, "CREATE DATABASE "+st.db); err != nil {
 		t.Fatal(err)
 	}
-	zero, err := zeroTenantsLiteral(nil)
+	zero, err := zeroTenantsLiteral(zeroTenants)
 	if err != nil {
 		t.Fatal(err)
 	}

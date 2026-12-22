@@ -221,8 +221,8 @@ func exerciseSamples(t *testing.T, app *Store, db string) {
 
 // TestGrants_Lifecycle runs everything showback does against a ClickHouse that has no `default`
 // user, as the one application user whose only privileges are hack/clickhouse/grants.sql: a first
-// start (create database, tables, views, dictionary), a start on a pre-rename estate (014), usage
-// ingest through the rating chain (dictGet), price upsert and dictionary reload, every read, the
+// start (create database, tables, views), a start on a pre-rename estate (014), usage
+// ingest through the rating chain (the price_periods lookup), price upsert, every read, the
 // raw sum, rerate (OPTIMIZE) and the rollup refresh. hack/clickhouse/prove-grants.sh runs it once
 // with the full grants (must pass) and once per privilege with that one removed (must fail).
 //
@@ -250,7 +250,7 @@ func TestGrants_Lifecycle(t *testing.T) {
 		t.Helper()
 		from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		if err := st.UpsertPrices(ctx, []PriceEntry{{PriceListID: "p1", Blueprint: "b", Metric: "cpu", Unit: "core-hour", UnitPrice: 0.05, ValidFrom: from}}); err != nil {
-			t.Fatalf("upsert prices (dictionary reload): %v", err)
+			t.Fatalf("upsert prices: %v", err)
 		}
 		ws := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
 		priced := usage("g1", "acme", "cpu", "adapter", "core-hour", 100, ws)
@@ -261,7 +261,7 @@ func TestGrants_Lifecycle(t *testing.T) {
 			}
 		}
 		if err := st.InsertUsage(ctx, []UsageRecord{priced, unpriced}); err != nil {
-			t.Fatalf("insert usage (rating chain, dictGet): %v", err)
+			t.Fatalf("insert usage (rating chain): %v", err)
 		}
 		if err := st.Rerate(ctx, from, from.AddDate(0, 6, 0)); err != nil {
 			t.Fatalf("rerate (optimize, rollup refresh): %v", err)
@@ -275,7 +275,7 @@ func TestGrants_Lifecycle(t *testing.T) {
 			cost += r.Cost
 		}
 		if cost != 5 {
-			t.Errorf("the dictionary did not price with the app credentials: cost %v rows %+v", cost, rows)
+			t.Errorf("the usage was not priced as the application user: cost %v rows %+v", cost, rows)
 		}
 		if _, err := st.ListPrices(ctx); err != nil {
 			t.Fatal(err)
@@ -304,7 +304,7 @@ func TestGrants_Lifecycle(t *testing.T) {
 		if n := scalar(t, st, "SELECT count() FROM "+db+".unattributed"); n != "1" {
 			t.Errorf("unattributed view rows: %s", n)
 		}
-		// The derivation and the remeter (INSERT ... SELECT over the ledger, dictGet, rerate) and the checker's read.
+		// The derivation and the remeter (INSERT ... SELECT over the ledger, the price lookup, rerate) and the checker's read.
 		if _, err := st.Derive(ctx, DeriveParams{From: ws, To: ws.Add(2 * time.Hour), Grace: time.Minute}); err != nil {
 			t.Fatalf("derive: %v", err)
 		}
@@ -325,7 +325,7 @@ func TestGrants_Lifecycle(t *testing.T) {
 			t.Fatalf("migrate: %v", err)
 		}
 		if err := app.Migrate(ctx); err != nil {
-			t.Fatalf("migrate again (idempotent, CREATE OR REPLACE of the dictionary): %v", err)
+			t.Fatalf("migrate again (idempotent): %v", err)
 		}
 		exercise(t, app)
 	})
@@ -396,6 +396,37 @@ func TestGrants_Lifecycle(t *testing.T) {
 		if got := scalar(t, app, "SELECT toString(round(sum(quantity), 6)) FROM "+db+".showback_rated WHERE tenant = 'acme' AND metric = 'compute.cpu'"); got != "1" {
 			t.Errorf("the fenced window sums to %s, want 1 (0.4 + 0.6)", got)
 		}
+	})
+
+	// The estate of the previous release, 0.14.0, which still has the price dictionary: the start swaps the rating view to the price_periods
+	// lookup and drops the dictionary, as the application user, with no privilege on dictionaries beyond DROP DICTIONARY.
+	t.Run("estate of release 0.14.0", func(t *testing.T) {
+		dropDB()
+		applyReleaseSnapshotAs(t, admin, "release-0.14.0", adminU, adminP, 13)
+		exec(t, admin, fmt.Sprintf(`INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source) VALUES
+			('rel2','o','legacy','compute','r1','cpu',1,'u','2026-01-10 10:00:00','2026-01-10 11:00:00',{},'adapter')`, db))
+		app := openAs(t, db, appU, appP)
+		if err := app.Migrate(ctx); err != nil {
+			t.Fatalf("migrate the estate of 0.14.0 as the application user: %v", err)
+		}
+		if n := scalar(t, admin, "SELECT count() FROM system.tables WHERE database = '"+db+"' AND engine = 'Dictionary'"); n != "0" {
+			t.Errorf("the price dictionary of 0.14.0 is still there: %s", n)
+		}
+		if n := scalar(t, admin, "SELECT count() FROM "+db+".usage_records FINAL WHERE tenant = 'legacy'"); n != "1" {
+			t.Errorf("the old usage row did not survive: %s", n)
+		}
+		exercise(t, app)
+	})
+
+	t.Run("estate of release 0.14.0 with samples on", func(t *testing.T) {
+		dropDB()
+		applyReleaseSnapshotAs(t, admin, "release-0.14.0", adminU, adminP, 13)
+		app := openAsSamples(t, db, appU, appP, 30)
+		if err := app.Migrate(ctx); err != nil {
+			t.Fatalf("migrate the estate of 0.14.0 with samples on: %v", err)
+		}
+		exercise(t, app)
+		exerciseSamples(t, app, db)
 	})
 
 	// The same two starts with the one-minute usage samples ON (SAMPLES_RETENTION_DAYS=30): the sample tables and their TTL, writing and reading

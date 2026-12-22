@@ -53,9 +53,6 @@ type Store struct {
 	conn driver.Conn
 	db   string
 	log  *slog.Logger
-	// user/pass are the configured ClickHouse credentials, also written into the price
-	// dictionary's source. pass is never logged: see redact.
-	user, pass string
 	// rawMonths is Config.RawMonths.
 	rawMonths int
 	// zeroTenants is Config.ZeroPriceTenants.
@@ -98,7 +95,7 @@ func Open(cfg Config, log *slog.Logger) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("connecting to clickhouse: %w", err)
 	}
-	return &Store{conn: conn, db: cfg.Database, log: log, user: cfg.Username, pass: cfg.Password, rawMonths: cfg.RawMonths, zeroTenants: cfg.ZeroPriceTenants, deriveGrace: grace, samplesDays: cfg.SamplesDays}, nil
+	return &Store{conn: conn, db: cfg.Database, log: log, rawMonths: cfg.RawMonths, zeroTenants: cfg.ZeroPriceTenants, deriveGrace: grace, samplesDays: cfg.SamplesDays}, nil
 }
 
 // Ping checks connectivity.
@@ -109,7 +106,7 @@ func (s *Store) Close() error { return s.conn.Close() }
 
 // Statements returns the embedded DDL rendered for the given database,
 // in apply order.
-func Statements(database string) ([]string, error) { return StatementsWith(database, "", "") }
+func Statements(database string) ([]string, error) { return statementsFor(database, 0, nil) }
 
 // RawMonths is the configured raw retention in months (0 = forever).
 func (s *Store) RawMonths() int { return s.rawMonths }
@@ -119,22 +116,13 @@ func chQuote(s string) string {
 	return strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s)
 }
 
-// StatementsWith is Statements with the credentials the price dictionary's source connects
-// with. An empty user leaves the source without credentials (ClickHouse then uses `default`).
-func StatementsWith(database, user, password string) ([]string, error) {
-	return statementsFor(database, user, password, 0, nil)
-}
-
-// statementsFor is StatementsWith for a raw retention of rawMonths (the rollup views embed it) and
-// a zero-price tenant list (the rating view embeds it).
-func statementsFor(database, user, password string, rawMonths int, zeroTenants []string) ([]string, error) {
+// statementsFor is Statements for a raw retention of rawMonths (the rollup views embed it) and
+// a zero-price tenant list (the rating view embeds it). No statement carries a credential: nothing in the database
+// connects anywhere, so the connection settings never reach the DDL.
+func statementsFor(database string, rawMonths int, zeroTenants []string) ([]string, error) {
 	zero, err := zeroTenantsLiteral(zeroTenants)
 	if err != nil {
 		return nil, err
-	}
-	auth := ""
-	if user != "" {
-		auth = " USER '" + chQuote(user) + "' PASSWORD '" + chQuote(password) + "'"
 	}
 	entries, err := fs.ReadDir(ddl.FS, ".")
 	if err != nil {
@@ -154,36 +142,16 @@ func statementsFor(database, user, password string, rawMonths int, zeroTenants [
 		if err != nil {
 			return nil, err
 		}
-		// The database first, the credentials last: a password is never itself expanded.
 		sql := strings.ReplaceAll(string(raw), "{{database}}", database)
 		sql = strings.ReplaceAll(sql, "{{raw_months}}", strconv.Itoa(rawMonths))
-		sql = strings.ReplaceAll(sql, "{{zero_price_tenants}}", zero)
-		out = append(out, strings.ReplaceAll(sql, "{{source_auth}}", auth))
+		out = append(out, strings.ReplaceAll(sql, "{{zero_price_tenants}}", zero))
 	}
 	return out, nil
 }
 
-// redact removes the configured password from text that may be logged or returned.
-func (s *Store) redact(text string) string {
-	if s.pass == "" {
-		return text
-	}
-	return strings.ReplaceAll(strings.ReplaceAll(text, s.pass, "[redacted]"), chQuote(s.pass), "[redacted]")
-}
-
-// redactedError carries a message already stripped of the password and keeps the original error for errors.As (the start-up wait
-// classifies ClickHouse exceptions by code); its own text never includes the original's.
-type redactedError struct {
-	msg string
-	err error
-}
-
-func (e *redactedError) Error() string { return e.msg }
-func (e *redactedError) Unwrap() error { return e.err }
-
 // Migrate creates the database and applies the embedded DDL (idempotent: every statement is
-// CREATE ... IF NOT EXISTS, except the price dictionary, which is CREATE OR REPLACE so it picks
-// up the configured credentials).
+// CREATE ... IF NOT EXISTS), after bringing an older estate forward and retiring the price dictionary
+// of the releases up to 0.14.0 (see migrate_024.go).
 func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.conn.Exec(ctx, fmt.Sprintf("CREATE DATABASE IF NOT EXISTS %s", s.db)); err != nil {
 		return fmt.Errorf("creating database %s: %w", s.db, err)
@@ -215,15 +183,18 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.refreshStaleRatingView(ctx); err != nil {
 		return err
 	}
-	stmts, err := statementsFor(s.db, s.user, s.pass, s.rawMonths, s.zeroTenants)
+	// Only now, with the view no longer reading it, is the price dictionary of an older release dropped, and with it the password its
+	// source carried in its stored definition.
+	if err := s.dropPriceDictionary(ctx); err != nil {
+		return err
+	}
+	stmts, err := statementsFor(s.db, s.rawMonths, s.zeroTenants)
 	if err != nil {
 		return err
 	}
 	for _, stmt := range stmts {
 		if err := s.conn.Exec(ctx, stmt); err != nil {
-			// The dictionary statement carries the password: neither it nor an error that
-			// echoes it may reach the log.
-			return &redactedError{msg: fmt.Sprintf("applying ddl: %s\n%s", s.redact(err.Error()), s.redact(stmt)), err: err}
+			return fmt.Errorf("applying ddl: %w\n%s", err, stmt)
 		}
 	}
 	// The fence reads usage_records only for the windows fence_candidates names; rows that never passed through its insert-time feed (restored by
@@ -279,7 +250,7 @@ var maxValidTo = time.Date(2106, 2, 7, 6, 28, 15, 0, time.UTC)
 // UpsertPrices inserts price periods. For each entry, any period of the same
 // (blueprint, metric, class) still open at the new validFrom is closed at validFrom
 // (history is never mutated, only superseded), then the new period is
-// inserted and the range dictionary reloaded.
+// inserted. The rating view reads the periods at every insert, so the price applies to the next usage row at once.
 func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
 	for _, p := range entries {
 		rows, err := s.conn.Query(ctx, fmt.Sprintf(
@@ -328,9 +299,6 @@ func (s *Store) UpsertPrices(ctx context.Context, entries []PriceEntry) error {
 		if err := batch.Send(); err != nil {
 			return err
 		}
-	}
-	if err := s.conn.Exec(ctx, fmt.Sprintf("SYSTEM RELOAD DICTIONARY %s.price_dict", s.db)); err != nil {
-		return errors.New(s.redact(err.Error()))
 	}
 	return nil
 }
@@ -621,9 +589,6 @@ func (s *Store) ClosePeriods(ctx context.Context, periods []PriceEntry, at time.
 	}
 	if err := batch.Send(); err != nil {
 		return err
-	}
-	if err := s.conn.Exec(ctx, fmt.Sprintf("SYSTEM RELOAD DICTIONARY %s.price_dict", s.db)); err != nil {
-		return errors.New(s.redact(err.Error()))
 	}
 	return nil
 }

@@ -15,9 +15,9 @@ schema migration.
 
 ```
 UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, dedup by record_id)
-                                    │  (insert-time materialized view + range
-                                    │   dictionary over the versioned price_list:
-                                    │   temporal join on window_start)
+                                    │  (insert-time materialized view, reading the
+                                    │   versioned price_list through price_periods:
+                                    │   temporal lookup on window_start)
                                     ▼
                              showback_records (ReplacingMergeTree; rated=0 ⇒ showback_unrated)
                                     │  refreshable MVs: periodic full recompute
@@ -32,14 +32,17 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
   semantics — a period ends exactly where the next one starts. A price change
   never mutates history: the open period is closed and a new period row is
   inserted. The `price_periods` view (`ddl/003`) deduplicates (`FINAL`) and
-  exposes `valid_to - 1s` as the inclusive upper bound, because
-  `RANGE_HASHED` dictionaries match ranges inclusively; the
-  `COMPLEX_KEY_RANGE_HASHED` dictionary (`ddl/004`,
-  `range_lookup_strategy 'max'`) then rates a window starting exactly at a
-  change instant at the **new** price (boundaries at second granularity).
+  exposes `valid_to - 1s` as the inclusive upper bound, so a window starting
+  exactly at a change instant rates at the **new** price (boundaries at second
+  granularity).
 - **Rating** (`ddl/006`): a materialized view rates every inserted usage
-  record with `dictGet(..., window_start)` — the price valid **in the usage
-  period**, so historization holds across price changes. Usage with **no
+  record with the price valid **in the usage period**, read from
+  `price_periods` at the moment of the insert (most specific first: blueprint
+  and class, blueprint, `*` and class, `*`; of the periods that cover the
+  window the one with the latest `valid_from` wins), so historization holds
+  across price changes and a price written just before a usage row applies to
+  it at once. Nothing is loaded in advance and no object of the database
+  connects anywhere, so none of them holds a credential. Usage with **no
   covering price period is never silently zero-rated**: it is written with
   `rated = 0` and `cost = NULL`, excluded from every rollup, and surfaced by
   the `showback_unrated` dead-letter view (`ddl/007`) — fix the tariff gap,
@@ -69,7 +72,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 | Method | Path | Description |
 |---|---|---|
 | `POST` | `/v1/usage` | Ingest UsageRecords (object or array). Idempotent: `recordId` defaults to a deterministic hash of the usage window **and its source** (`source`, org, tenant, blueprint, resource, metric, window start), so two sources never collide on one window. |
-| `POST` | `/v1/pricelists` | Upsert price periods; closes overlapping open periods, reloads the dictionary. |
+| `POST` | `/v1/pricelists` | Upsert price periods; closes overlapping open periods. The next usage row is rated with them. |
 | `GET` | `/v1/pricelists` | List price periods. Needs a reader token (see [Read authorization](#read-authorization-breaking-since-the-composition-level-pages)). |
 | `GET` | `/v1/showback` | Query rollups; name one `tenant` or send a reader token. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). |
 | `POST` | `/v1/admin/rerate` | Recompute a window (`from`, `to` required). |
@@ -385,8 +388,7 @@ migration 014 rebuilds `usage_records`, `price_list`, `showback_records`, `showb
 `showback_daily_by_tag` (the column is in their sorting key, so it cannot be renamed in place).
 For each table it creates the new table from the same DDL file a new estate uses, copies every
 row, compares row counts, swaps the two with `EXCHANGE TABLES`, and drops the old table only
-once the new one holds at least its rows. The views, the rating materialized view and the price
-dictionary are dropped first and recreated by the regular DDL pass. `record_id` is copied, never
+once the new one holds at least its rows. The views and the rating materialized view are dropped first and recreated by the regular DDL pass. `record_id` is copied, never
 recomputed: its hash input and byte layout are unchanged, so records stay deduplicated across the
 upgrade. A database without the old column (new, empty or already migrated) is not touched.
 Usage POSTed between the views being dropped and recreated is stored but not rated; run
@@ -405,6 +407,12 @@ server comes up first and the schema migration is retried until ClickHouse answe
 - **Permanent** errors exit non-zero at once with the error: authentication failure, a SQL error in the embedded DDL, and any error
   that is not recognised, so a misconfiguration is not hidden behind endless retries.
 - The chart's probes already fit this (liveness `/healthz`, readiness `/readyz`); it needs no value.
+- The Deployment's strategy is `Recreate`, whatever `replicaCount` is (it is not a value): showback owns the schema and migrates it at start-up, so two
+  releases never run against one database at once. At an upgrade the pods stop, then the new ones start; for the seconds that takes (the migration of the
+  release that retired the price dictionary: a swap of one query and a drop) the data endpoints answer `503` or refuse the connection. A sender retries
+  and loses nothing, and nothing is counted twice, because every usage record is idempotent by its record id: cmp-usage-collector keeps a failed window
+  for the next poll (the child reader up to three times its late limit, 30 minutes by default), and the `krateo-llm-usage-writer` job retries with a
+  doubling delay and sends the last six windows again at every run.
 - `hack/wait-e2e.sh` proves it on every PR: showback starts, ClickHouse 30s later, and showback becomes ready with `RestartCount` 0.
 
 ## Run
@@ -435,7 +443,7 @@ Raw rows are kept for a configurable time, the daily rollups forever.
 | `usage_observed` | raw (what a feed saw per window) | `retention.rawMonths` |
 | `showback_daily`, `showback_daily_by_tag` | rollup | forever (no TTL) |
 | `showback_monthly`, `showback_monthly_by_tag`, `showback_unrated` | views | derived, no storage of their own |
-| `price_list` and the price views/dictionary | configuration | forever |
+| `price_list` and the `price_periods` view | configuration | forever |
 
 - The TTL counts from the row's `window_start`, not from ingestion: a row is deleted `rawMonths`
   months after the usage window it describes. `retention.rawMonths` (env `RAW_RETENTION_MONTHS`) is
@@ -541,34 +549,51 @@ on disk, 7.7 bytes a row. Thirty days of that is about 0.8 GiB; the cost is line
 ## ClickHouse user
 
 showback connects with the username and password in its configuration (`clickhouse.username`,
-`clickhouse.password` or `clickhouse.existingSecret`); the price dictionary uses the same
-credentials for its own connection, so a ClickHouse that closes the `default` user works. The user
-needs exactly these privileges, in one statement (a users.d user reads only its first grants item),
-scoped to showback's database (`clickhouse.database`, `showback` by default; with another name,
-change the first `ON` clause). `SYSTEM RELOAD DICTIONARY` is the one exception: ClickHouse only
-grants it globally, not on a database:
+`clickhouse.password` or `clickhouse.existingSecret`), and with them only: nothing it stores in ClickHouse connects anywhere, so no
+table, view or dictionary carries a credential. (Up to release 0.14.0 a price dictionary did: its definition held this user and password,
+in the server's metadata files and in every `BACKUP` of the database. Starting the new release drops it, see the CHANGELOG; a backup taken
+before still holds the old password, so rotate it if such a backup left your control.) The user needs exactly these
+privileges, in one statement (a users.d user reads only its first grants item), scoped to showback's database (`clickhouse.database`,
+`showback` by default; with another name, change the `ON` clause):
 
 ```sql
-GRANT CREATE DATABASE, CREATE TABLE, CREATE DICTIONARY, DROP TABLE, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, ALTER MODIFY TTL, ALTER ADD COLUMN, ALTER MODIFY ORDER BY, ALTER VIEW MODIFY QUERY, dictGet, SYSTEM VIEWS ON showback.*, SYSTEM RELOAD DICTIONARY ON *.*
+GRANT CREATE DATABASE, CREATE TABLE, DROP TABLE, DROP DICTIONARY, SELECT, INSERT, OPTIMIZE, ALTER MODIFY TTL, ALTER ADD COLUMN, ALTER MODIFY ORDER BY, ALTER VIEW MODIFY QUERY, SYSTEM VIEWS ON showback.*
 ```
 
-What each is for: `CREATE DATABASE/TABLE/DICTIONARY` (the start-up migration, including the
-views, which ClickHouse creates under `CREATE TABLE`, and the price dictionary, which is replaced at
-every start), `DROP TABLE/DICTIONARY` (the one-time rename migration rebuilds tables and recreates
-the views and the dictionary; `DROP TABLE` also covers views), `INSERT` (usage, price
-periods, the rename copy), `SELECT` (reads, the rating chain, the dictionary's source), `dictGet`
-(rating), `OPTIMIZE` (`POST /v1/admin/rerate`), `ALTER MODIFY TTL` (the start-up migration sets or
+That is `hack/clickhouse/grants.smaller.sql`. The statement krateo-observability gives `showback_app` today (`hack/clickhouse/grants.sql`, generated from its
+chart) still lists three privileges only the price dictionary needed: `CREATE DICTIONARY`, `dictGet` and `SYSTEM RELOAD DICTIONARY ON *.*` (the one
+grant ClickHouse only gives globally). showback works with that list and with the smaller one; both are proven (below). `DROP DICTIONARY` stays for
+this release, because the start drops the dictionary an older release left; it can go in the release after every estate has been through this one.
+
+What each is for: `CREATE DATABASE/TABLE` (the start-up migration, including the
+views, which ClickHouse creates under `CREATE TABLE`), `DROP TABLE` (the one-time rename migration rebuilds tables and recreates
+the views; it also covers views), `DROP DICTIONARY` (the start drops the price dictionary of release 0.14.0 and before), `INSERT` (usage, price
+periods, the rename copy), `SELECT` (reads, and the rating chain: a view reads with the rights of the one who inserts), `OPTIMIZE` (`POST /v1/admin/rerate`),
+`ALTER MODIFY TTL` (the start-up migration sets or
 removes the raw retention TTL: see Retention), `ALTER ADD COLUMN` (the start-up migration adds the composition columns to an existing
-estate), `SYSTEM RELOAD DICTIONARY` (after a price upsert),
-`ALTER MODIFY ORDER BY` (the start-up migration that changes the sorting key of `usage_observed`), `ALTER VIEW MODIFY QUERY` (the in-place swap of
+estate), `ALTER MODIFY ORDER BY` (the start-up migration that changes the sorting key of `usage_observed`), `ALTER VIEW MODIFY QUERY` (the in-place swap of
 the rating view's query), `SYSTEM VIEWS` (the rollup refresh in re-rating). The one-minute usage samples (`SAMPLES_RETENTION_DAYS` above 0) need nothing
 more: their tables are created with `CREATE TABLE`, written and read with `INSERT` and `SELECT` (the hourly rollup is an `INSERT ... SELECT`), and their
-retention is set, changed and removed with `ALTER MODIFY TTL`. `hack/clickhouse/grants.sql` is the same
-statement, and `hack/clickhouse/prove-grants.sh` (CI job `grants`) proves it: against a ClickHouse
-with no `default` user the whole lifecycle passes with these privileges, with the usage samples off and on (a first start and the upgrade of the
-previous release's estate, writing and reading samples, rolling them up, changing and switching off their retention), and fails with any one
-of them removed (`CREATE VIEW` and `DROP VIEW` were in the first list and the proof showed them
+retention is set, changed and removed with `ALTER MODIFY TTL`. `hack/clickhouse/prove-grants.sh` (CI job `grants`) proves it: against a ClickHouse
+with no `default` user the whole lifecycle passes with these privileges and with the longer list of `hack/clickhouse/grants.sql`, with the usage samples off and on (a first start and the upgrade of the
+estates of releases 0.12.9 and 0.14.0, writing and reading samples, rolling them up, changing and switching off their retention), and fails with any one
+of the smaller list removed (`CREATE VIEW` and `DROP VIEW` were in the first list and the proof showed them
 unneeded, so they are not granted).
+
+### No credential in the database
+
+`hack/clickhouse/prove-no-credential.sh` (CI job `grants`) looks where a credential would be written: the metadata files of the server and a real `BACKUP`
+of the database. Against the estate release 0.14.0 leaves it finds the application user's password in both (the control: a search that finds nothing
+proves nothing); after the new release starts on that estate, on a restore of it (with and without its dictionary, as a platform that leaves the dictionary
+out of a backup would make it) and on an empty database, it finds it in neither. A dropped dictionary's definition is removed when the `DROP DICTIONARY` returns,
+with or without `SYNC` (measured; ClickHouse keeps a dropped *table*'s definition in `metadata_dropped` for `database_atomic_delay_before_drop_table_sec`, 8 minutes
+by default, and the script searches that directory too). A backup taken before the upgrade still holds the old password.
+
+**Going back.** The previous release (0.14.0 and before) cannot start on an upgraded database: it swaps its own query into the rating view first, that query
+names the dictionary, and ClickHouse refuses it (`Dictionary ... not found`). The database stays as the new release left it. To run the previous release anyway,
+create its dictionary first with the statement of its `ddl/004_price_dict.sql` and the showback user's credentials in the source (which puts the password back in
+the definition); starting the new release again drops it again.
+`TestStatementsHoldNoCredentialSlot` and `TestFreshStart_SendsNoCredential` prove that no statement showback sends contains the configured password.
 
 ### Tenant grants
 
@@ -607,8 +632,8 @@ helm install showback helm/showback \
 | `AUTH_READERS` | `[]` | JSON: `[{"user","metrics"}]`, who may call `GET /v1/usage/sum` |
 
 Notes: quantities/costs are `Float64` (showback, not billing-grade
-accounting). The price dictionary source assumes the engine's ClickHouse
-user can read `price_periods`/`price_list` locally. Watch the
+accounting). The rating view reads `price_periods`/`price_list` with the rights of the
+user that inserts the usage. Watch the
 `showback_unrated` view for usage no price period covers (tariff gaps):
 add the missing period, then `POST /v1/admin/rerate` for the window.
 
