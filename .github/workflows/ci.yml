@@ -57,7 +57,7 @@ jobs:
           # (TestGrants_Lifecycle needs the users.d ClickHouse of the `grants` job and skips here.)
           if grep '^--- SKIP' "$RUNNER_TEMP/test.log" | grep -v 'TestGrants_Lifecycle\|TestAtRest' | grep -q .; then echo "::error::a test was skipped"; exit 1; fi
           # The restore step's statements are run by these tests; they must have run and passed, not only not been skipped.
-          for t in TestRestoreOpenRows_WithoutTheStep TestRestoreOpenRows_TenantDoesNotReturn TestRestoreOpenRows_TheStatement TestRestoreOpenRows_NothingOfTheOutageIsBilled TestRestoreOpenRows_ResourceFoundAgainUnderANewUID TestRestoreOpenRows_FeedBehindTheBackup TestRestoreOpenRows_JoinUseNulls; do
+          for t in TestRestoreOpenRows_WithoutTheStep TestRestoreOpenRows_TenantDoesNotReturn TestRestoreOpenRows_TheStatement TestRestoreOpenRows_NothingOfTheOutageIsBilled TestRestoreOpenRows_ResourceFoundAgainUnderANewUID TestRestoreOpenRows_FeedBehindTheBackup TestRestoreOpenRows_JoinUseNulls TestRestoreOpenRows_SameFeedAsDerive; do
             grep -q "^--- PASS: $t " "$RUNNER_TEMP/test.log" || { echo "::error::$t did not run and pass"; exit 1; }
           done
 

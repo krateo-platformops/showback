@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -291,5 +292,35 @@ func TestRestoreOpenRows_JoinUseNulls(t *testing.T) {
 	}
 	if got := rorOpen(t, ctl); got != "" {
 		t.Errorf("the control (no SETTINGS clause, join_use_nulls = 1): open rows %q; if a ClickHouse leaves it open the clause is what closes it", got)
+	}
+}
+
+// The statement ends a row at the watermark of ITS feed; derive.go gates every row on feed 'external'. If the two ever differ, the statement
+// would end rows at a time the derivation does not use. The statement's source is the built-in name, too.
+func TestRestoreOpenRows_SameFeedAsDerive(t *testing.T) {
+	re := regexp.MustCompile(`feed_state FINAL\s+WHERE feed = '([^']*)'`)
+	feedOf := func(q, what string) string {
+		m := re.FindAllStringSubmatch(q, -1)
+		if len(m) != 1 {
+			t.Fatalf("%s: want exactly one feed_state filter, found %d", what, len(m))
+		}
+		return m[0][1]
+	}
+	st := &Store{db: "d"}
+	if got := feedOf(st.deriveCandidates(time.Now(), time.Now(), 0), "derive.go"); got != FeedExternal {
+		t.Errorf("derive.go gates on feed %q, not %q", got, FeedExternal)
+	}
+	if got := feedOf(rorSQL(t, st, "close-open-rows.sql"), "close-open-rows.sql"); got != FeedExternal {
+		t.Errorf("close-open-rows.sql reads feed %q, not %q", got, FeedExternal)
+	}
+	if !strings.Contains(rorSQL(t, st, "close-open-rows.sql"), "'"+SourceRestoreClose+"'") {
+		t.Errorf("close-open-rows.sql does not write source %q", SourceRestoreClose)
+	}
+	found := false
+	for _, s := range BuiltinSources() {
+		found = found || s == SourceRestoreClose
+	}
+	if !found {
+		t.Errorf("%q is not in BuiltinSources", SourceRestoreClose)
 	}
 }
