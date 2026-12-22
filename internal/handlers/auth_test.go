@@ -41,6 +41,10 @@ type fakeBackend struct {
 	samples     []store.Sample
 	hasSamples  bool
 	rollupAsked []store.UtilParams
+	// showback reads over tags
+	catalogQuery *store.QueryParams
+	tagQuery     *store.QueryParams
+	plainQuery   *store.QueryParams
 }
 
 func (f *fakeBackend) Ping(context.Context) error { return nil }
@@ -53,7 +57,17 @@ func (f *fakeBackend) UpsertPrices(_ context.Context, e []store.PriceEntry) erro
 	return nil
 }
 func (f *fakeBackend) ListPrices(context.Context) ([]store.PriceEntry, error) { return nil, nil }
-func (f *fakeBackend) QueryShowback(context.Context, store.QueryParams) ([]store.ShowbackRow, error) {
+func (f *fakeBackend) TagCatalog(_ context.Context, q store.QueryParams) ([]store.TagCatalogEntry, error) {
+	f.catalogQuery = &q
+	return nil, nil
+}
+func (f *fakeBackend) QueryShowbackTags(_ context.Context, q store.QueryParams) ([]store.ShowbackRow, error) {
+	f.tagQuery = &q
+	return nil, nil
+}
+
+func (f *fakeBackend) QueryShowback(_ context.Context, q store.QueryParams) ([]store.ShowbackRow, error) {
+	f.plainQuery = &q
 	return nil, nil
 }
 func (f *fakeBackend) RawMonths() int                                     { return f.rawMonths }
@@ -291,8 +305,8 @@ func TestAdminEndpoints(t *testing.T) {
 // issuer's key, with an admin group. A read that names exactly one tenant needs no token (the tenant RESTAction guard pins it).
 func TestCrossTenantReadsNeedAnAdminJWT(t *testing.T) {
 	const rng = "from=2026-12-14T00:00:00Z&to=2026-12-15T00:00:00Z"
-	cross := []string{"/v1/showback", "/v1/showback?granularity=monthly", "/v1/showback?tenant=", "/v1/pricelists", "/v1/feeds", "/v1/unattributed?" + rng, "/v1/unattributed?tenant=&" + rng}
-	pinned := []string{"/v1/showback?tenant=acme", "/v1/showback?tenant=acme&tagKey=composition_id", "/v1/feeds?tenant=acme", "/v1/unattributed?tenant=acme&" + rng}
+	cross := []string{"/v1/showback", "/v1/showback?granularity=monthly", "/v1/showback?tenant=", "/v1/tags", "/v1/showback?tag=a:b", "/v1/showback?tagKey=a&tagKey=b", "/v1/pricelists", "/v1/feeds", "/v1/unattributed?" + rng, "/v1/unattributed?tenant=&" + rng}
+	pinned := []string{"/v1/showback?tenant=acme", "/v1/showback?tenant=acme&tagKey=composition_id", "/v1/tags?tenant=acme", "/v1/showback?tenant=acme&tag=a:b&tagKey=c&tagKey=d", "/v1/feeds?tenant=acme", "/v1/unattributed?tenant=acme&" + rng}
 	mux, fb := server(t, auth.ModeEnforce, tokens)
 	admin := jwt(t, "alice", []string{"staff", "platform-admins"}, nil)
 	user := jwt(t, "bob", []string{"staff"}, nil)

@@ -22,6 +22,8 @@ func openPair(t *testing.T, name string) (oldSt, newSt *Store) {
 	oldSt = testStore(t, name+"old")
 	oldSt.zeroTenants = lookupZero
 	applyReleaseSnapshotZero(t, oldSt, "release-0.14.0", "", "", 13, lookupZero)
+	// The frozen release has no tags on its ledger; the candidate SELECT reads them, so the table gets the column the current start adds.
+	exec(t, oldSt, "ALTER TABLE "+oldSt.db+".resource_revisions ADD COLUMN IF NOT EXISTS tags Map(String, String)")
 	newSt = testStore(t, name+"new")
 	newSt.zeroTenants = lookupZero
 	newSt.rawMonths = 13

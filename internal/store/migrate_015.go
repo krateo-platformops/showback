@@ -28,7 +28,7 @@ import (
 // none of them expire. The price tables are configuration, not usage.
 var rawTables = []string{"usage_records", "showback_records"}
 
-var rollupViews = []string{"mv_showback_daily", "mv_showback_daily_by_tag"}
+var rollupViews = []string{"mv_showback_daily", "mv_showback_daily_by_tag", "mv_showback_daily_by_tags"}
 
 var (
 	ttlMonths     = regexp.MustCompile(`(?s)\bTTL\b[^\n]*?toIntervalMonth\((\d+)\)`)

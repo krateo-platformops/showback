@@ -192,3 +192,42 @@ func TestRosterIsStoredAsPosted(t *testing.T) {
 		t.Errorf("%+v", fb.rosters)
 	}
 }
+
+// A revision may carry the tags of its composition; beyond the bounds, or under a reserved name, it is refused with a 400 and reaches no store.
+func TestLedgerRevisionTags(t *testing.T) {
+	mux, fb := server(t, auth.ModeEnforce, tokens)
+	with := func(tags string) string {
+		return `{"revisions":[` + strings.Replace(revision, `"ended_estimated":false`, `"ended_estimated":false,"tags":`+tags, 1) + `]}`
+	}
+	var many []string
+	for i := 0; i < 17; i++ {
+		many = append(many, `"k`+strings.Repeat("x", i)+`":"v"`)
+	}
+	for name, tags := range map[string]string{
+		"reserved":      `{"class":"ssd"}`,
+		"too many":      `{` + strings.Join(many, ",") + `}`,
+		"empty value":   `{"environment":""}`,
+		"long value":    `{"environment":"` + strings.Repeat("a", 64) + `"}`,
+		"control":       `{"environment":"a\nb"}`,
+		"bad key":       `{"a b":"v"}`,
+		"not a string":  `{"environment":1}`,
+		"not an object": `["a"]`,
+	} {
+		if w := do(mux, "POST", "/v1/resources", "tlr", with(tags)); w.Code != 400 {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	if len(fb.revisions) != 0 {
+		t.Error("a refused revision reached the store")
+	}
+	if w := do(mux, "POST", "/v1/resources", "tlr", with(`{"environment":"prod","owner":"città"}`)); w.Code != 202 {
+		t.Fatalf("tags accepted: %d %s", w.Code, w.Body)
+	}
+	if len(fb.revisions) != 1 || fb.revisions[0].Tags["environment"] != "prod" || fb.revisions[0].Tags["owner"] != "città" {
+		t.Errorf("stored: %+v", fb.revisions)
+	}
+	// without tags the revision is what it was
+	if w := do(mux, "POST", "/v1/resources", "tlr", `{"revisions":[`+revision+`]}`); w.Code != 202 || fb.revisions[len(fb.revisions)-1].Tags != nil {
+		t.Errorf("no tags: %d %+v", w.Code, fb.revisions)
+	}
+}

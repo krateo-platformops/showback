@@ -43,20 +43,21 @@ func (s *Store) deriveCandidates(lo, hi time.Time, grace time.Duration) string {
 SELECT
   substring(lower(hex(SHA256(concat('ledger', char(0), org, char(0), tenant, char(0), blueprint, char(0), resource_id, char(0), metric, char(0),
     formatDateTime(window_start, '%%Y-%%m-%%dT%%H:%%i:%%SZ', 'UTC'), char(0),
-    if(composition_id != '' OR class != '', concat(composition_id, char(0), class, char(0)), ''))))), 1, 32) AS record_id,
+    if(composition_id != '' OR class != '', concat(composition_id, char(0), class, char(0)), ''),
+    if(length(rtags) > 0, concat(arrayStringConcat(arraySort(arrayMap((k, v) -> concat(k, '=', v), mapKeys(rtags), mapValues(rtags))), char(0)), char(0)), ''))))), 1, 32) AS record_id,
   org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end,
-  mapFilter((k, v) -> v != '', map('composition_id', composition_id, 'blueprint_version', blueprint_version, 'class', class)) AS tags,
+  mapConcat(rtags, mapFilter((k, v) -> v != '', map('composition_id', composition_id, 'blueprint_version', blueprint_version, 'class', class))) AS tags,
   'ledger' AS source, composition_id, blueprint_version, class
 FROM
 (
-  SELECT org, tenant, blueprint, resource_id, metric, unit, composition_id, blueprint_version, class,
+  SELECT org, tenant, blueprint, resource_id, metric, unit, composition_id, blueprint_version, class, rtags,
          toDateTime64(wsu, 3, 'UTC') AS window_start, toDateTime64(wsu + 3600, 3, 'UTC') AS window_end,
          if(kind = 'created', 1., level * (least(e_u, toFloat64(wsu) + 3600) - greatest(s_u, toFloat64(wsu))) / 3600) AS quantity
   FROM
   (
     SELECT org, tenant, blueprint, blueprint_version, resource_id, if(type = 'composition', 'composition', unit) AS unit, 'interval' AS kind, level, s_u, e_u,
            if(type = 'composition', 'composition.active', metric) AS metric,
-           if(type = 'composition', resource_id, composition_id) AS composition_id, class,
+           if(type = 'composition', resource_id, composition_id) AS composition_id, class, rtags,
            arrayJoin(range(
              toUInt64(intDiv(toUInt64(greatest(s_u, %[3]d)), 3600) * 3600),
              toUInt64(ceil(least(e_u, %[4]d))), 3600)) AS wsu
@@ -64,7 +65,7 @@ FROM
     (
       SELECT tenant, org, composition_id, resource_id, type, blueprint, blueprint_version, metric, unit,
              if(type = 'composition', 1., quantity) AS level,
-             if(type = 'managed-resource', attributes['class'], '') AS class,
+             if(type = 'managed-resource', attributes['class'], '') AS class, tags AS rtags,
              toUnixTimestamp64Milli(greatest(revision_start, started_at)) / 1000. AS s_u,
              toUnixTimestamp64Milli(least(if(next_start = toDateTime64(0, 3, 'UTC'), %[1]s, next_start), ifNull(ended_at, %[1]s))) / 1000. AS e_u
       FROM
@@ -78,11 +79,12 @@ FROM
     UNION ALL
 
     SELECT org, tenant, blueprint, blueprint_version, resource_id, 'composition' AS unit, 'created' AS kind, 1. AS level, 0. AS s_u, 0. AS e_u,
-           'composition.created' AS metric, resource_id AS composition_id, '' AS class,
+           'composition.created' AS metric, resource_id AS composition_id, '' AS class, rtags,
            toUInt64(intDiv(toUInt64(started_u), 3600) * 3600) AS wsu
     FROM
     (
       SELECT tenant, any(org) AS org, resource_id, argMin(blueprint, revision_start) AS blueprint, argMin(blueprint_version, revision_start) AS blueprint_version,
+             argMin(tags, revision_start) AS rtags,
              min(toUnixTimestamp64Milli(started_at)) / 1000. AS started_u
       FROM %[2]s.resource_revisions FINAL
       WHERE type = 'composition'
