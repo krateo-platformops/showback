@@ -607,7 +607,7 @@ spec:
     placeholderKey: app.showback.common.last-day
     queryParam: range
     size: middle
-    defaultValue: 1d
+    # NO defaultValue: a page may hold at most one URL-bound Select with a preset (the month's), see the README. The RESTAction reads a missing range as one day.
     options:
       - {label: Last hour, labelKey: app.showback.common.last-hour, value: 1h}
       - {label: Last day, labelKey: app.showback.common.last-day, value: 1d}

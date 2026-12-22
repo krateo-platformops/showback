@@ -506,7 +506,7 @@ unless `series=false`; a read across tenants returns the summary only (`series=t
 path, so a tenant's page can only name its own tenant); a read across tenants (no `tenant`) needs the signed-in admin's token, as `GET /v1/feeds`
 does: `401` without a token or with one that does not verify, `403` for a user that is not an admin. `composition_id` and `by` need a `tenant`.
 
-**Pages.** The tenant **Costs** page has a *Utilization range* Select (last hour, day, 7 days, 30 days; `?range=`, a day by default) and, next to it, a
+**Pages.** The tenant **Costs** page has a *Utilization range* Select (last hour, day, 7 days, 30 days; `?range=`; no range in the address means the last day, the Select has no preset of its own) and, next to it, a
 date range picker for a custom window (`?from=` and `?to=`, whole days as RFC 3339 times in the viewer's time zone; set, they win over the Select; clearing
 the picker returns to the preset), a table per
 metric (average, peak, latest, windows) and a table per composition; a composition's detail view shows that composition's rows. The admin
@@ -758,3 +758,22 @@ frontend-crds floor of the chart (the widgets used are all declared there).
 ### After a restore
 
 A restored ledger comes back with rows that are still open; `hack/restore/close-open-rows.sql` ends them at the time their feed last saw them, before showback starts, so that a tenant is not billed for the outage. See `docs/restore.md`.
+
+
+## Rules for the portal pages
+
+The pages are drawn by the portal's frontend, whose handling of Selects that are bound to the address has limits. A page that does not respect them can freeze the browser tab (measured on a
+production build of frontend 1.8.233: the address flipped hundreds of times in half a minute and the page stopped answering).
+
+1. Put `defaultValue` on at most one Select per page that is bound to the address (`queryParam`) while the platform may run a frontend older than 1.8.235. With two or more, such a frontend can keep
+   re-reading the page's data without end when the address has no parameters. From frontend 1.8.235 on, several are safe; a chart that relies on it must require `krateo.io/requires-frontend: ">= 1.8.235"`.
+2. Never rely on a parameter being in the address. A RESTAction must give every parameter it reads a default of its own, the same one the page shows, and treat `*` as "all", because clearing a Select with a
+   default writes `*`.
+3. A Select with several choices writes them into one parameter, separated by commas. From frontend 1.8.235 on, a comma inside a value is written as `\,` and a backslash as `\\`. A RESTAction that splits such
+   a parameter must undo that; values without a comma are written exactly as before.
+
+On the pages of this chart the month Select keeps its preset (this month, from the page's own answer). The range Select of the Costs page and of the admin page has none: no `range`, `*` or an unknown value is the
+last day, decided by the RESTAction, and the placeholder says so ("Last day"). `*` as the month means all months, `*` as the tenant means all tenants (admin page only).
+
+`hack/portal/portal_lib.py` (`presets`) counts the presets of every rendered page and `test-portal.py` / `test-composition.py` fail for a second one (with planted
+counter-examples). The limit may be relaxed from frontend 1.8.235, which repairs the remounting.

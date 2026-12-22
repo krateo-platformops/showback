@@ -421,7 +421,7 @@ check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] 
 for n in ("costs-range", "costs-heading-utilization", "costs-heading-utilization-compositions"):
     resolve(tw, n, uo)
 sel = next(d for d in tw if d["metadata"]["name"] == "costs-range")["spec"]["widgetData"]
-check(sel["queryParam"] == "range" and [o["value"] for o in sel["options"]] == ["1h", "1d", "7d", "30d"] and sel["defaultValue"] == "1d", "the range Select is bound to ?range with the four presets, a day by default")
+check(sel["queryParam"] == "range" and [o["value"] for o in sel["options"]] == ["1h", "1d", "7d", "30d"] and "defaultValue" not in sel and sel["placeholder"] == "Last day", "the range Select is bound to ?range with the four presets and no preset of its own: a missing range is the last day")
 check("range" in next(d for d in tw if d["metadata"]["name"] == "page-costs")["metadata"]["annotations"]["krateo.io/filter-keys"], "the page root lists range among its filter keys")
 sel_ids = [x["id"] for x in next(d for d in tw if d["metadata"]["name"] == "costs-filters")["spec"]["resourcesRefs"]["items"]]
 check(sel_ids == ["month", "range", "dates"], "the filters row holds the month, the range and the date picker")
@@ -468,6 +468,23 @@ for n in ("sba-range", "sba-util-filters", "sba-tab-utilization", "sba-heading-u
     resolve(admin, n, auo)
 atabs = next(d for d in admin if d["metadata"]["name"] == "sba-tabs")["spec"]["resourcesRefs"]["items"]
 check(any(x["name"] == "sba-tab-utilization" for x in atabs), "the admin tabs reach the utilization tab")
+
+# ONE preset per page (frontend <= 1.8.234 freezes the tab with two, see README)
+for label, group in (("Costs", tw), ("Showback admin", admin)):
+    p_ = L.presets(group)
+    check(len(p_) <= 1, f"{label}: at most one URL-bound Select with a preset ({p_})")
+check(L.presets([d for d in tw if d["metadata"]["name"] == "costs-month"]) == ["costs-month"] and L.presets([d for d in admin if d["metadata"]["name"] == "sba-month"]) == ["sba-month"], "the month Select is the one preset of each page")
+ctl = copy.deepcopy(next(d for d in tw if d["metadata"]["name"] == "costs-range"))
+ctl["spec"]["widgetData"]["defaultValue"] = "1d"
+check(len(L.presets(tw + [ctl]) ) == 2 and len(L.presets([d for d in tw if d["metadata"]["name"] != "costs-range"] + [ctl])) == 2, "PLANTED CONTROL: a second Select with a preset on the Costs page is counted")
+ctl2 = copy.deepcopy(next(d for d in admin if d["metadata"]["name"] == "sba-tenant"))
+ctl2["spec"]["widgetDataTemplate"] = [{"forPath": "defaultValue", "expression": "${ .x }"}]
+check(len(L.presets(admin + [ctl2])) == 2, "PLANTED CONTROL: a preset written by a template is counted too")
+# the RESTAction reads a missing range as a day
+check(L.jq(ua["utilization"], {}) == "/v1/utilization?tenant=acme&series=false&range=1d", "no range parameter: the tenant utilization reads one day")
+check(L.jq(us["utilization"]["path"], {}) == "/v1/utilization?series=false&range=1d", "no range parameter: the admin utilization reads one day")
+check(L.jq(ua["utilization"], {"range": "*"}) == "/v1/utilization?tenant=acme&series=false&range=1d" and L.jq(us["utilization"]["path"], {"range": "*"}) == "/v1/utilization?series=false&range=1d", "a cleared range (*): both pages read one day")
+check(jqf(UF, {k: v for k, v in UT.items() if k != "range"})["range"] == "1d" and jqf(AUF, {k: v for k, v in AU.items() if k != "range"})["range"] == "1d", "no range parameter: both pages report the range as 1d")
 
 # the Kyverno background controller can create what the policy generates
 kr = next(d for d in on if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "showback-kyverno-background")

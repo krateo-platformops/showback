@@ -9,6 +9,11 @@
 - Month sentences (empty state, "No priced rows for", "Total for", the detail subtitle) are keyed with a `{month}` parameter that today carries the English month name; it becomes the portal's month token when the pinned frontend has it. Not yet keyed: the month Select's option labels, the per-day chart labels and the Period cell (they need the month token), and the RangePicker placeholder (no key field in the CRD). The Add charge form's field labels and help use the schema's `titleKey`/`descriptionKey`, and its success message a key without the Charge's name.
 - `hack/portal/test-textkeys.py` fails for any text of any widget (static, written by a template, or built inside a jq cell) without its key, and lists the texts that cannot be keyed yet; each entry must still be needed. `hack/portal/test-rbac.py` walks everything each page can reach (static references, every widget a `resourcesRefsTemplate` can name in any branch, the RESTAction behind each `apiRef`) against the rules of the Role that opens the page, `resourceNames` included, and fails on a reference to an object nobody renders. Both have planted controls and run in CI.
 
+### Fixed (a tab froze on the Costs page)
+
+- **Before you upgrade:** nothing.
+- **What.** The tenant Costs page and the admin Showback page had two URL-bound Selects with a preset (the month, and the range with `defaultValue: 1d`). On frontend 1.8.233 each took the other's parameter into its own request, was remounted and withdrew its preset, so the address flipped hundreds of times and the tab froze. The range Select now has no preset: a missing `range` is the last day (the RESTActions already read it so), and the placeholder says "Last day". Tests fail for a second preset on any page; README, "Rules for the portal pages".
+
 ### Added (a step for the ledger after a restore: `hack/restore/close-open-rows.sql`)
 
 - **Why.** A backup of the database holds resource-ledger rows that were still open. Restored into a new cluster, they are ended only when the reader of a tenant of the same name first polls, and showback then derives hourly usage for the whole outage: measured, 116 rows and 10.73 EUR for 30 hours on a tenant of 0.37 EUR an hour; after 3 weeks the last 72 hours (26.64 EUR), and the rest by a remeter (186.11 EUR).

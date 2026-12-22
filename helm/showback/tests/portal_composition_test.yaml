@@ -317,7 +317,7 @@ tests:
     asserts:
       - isKind: {of: Select}
       - equal: {path: spec.widgetData.queryParam, value: range}
-      - equal: {path: spec.widgetData.defaultValue, value: 1d}
+      - notExists: {path: spec.widgetData.defaultValue}
   - it: the admin Utilization tab has a RangePicker writing from and to, next to the range Select
     set: *on
     template: templates/portal/costs-platform.yaml

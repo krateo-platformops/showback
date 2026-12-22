@@ -248,3 +248,22 @@ def policy_objects(policy, ns, user):
     objs = _cel_value(v[m.group(1)], ns, user, path)
     assert isinstance(objs, list) and all(isinstance(o, dict) for o in objs), "the variable is a list of objects"
     return objs
+
+
+def presets(widgets):
+    """The URL-bound single Selects of ONE page that stand for a value while the address lacks their parameter: a `defaultValue`, or a
+    widgetDataTemplate that writes one. frontend (up to 1.8.234) cannot hold two of them on one page: each takes the other's parameter into its own
+    request, is remounted and withdraws its preset, and the address flips until the tab freezes. May be relaxed from frontend 1.8.235."""
+    out = []
+    for w in widgets:
+        if w["kind"] != "Select":
+            continue
+        wd = w["spec"].get("widgetData", {})
+        if not wd.get("queryParam") or wd.get("mode") in ("multiple", "tags"):
+            continue
+        if wd.get("defaultValue") not in (None, "") or any(t["forPath"] == "defaultValue" for t in w["spec"].get("widgetDataTemplate", []) or []):
+            out.append(w["metadata"]["name"])
+    return out
+
+
+PAGE_PREFIXES = {"Cost showback": "showback-", "Costs": "costs-", "Showback admin": "sba-"}
