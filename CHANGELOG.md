@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed (a tab froze on the Costs page)
+
+- **Before you upgrade:** nothing.
+- **What.** The tenant Costs page and the admin Showback page had two URL-bound Selects with a preset (the month, and the range with `defaultValue: 1d`). On frontend 1.8.233 each took the other's parameter into its own request, was remounted and withdrew its preset, so the address flipped hundreds of times and the tab froze. The range Select now has no preset: a missing `range` is the last day (the RESTActions already read it so), and the placeholder says "Last day". Tests fail for a second preset on any page; README, "Rules for the portal pages".
+
 ### Added (a step for the ledger after a restore: `hack/restore/close-open-rows.sql`)
 
 - **Why.** A backup of the database holds resource-ledger rows that were still open. Restored into a new cluster, they are ended only when the reader of a tenant of the same name first polls, and showback then derives hourly usage for the whole outage: measured, 116 rows and 10.73 EUR for 30 hours on a tenant of 0.37 EUR an hour; after 3 weeks the last 72 hours (26.64 EUR), and the rest by a remeter (186.11 EUR).
