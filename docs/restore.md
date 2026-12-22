@@ -18,9 +18,9 @@ Run it with showback stopped (its Deployment at 0, and the writers that post to 
 
 Both files are one statement each, without a semicolon at the end, so that a recipe can send them as one argument: with a ClickHouse login that may
 insert into `showback`, for example `ch "$(cat hack/restore/close-open-rows.sql)"`. Take the files from the tag of the release that is being started,
-not from a copy. The statement carries `SETTINGS join_use_nulls = 0` because a session with `join_use_nulls = 1` (a setting a user or the server may
-have) would otherwise turn the missing side of its join into NULL and leave a tenant that was never observed open; `TestRestoreOpenRows_JoinUseNulls`
-runs it in such a session, and without the clause.
+not from a copy. The statement ends in `SETTINGS join_use_nulls = 0` so that its result does not depend on the session's setting (a user or the server may set
+`join_use_nulls = 1`). Measured on ClickHouse 26.11: a session with `join_use_nulls = 1` closes a tenant that was never observed with or without the
+clause, because `greatest()` ignores the NULL the join then yields; the clause is a guard, not a fix (`TestRestoreOpenRows_JoinUseNulls`, with the control).
 
 It is safe to run twice: the second run finds nothing open and writes nothing. A row it closed is recognisable: `source = 'restore-close'`
 (a row the reader ended carries `ledger-reader`, and `ended_estimated` alone is set by both). Starting showback afterwards changes none of these rows

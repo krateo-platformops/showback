@@ -262,8 +262,10 @@ func TestRestoreOpenRows_FeedBehindTheBackup(t *testing.T) {
 	}
 }
 
-// A session with join_use_nulls = 1 (a setting someone can put in a user's or the server's profile) must close a tenant that was never
-// observed as well. Without the SETTINGS clause at the end of the statement the join's missing side is NULL, and a row stays open.
+// A session with join_use_nulls = 1 (a setting someone can put in a user's or the server's profile) closes a tenant that was never observed as
+// well. The statement ends in SETTINGS join_use_nulls = 0 so that its result does not depend on the session; the control (the same statement
+// without the clause, same session) shows what the clause changes today: nothing, because greatest() ignores the NULL the join then yields.
+// The clause stays as a guard against a ClickHouse that treats the NULL differently.
 func TestRestoreOpenRows_JoinUseNulls(t *testing.T) {
 	ctx := nullJoins(context.Background())
 	mk := func(name string) *Store {
@@ -273,22 +275,21 @@ func TestRestoreOpenRows_JoinUseNulls(t *testing.T) {
 		return st
 	}
 	st := mk("rorjun")
-	if err := st.conn.Exec(ctx, rorSQL(t, st, "close-open-rows.sql")); err != nil {
+	full := rorSQL(t, st, "close-open-rows.sql")
+	if !strings.HasSuffix(full, " SETTINGS join_use_nulls = 0") {
+		t.Fatal("the statement does not end in SETTINGS join_use_nulls = 0")
+	}
+	if err := st.conn.Exec(ctx, full); err != nil {
 		t.Fatal(err)
 	}
 	if got := rorOpen(t, st); got != "" {
 		t.Errorf("the statement as it is, in a session with join_use_nulls = 1: open rows %q, want none", got)
 	}
-	// the control: the same statement without its SETTINGS clause, in the same session
 	ctl := mk("rorjunctl")
-	q := strings.TrimSuffix(rorSQL(t, ctl, "close-open-rows.sql"), " SETTINGS join_use_nulls = 0")
-	if q == rorSQL(t, ctl, "close-open-rows.sql") {
-		t.Fatal("the statement does not end in SETTINGS join_use_nulls = 0")
-	}
-	if err := ctl.conn.Exec(ctx, q); err != nil {
+	if err := ctl.conn.Exec(ctx, strings.TrimSuffix(rorSQL(t, ctl, "close-open-rows.sql"), " SETTINGS join_use_nulls = 0")); err != nil {
 		t.Fatal(err)
 	}
-	if got := rorOpen(t, ctl); got != "ghost=1" {
-		t.Errorf("the control (no SETTINGS clause, join_use_nulls = 1): open rows %q; the clause is only needed if this is ghost=1", got)
+	if got := rorOpen(t, ctl); got != "" {
+		t.Errorf("the control (no SETTINGS clause, join_use_nulls = 1): open rows %q; if a ClickHouse leaves it open the clause is what closes it", got)
 	}
 }
