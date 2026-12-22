@@ -377,7 +377,7 @@ spec:
              { valueKey: "data", kind: "tag", stringValue: (if .status == "fresh" then "Fresh" elif .status == "stale" then "Stale: " + (if .class == "" then "silent" else .class end) + " (" + (.staleFeeds | join(", ")) + ")" else "Not reported" end),
                stringValueKey: (if .status == "fresh" then "app.showback.admin.tenants.fresh" elif .status == "stale" then (if .class == "" then "app.showback.admin.tenants.stale-silent" else "app.showback.admin.tenants.stale" end) else "app.showback.admin.tenants.not-reported" end),
                stringValueParams: { class: .class, feeds: (.staleFeeds | join(", ")) }, color: (if .status == "fresh" then "success" elif .status == "stale" then "warning" else "gray" end) },
-             (if .unattributed > 0 then { valueKey: "unattributed", kind: "tag", stringValue: ((.unattributed | tostring) + (if .unattributed == 1 then " line" else " lines" end)), stringValueKey: "app.showback.admin.tenants.lines", stringValueParams: { count: .unattributed }, color: "warning" } else { valueKey: "unattributed", kind: "tag", stringValue: "None", stringValueKey: "app.showback.admin.tenants.none", color: "success" } end)
+             (if .unattributed > 0 then { valueKey: "unattributed", kind: "tag", stringValue: ((.unattributed | tostring) + (if .unattributed == 1 then " line" else " lines" end)), stringValueKey: (if .unattributed == 1 then "app.showback.admin.tenants.line-one" else "app.showback.admin.tenants.line-other" end), stringValueParams: { count: .unattributed }, color: "warning" } else { valueKey: "unattributed", kind: "tag", stringValue: "None", stringValueKey: "app.showback.admin.tenants.none", color: "success" } end)
            ] ] }
   resourcesRefs:
     items: []
