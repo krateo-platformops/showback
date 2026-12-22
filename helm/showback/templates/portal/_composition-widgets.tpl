@@ -81,7 +81,11 @@ spec:
   keyExtras: {{ $ke }}
   widgetData:
     title: {{ $nav.label | quote }}
+    {{- if eq $nav.label "Costs" }}
+    titleKey: app.showback.nav.costs
+    {{- end }}
     subtitle: What your compositions cost this month.
+    subtitleKey: app.showback.tenant.subtitle
   resourcesRefs:
     items: []
 ---
@@ -97,12 +101,22 @@ spec:
     namespace: {{ $ns }}
   widgetData:
     title: Composition
+    titleKey: app.showback.common.composition
     subtitle: ""
   widgetDataTemplate:
     - forPath: title
       expression: '${ {{ $defs }} .name + (if .state == "ended" then " (ended)" else "" end) }'
+    - forPath: titleKey
+      expression: '${ if .state == "ended" then "app.showback.tenant.detail.title-ended" else "app.showback.tenant.detail.title" end }'
+    - forPath: titleParams
+      expression: '${ { name: .name } }'
     - forPath: subtitle
       expression: '${ {{ $defs }} (if .blueprint != "" then "Blueprint " + .blueprint + ". " else "" end) + "Cost for " + mlabel(.month) + ": " + (.total | fix2) + " USD." }'
+    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    - forPath: subtitleKey
+      expression: '${ if .blueprint != "" then "app.showback.tenant.detail.subtitle-blueprint" else "app.showback.tenant.detail.subtitle" end }'
+    - forPath: subtitleParams
+      expression: '${ {{ $defs }} { month: mlabel(.month), total: (.total | fix2), blueprint: .blueprint } }'
   resourcesRefs:
     items: []
 ---
@@ -140,7 +154,9 @@ spec:
   widgetData:
     name: month
     prefix: Month
+    prefixKey: app.showback.common.month
     placeholder: This month
+    placeholderKey: app.showback.common.this-month
     queryParam: month
     size: middle
     options: []
@@ -222,6 +238,7 @@ spec:
   widgetData:
     variant: outlined
     title: Data status
+    titleKey: app.showback.tenant.status.title
     allowedResources: [tags]
     items:
       - resourceRefId: chip
@@ -241,12 +258,18 @@ spec:
     namespace: {{ $ns }}
   widgetData:
     title: Month to date
+    titleKey: app.showback.tenant.month-to-date
     precision: 2
     suffix: USD
     value: 0
   widgetDataTemplate:
     - forPath: title
       expression: '${ {{ $defs }} if .month == (now | strftime("%Y-%m")) then "Month to date" else "Total for " + mlabel(.month) end }'
+    - forPath: titleKey
+      expression: '${ if .month == (now | strftime("%Y-%m")) then "app.showback.tenant.month-to-date" else "app.showback.tenant.total-for" end }'
+    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    - forPath: titleParams
+      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
     - forPath: value
       expression: '${ {{ $defs }} (.total // 0) | fix2 }'
   resourcesRefs:
@@ -264,6 +287,7 @@ spec:
     namespace: {{ $ns }}
   widgetData:
     title: AI credit used
+    titleKey: app.showback.tenant.ai.title
     precision: 2
     suffix: USD
     value: 0
@@ -277,6 +301,14 @@ spec:
         elif .creditState == "suspended" then "USD of " + (.allowanceUsd | tostring) + " - suspended" + (if (.creditReason // "") != "" then " (" + (.creditReason | why) + ")" else "" end)
         elif .creditState == "error" then "USD - AI credit unavailable"
         else "USD - No AI credit limit" end }
+    - forPath: suffixKey
+      expression: >-
+        ${ if .creditState == "active" then "app.showback.tenant.ai.of"
+        elif .creditState == "suspended" then (if (.creditReason // "") == "" then "app.showback.tenant.ai.suspended" elif .creditReason == "trial_exhausted" then "app.showback.tenant.ai.suspended-trial" elif .creditReason == "monthly_limit" then "app.showback.tenant.ai.suspended-monthly" else "app.showback.tenant.ai.suspended-reason" end)
+        elif .creditState == "error" then "app.showback.tenant.ai.unavailable"
+        else "app.showback.tenant.ai.unlimited" end }
+    - forPath: suffixParams
+      expression: '${ { allowance: ((.allowanceUsd // 0) | tostring), reason: (.creditReason // "") } }'
   resourcesRefs:
     items: []
 ---
@@ -315,12 +347,18 @@ spec:
     namespace: {{ $ns }}
   widgetData:
     label: Checking
+    labelKey: app.showback.tenant.data.checking
     color: gray
     variant: outlined
   widgetDataTemplate:
     - forPath: label
       expression: >-
         ${ if .status == "fresh" then "Up to date" elif .status == "stale" then "Out of date" + (if (.staleClass // "") != "" then " (" + .staleClass + ")" else "" end) else "No data reported yet" end }
+    - forPath: labelKey
+      expression: >-
+        ${ if .status == "fresh" then "app.showback.tenant.data.fresh" elif .status == "stale" then (if (.staleClass // "") != "" then "app.showback.tenant.data.stale-class" else "app.showback.tenant.data.stale" end) else "app.showback.tenant.data.unknown" end }
+    - forPath: labelParams
+      expression: '${ { class: (.staleClass // "") } }'
     - forPath: color
       expression: '${ if .status == "fresh" then "success" elif .status == "stale" then "warning" else "gray" end }'
   resourcesRefs:
@@ -335,6 +373,7 @@ spec:
   keyExtras: {{ $ke }}
   widgetData:
     text: Compositions
+    textKey: app.showback.tenant.heading.compositions
     level: 4
   resourcesRefs:
     items: []
@@ -359,12 +398,16 @@ spec:
     columns:
       - valueKey: name
         title: Composition
+        titleKey: app.showback.common.composition
       - valueKey: blueprint
         title: Blueprint
+        titleKey: app.showback.common.blueprint
       - valueKey: state
         title: State
+        titleKey: app.showback.common.state
       - valueKey: cost
         title: Cost (USD)
+        titleKey: app.showback.tenant.col.cost-usd
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -372,9 +415,9 @@ spec:
         ${ {{ $defs }} .month as $m | [ (.lines // [])[] | [
              cell("composition"; .composition),
              cell("month"; $m),
-             cell("name"; .name),
-             cell("blueprint"; (if .kind == "platform" then .blueprint + " (platform)" else .blueprint end)),
-             (if .state == "" then cell("state"; "") else { valueKey: "state", kind: "tag", stringValue: (if .state == "ended" then "Ended" else "Active" end), color: (if .state == "ended" then "gray" else "success" end) } end),
+             (if .kind == "charges" then cell("name"; .name) + { stringValueKey: "app.showback.tenant.line.charges" } elif .kind == "ai" then cell("name"; .name) + { stringValueKey: "app.showback.tenant.line.ai" } elif .kind == "other" then cell("name"; .name) + { stringValueKey: "app.showback.tenant.line.other" } else cell("name"; .name) end),
+             (if .kind == "platform" then cell("blueprint"; (.blueprint + " (platform)")) + { stringValueKey: "app.showback.tenant.platform-blueprint", stringValueParams: { blueprint: .blueprint } } else cell("blueprint"; .blueprint) end),
+             (if .state == "" then cell("state"; "") else { valueKey: "state", kind: "tag", stringValue: (if .state == "ended" then "Ended" else "Active" end), stringValueKey: (if .state == "ended" then "app.showback.common.ended" else "app.showback.common.active" end), color: (if .state == "ended" then "gray" else "success" end) } end),
              { valueKey: "cost", kind: "jsonSchemaType", type: "decimal", decimalValue: (.cost | fix2) }
            ] ] }
   resourcesRefs:
@@ -393,11 +436,17 @@ spec:
   widgetData:
     status: info
     title: No costs recorded yet
+    titleKey: app.showback.tenant.empty.title
     subTitle: Costs appear here within about an hour of the first metered activity.
   widgetDataTemplate:
     - forPath: subTitle
       expression: >-
         ${ {{ $defs }} if (.error // "") != "" then "The costs could not be read right now. Try again in a few minutes." else "Nothing has been recorded for " + mlabel(.month) + ". Costs appear here within about an hour of the first metered activity." end }
+    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    - forPath: subTitleKey
+      expression: '${ if (.error // "") != "" then "app.showback.tenant.empty.error" else "app.showback.tenant.empty.subtitle" end }'
+    - forPath: subTitleParams
+      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
   resourcesRefs:
     items: []
 ---
@@ -410,6 +459,7 @@ spec:
   keyExtras: {{ $ke }}
   widgetData:
     label: Back to costs
+    labelKey: app.showback.tenant.back
     type: link
     icon: fa-arrow-left
     clickActionId: back
@@ -430,6 +480,7 @@ spec:
   keyExtras: {{ $ke }}
   widgetData:
     text: Items
+    textKey: app.showback.tenant.heading.items
     level: 4
   resourcesRefs:
     items: []
@@ -443,6 +494,7 @@ spec:
   keyExtras: {{ $ke }}
   widgetData:
     text: External resources
+    textKey: app.showback.tenant.heading.resources
     level: 4
   resourcesRefs:
     items: []
@@ -466,16 +518,22 @@ spec:
     columns:
       - valueKey: metric
         title: Metric
+        titleKey: app.showback.common.metric
       - valueKey: class
         title: Class
+        titleKey: app.showback.common.class
       - valueKey: quantity
         title: Quantity
+        titleKey: app.showback.common.quantity
       - valueKey: unit
         title: Unit
+        titleKey: app.showback.common.unit
       - valueKey: unitPrice
         title: Unit price
+        titleKey: app.showback.common.unit-price
       - valueKey: cost
         title: Cost
+        titleKey: app.showback.common.cost
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -487,8 +545,8 @@ spec:
              cell("unit"; (.unit // "")),
              (if .status == "priced" then cell("unitPrice"; ((.unitPrice // 0) | money | tostring) + " " + .currency) else cell("unitPrice"; "") end),
              (if .status == "priced" then { valueKey: "cost", kind: "jsonSchemaType", type: "decimal", decimalValue: (.cost | fix2) }
-              elif .status == "showback_only" then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", color: "info" }
-              else { valueKey: "cost", kind: "tag", stringValue: "No price set", color: "warning" } end)
+              elif .status == "showback_only" then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", stringValueKey: "app.showback.common.not-billed", color: "info" }
+              else { valueKey: "cost", kind: "tag", stringValue: "No price set", stringValueKey: "app.showback.tenant.not-priced", color: "warning" } end)
            ] ] }
   resourcesRefs:
     items: []
@@ -512,18 +570,25 @@ spec:
     columns:
       - valueKey: name
         title: Resource
+        titleKey: app.showback.common.resource
       - valueKey: metric
         title: Metric
+        titleKey: app.showback.common.metric
       - valueKey: class
         title: Class
+        titleKey: app.showback.common.class
       - valueKey: quantity
         title: Quantity
+        titleKey: app.showback.common.quantity
       - valueKey: state
         title: State
+        titleKey: app.showback.common.state
       - valueKey: started
         title: Started
+        titleKey: app.showback.tenant.col.started
       - valueKey: ended
         title: Ended
+        titleKey: app.showback.common.ended
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -533,9 +598,9 @@ spec:
              cell("metric"; .metric),
              cell("class"; .class),
              cell("quantity"; ((.quantity | money | tostring) + " " + .unit)),
-             { valueKey: "state", kind: "tag", stringValue: (if .ended then "Ended" else "Current" end), color: (if .ended then "gray" else "success" end) },
+             { valueKey: "state", kind: "tag", stringValue: (if .ended then "Ended" else "Current" end), stringValueKey: (if .ended then "app.showback.common.ended" else "app.showback.common.current" end), color: (if .ended then "gray" else "success" end) },
              cell("started"; (.startedAt[0:10])),
-             cell("ended"; (if .ended then (.endedAt[0:10]) + (if .estimated then " (estimated)" else "" end) else "" end))
+             (if .ended and .estimated then cell("ended"; ((.endedAt[0:10]) + " (estimated)")) + { stringValueKey: "app.showback.tenant.ended-estimated", stringValueParams: { date: (.endedAt[0:10]) } } else cell("ended"; (if .ended then (.endedAt[0:10]) else "" end)) end)
            ] ] }
   resourcesRefs:
     items: []
@@ -550,15 +615,17 @@ spec:
   widgetData:
     name: range
     prefix: Utilization range
+    prefixKey: app.showback.tenant.range.prefix
     placeholder: Last day
+    placeholderKey: app.showback.common.last-day
     queryParam: range
     size: middle
     # NO defaultValue: a page may hold at most one URL-bound Select with a preset (the month's), see the README. The RESTAction reads a missing range as one day.
     options:
-      - {label: Last hour, value: 1h}
-      - {label: Last day, value: 1d}
-      - {label: Last 7 days, value: 7d}
-      - {label: Last 30 days, value: 30d}
+      - {label: Last hour, labelKey: app.showback.common.last-hour, value: 1h}
+      - {label: Last day, labelKey: app.showback.common.last-day, value: 1d}
+      - {label: Last 7 days, labelKey: app.showback.common.last-7-days, value: 7d}
+      - {label: Last 30 days, labelKey: app.showback.common.last-30-days, value: 30d}
   resourcesRefs:
     items: []
 ---
@@ -589,6 +656,7 @@ spec:
   keyExtras: {{ $keU }}
   widgetData:
     text: Utilization
+    textKey: app.showback.common.utilization
     level: 4
   resourcesRefs:
     items: []
@@ -602,6 +670,7 @@ spec:
   keyExtras: {{ $keU }}
   widgetData:
     text: Utilization by composition
+    textKey: app.showback.tenant.heading.utilization-compositions
     level: 4
   resourcesRefs:
     items: []
@@ -625,16 +694,22 @@ spec:
     columns:
       - valueKey: metric
         title: Metric
+        titleKey: app.showback.common.metric
       - valueKey: unit
         title: Unit
+        titleKey: app.showback.common.unit
       - valueKey: avg
         title: Average
+        titleKey: app.showback.common.average
       - valueKey: peak
         title: Peak
+        titleKey: app.showback.common.peak
       - valueKey: latest
         title: Latest
+        titleKey: app.showback.common.latest
       - valueKey: windows
         title: Windows
+        titleKey: app.showback.common.windows
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -669,18 +744,25 @@ spec:
     columns:
       - valueKey: name
         title: Composition
+        titleKey: app.showback.common.composition
       - valueKey: metric
         title: Metric
+        titleKey: app.showback.common.metric
       - valueKey: unit
         title: Unit
+        titleKey: app.showback.common.unit
       - valueKey: avg
         title: Average
+        titleKey: app.showback.common.average
       - valueKey: peak
         title: Peak
+        titleKey: app.showback.common.peak
       - valueKey: latest
         title: Latest
+        titleKey: app.showback.common.latest
       - valueKey: windows
         title: Windows
+        titleKey: app.showback.common.windows
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource

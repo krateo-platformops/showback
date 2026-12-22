@@ -108,7 +108,11 @@ spec:
   keyExtras: {{ $ke }}
   widgetData:
     title: {{ $nav.label | quote }}
+    {{- if eq $nav.label "Cost showback" }}
+    titleKey: app.showback.nav.cost-showback
+    {{- end }}
     subtitle: What each tenant and blueprint used and what it cost, by month.
+    subtitleKey: app.showback.usage.subtitle
   resourcesRefs:
     items: []
 ---
@@ -148,7 +152,9 @@ spec:
   widgetData:
     name: month
     prefix: Month
+    prefixKey: app.showback.common.month
     placeholder: This month
+    placeholderKey: app.showback.common.this-month
     queryParam: month
     size: middle
     options: []
@@ -175,8 +181,10 @@ spec:
   widgetData:
     name: tenant
     prefix: Tenant
+    prefixKey: app.showback.filter.tenant
     queryParam: tenant
     placeholder: All tenants
+    placeholderKey: app.showback.usage.all-tenants
     allowClear: true
     size: middle
     options: []
@@ -196,6 +204,7 @@ spec:
   keyExtras: {{ $ke }}
   widgetData:
     text: This month
+    textKey: app.showback.common.this-month
     level: 4
   resourcesRefs:
     items: []
@@ -209,6 +218,7 @@ spec:
   keyExtras: {{ $ke }}
   widgetData:
     text: Cost by blueprint per day, USD
+    textKey: app.showback.usage.heading-chart
     level: 4
   resourcesRefs:
     items: []
@@ -247,6 +257,7 @@ spec:
   keyExtras: {{ $ke }}
   widgetData:
     text: Usage and cost
+    textKey: app.showback.usage.heading-usage
     level: 4
   resourcesRefs:
     items: []
@@ -314,6 +325,7 @@ spec:
     namespace: {{ $ns }}
   widgetData:
     title: AI cost
+    titleKey: app.showback.usage.ai-cost.title
     precision: 2
     suffix: USD
     value: 0
@@ -336,7 +348,9 @@ spec:
     namespace: {{ $ns }}
   widgetData:
     title: Measured, not billed
+    titleKey: app.showback.common.not-billed
     suffix: metrics
+    suffixKey: app.showback.usage.not-billed.metrics
     value: 0
   widgetDataTemplate:
     - forPath: value
@@ -345,6 +359,9 @@ spec:
     - forPath: suffix
       expression: >-
         ${ {{ $defs }} ([ {{ $scope }}[] | select(unbilled) | .metric ] | unique | length) as $n | if $n == 1 then "metric" else "metrics" end }
+    - forPath: suffixKey
+      expression: >-
+        ${ {{ $defs }} ([ {{ $scope }}[] | select(unbilled) | .metric ] | unique | length) as $n | if $n == 1 then "app.showback.usage.not-billed.metric" else "app.showback.usage.not-billed.metrics" end }
   resourcesRefs:
     items: []
 ---
@@ -368,20 +385,27 @@ spec:
       {{- if eq $mode "platform" }}
       - valueKey: tenant
         title: Tenant
+        titleKey: app.showback.common.tenant
       {{- end }}
       - valueKey: blueprint
         title: Blueprint
+        titleKey: app.showback.common.blueprint
       - valueKey: metric
         title: Metric
+        titleKey: app.showback.common.metric
       - valueKey: period
         title: Period
+        titleKey: app.showback.common.period
       - valueKey: quantity
         title: Quantity
+        titleKey: app.showback.common.quantity
         numberFormat: grouped
       - valueKey: cost
         title: Cost
+        titleKey: app.showback.common.cost
       - valueKey: currency
         title: Currency
+        titleKey: app.showback.common.currency
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -394,7 +418,7 @@ spec:
              cell("metric"; .metric),
              cell("period"; (.period | plabel)),
              cell("quantity"; .quantity),
-             (if unbilled then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", color: "info" } else { valueKey: "cost", kind: "jsonSchemaType", type: "decimal", decimalValue: (.cost | fix2) } end),
+             (if unbilled then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", stringValueKey: "app.showback.common.not-billed", color: "info" } else { valueKey: "cost", kind: "jsonSchemaType", type: "decimal", decimalValue: (.cost | fix2) } end),
              cell("currency"; (.currency // ""))
            ] ] }
   resourcesRefs:
@@ -413,11 +437,17 @@ spec:
   widgetData:
     status: info
     title: No usage recorded yet
+    titleKey: app.showback.usage.empty.title
     subTitle: Usage appears here within about five minutes of the first metered activity.
   widgetDataTemplate:
     - forPath: subTitle
       expression: >-
         ${ {{ $defs }} "Usage appears here within about five minutes of the first metered activity. Nothing has been recorded for " + mlabel(.month) + "." }
+    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    - forPath: subTitleKey
+      expression: '${ "app.showback.usage.empty.subtitle" }'
+    - forPath: subTitleParams
+      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
   resourcesRefs:
     items: []
 {{- if eq $mode "platform" }}
@@ -433,7 +463,9 @@ spec:
     type: info
     showIcon: true
     title: No price list is loaded yet
+    titleKey: app.showback.usage.no-price.title
     description: Usage is being recorded, but cost is not calculated until a price list covers it. Cost columns stay empty until then. Ask a platform administrator to load a price list.
+    descriptionKey: app.showback.usage.no-price.description
   resourcesRefs:
     items: []
 ---
@@ -451,9 +483,15 @@ spec:
     status: info
     title: No priced rows
     subTitle: Rows appear here once a price list covers the usage.
+    subTitleKey: app.showback.usage.no-priced-rows.subtitle
   widgetDataTemplate:
     - forPath: title
       expression: '${ {{ $defs }} "No priced rows for " + mlabel(.month) }'
+    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    - forPath: titleKey
+      expression: '${ "app.showback.usage.no-priced-rows.title" }'
+    - forPath: titleParams
+      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
   resourcesRefs:
     items: []
 {{- end }}
