@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added (a step for the ledger after a restore: `hack/restore/close-open-rows.sql`)
+
+- **Why.** A backup of the database holds resource-ledger rows that were still open. Restored into a new cluster, they are ended only when the reader of a tenant of the same name first polls, and showback then derives hourly usage for the whole outage: measured, 116 rows and 10.73 EUR for 30 hours on a tenant of 0.37 EUR an hour; after 3 weeks the last 72 hours (26.64 EUR), and the rest by a remeter (186.11 EUR).
+- **What.** `hack/restore/open-rows.sql` counts the open rows per tenant; `hack/restore/close-open-rows.sql` ends each at the time its feed last saw it (`feed_state.last_observed_at`), `ended_estimated = 1`, `source = 'restore-close'`. A recipe runs it between the restore of the database and the start of showback. Safe to run twice; with it nothing of the outage is billed, neither by the first pass nor by a remeter. `docs/restore.md` has the step, both known prices (about 70 seconds of usage before the backup, and the hours of a resource that kept running outside the cluster) and how to derive the last partial hour. `TestRestoreOpenRows_*` runs the files themselves, and CI fails if they do not run.
+
 ### Changed (prices are read from the price list; the price dictionary is gone, and with it a password in the stored definitions)
 
 - **Why.** Up to release 0.14.0 the rating view looked prices up in a ClickHouse dictionary (`price_dict`) that read `price_periods` through its own connection, so the dictionary's definition carried showback's ClickHouse user and password. ClickHouse hides the password when it prints a definition, but keeps it in plain text in its metadata files and writes it into every `BACKUP` of the database. Nothing has been seen to go wrong; the change removes a place where a copy of the disk or of a backup would have carried the password. No table, view or dictionary showback creates holds a credential any more.

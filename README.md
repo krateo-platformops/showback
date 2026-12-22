@@ -754,3 +754,7 @@ frontend-crds floor of the chart (the widgets used are all declared there).
   unchanged. A tenant can therefore read only its own rows, feeds and ledger, and never another tenant's, through the page or by writing its own RESTAction.
 - Kyverno's background controller also needs the widget kinds `progresses`, `tags` and `buttons` (added to the aggregated ClusterRole when this
   block is on). The deprecated `portal.tenant.namespaces` override does not cover these pages.
+
+### After a restore
+
+A restored ledger comes back with rows that are still open; `hack/restore/close-open-rows.sql` ends them at the time their feed last saw them, before showback starts, so that a tenant is not billed for the outage. See `docs/restore.md`.
