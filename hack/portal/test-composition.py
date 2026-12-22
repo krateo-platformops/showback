@@ -483,6 +483,7 @@ check(len(L.presets(admin + [ctl2])) == 2, "PLANTED CONTROL: a preset written by
 # the RESTAction reads a missing range as a day
 check(L.jq(ua["utilization"], {}) == "/v1/utilization?tenant=acme&series=false&range=1d", "no range parameter: the tenant utilization reads one day")
 check(L.jq(us["utilization"]["path"], {}) == "/v1/utilization?series=false&range=1d", "no range parameter: the admin utilization reads one day")
+check(L.jq(ua["utilization"], {"range": "*"}) == "/v1/utilization?tenant=acme&series=false&range=1d" and L.jq(us["utilization"]["path"], {"range": "*"}) == "/v1/utilization?series=false&range=1d", "a cleared range (*): both pages read one day")
 check(jqf(UF, {k: v for k, v in UT.items() if k != "range"})["range"] == "1d" and jqf(AUF, {k: v for k, v in AU.items() if k != "range"})["range"] == "1d", "no range parameter: both pages report the range as 1d")
 
 # the Kyverno background controller can create what the policy generates

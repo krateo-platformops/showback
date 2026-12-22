@@ -760,20 +760,20 @@ frontend-crds floor of the chart (the widgets used are all declared there).
 A restored ledger comes back with rows that are still open; `hack/restore/close-open-rows.sql` ends them at the time their feed last saw them, before showback starts, so that a tenant is not billed for the outage. See `docs/restore.md`.
 
 
-## Rules for the portal pages (frontend up to 1.8.234)
+## Rules for the portal pages
 
-The pages are drawn by the portal's frontend, whose handling of URL-bound Selects has limits that a page must respect or the tab freezes (measured on a
-production build of 1.8.233: the address flipped hundreds of times in half a minute and the page stopped answering).
+The pages are drawn by the portal's frontend, whose handling of Selects that are bound to the address has limits. A page that does not respect them can freeze the browser tab (measured on a
+production build of frontend 1.8.233: the address flipped hundreds of times in half a minute and the page stopped answering).
 
-1. **At most one URL-bound Select with a preset per page.** A preset is a `defaultValue`, or a `widgetDataTemplate` that writes one, on a single-value Select
-   with a `queryParam`. Each Select that has one reads the others' presets into its own request, is remounted, and withdraws its preset; two of them
-   re-trigger each other. The month Select keeps its preset (this month, from the page's own answer). The range Select of the Costs page and of the admin page
-   has none: **a missing parameter means the default**, decided by the RESTAction (no `range` is the last day), and the placeholder says so ("Last day").
-2. **A missing parameter must mean "all" or the default in the RESTAction, never a value the Select invents.** Everything that shows the value (a heading,
-   a link, an export) reads it from the RESTAction's answer, not from the Select.
-3. **Multi-value Selects (`mode: multiple`) carry no preset, and their values hold no comma.** The values are comma-joined in the address, so an option value
-   is the percent-encoded text (jq `@uri`) and the readable text is only the label; the RESTAction passes the encoded text on once and never decodes it.
-   (From frontend 1.8.235 a comma inside a value is escaped with a backslash and the pages can use the readable value; until then the encoded form works before and after.)
+1. Put `defaultValue` on at most one Select per page that is bound to the address (`queryParam`) while the platform may run a frontend older than 1.8.235. With two or more, such a frontend can keep
+   re-reading the page's data without end when the address has no parameters. From frontend 1.8.235 on, several are safe; a chart that relies on it must require `krateo.io/requires-frontend: ">= 1.8.235"`.
+2. Never rely on a parameter being in the address. A RESTAction must give every parameter it reads a default of its own, the same one the page shows, and treat `*` as "all", because clearing a Select with a
+   default writes `*`.
+3. A Select with several choices writes them into one parameter, separated by commas. From frontend 1.8.235 on, a comma inside a value is written as `\,` and a backslash as `\\`. A RESTAction that splits such
+   a parameter must undo that; values without a comma are written exactly as before.
+
+On the pages of this chart the month Select keeps its preset (this month, from the page's own answer). The range Select of the Costs page and of the admin page has none: no `range`, `*` or an unknown value is the
+last day, decided by the RESTAction, and the placeholder says so ("Last day"). `*` as the month means all months, `*` as the tenant means all tenants (admin page only).
 
 `hack/portal/portal_lib.py` (`presets`) counts the presets of every rendered page and `test-portal.py` / `test-composition.py` fail for a second one (with planted
 counter-examples). The limit may be relaxed from frontend 1.8.235, which repairs the remounting.
