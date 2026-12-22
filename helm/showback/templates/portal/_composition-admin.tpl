@@ -804,54 +804,60 @@ spec:
       properties:
         tenant:
           type: string
+          title: Tenant
+          titleKey: app.showback.common.tenant
+          description: Tenant namespace
+          descriptionKey: app.showback.admin.form.help.tenant
           enum: []
         composition:
           type: string
+          title: Composition
+          titleKey: app.showback.common.composition
+          description: Composition name in the tenant's cluster (empty charges the whole tenant)
+          descriptionKey: app.showback.admin.form.help.composition
         description:
           type: string
+          title: Description
+          titleKey: app.showback.common.description
+          description: What the charge is for
+          descriptionKey: app.showback.admin.form.help.description
         type:
           type: string
+          title: Type
+          titleKey: app.showback.common.type
+          description: Recurring is an amount per month, prorated by the hour; OneOff is billed once on the From date
+          descriptionKey: app.showback.admin.form.help.type
           enum: [Recurring, OneOff]
           default: OneOff
         amount:
           type: string
+          title: Amount
+          titleKey: app.showback.admin.charges.col.amount
+          description: Amount, a decimal number (for example 12.50)
+          descriptionKey: app.showback.admin.form.help.amount
         currency:
           type: string
+          title: Currency
+          titleKey: app.showback.common.currency
           default: USD
         validFrom:
           type: string
+          title: From
+          titleKey: app.showback.admin.charges.col.from
+          description: From, a date (YYYY-MM-DD). For a one-off charge, the charge date
+          descriptionKey: app.showback.admin.form.help.valid-from
         validTo:
           type: string
+          title: To
+          titleKey: app.showback.admin.charges.col.to
+          description: To, a date (YYYY-MM-DD), optional
+          descriptionKey: app.showback.admin.form.help.valid-to
         reason:
           type: string
-    fieldHelp:
-      - name: tenant
-        text: Tenant namespace
-        textKey: app.showback.admin.form.help.tenant
-      - name: composition
-        text: Composition name in the tenant's cluster (empty charges the whole tenant)
-        textKey: app.showback.admin.form.help.composition
-      - name: description
-        text: What the charge is for
-        textKey: app.showback.admin.form.help.description
-      - name: type
-        text: Recurring is an amount per month, prorated by the hour; OneOff is billed once on the From date
-        textKey: app.showback.admin.form.help.type
-      - name: amount
-        text: Amount, a decimal number (for example 12.50)
-        textKey: app.showback.admin.form.help.amount
-      - name: currency
-        text: Currency
-        textKey: app.showback.common.currency
-      - name: validFrom
-        text: From, a date (YYYY-MM-DD). For a one-off charge, the charge date
-        textKey: app.showback.admin.form.help.valid-from
-      - name: validTo
-        text: To, a date (YYYY-MM-DD), optional
-        textKey: app.showback.admin.form.help.valid-to
-      - name: reason
-        text: Why the charge is made
-        textKey: app.showback.admin.form.help.reason
+          title: Reason
+          titleKey: app.showback.admin.form.label.reason
+          description: Why the charge is made
+          descriptionKey: app.showback.admin.form.help.reason
     optionLabels:
       - name: type
         options:
@@ -864,6 +870,7 @@ spec:
           resourceRefId: charge-to-post
           type: rest
           successMessage: '${ "Charge " + .response.metadata.name + " created in " + .response.metadata.namespace }'
+          successMessageKey: app.showback.admin.form.created
           payloadToOverride:
             - name: metadata
               value: >-

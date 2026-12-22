@@ -112,6 +112,11 @@ spec:
       expression: '${ { name: .name } }'
     - forPath: subtitle
       expression: '${ {{ $defs }} (if .blueprint != "" then "Blueprint " + .blueprint + ". " else "" end) + "Cost for " + mlabel(.month) + ": " + (.total | fix2) + " USD." }'
+    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    - forPath: subtitleKey
+      expression: '${ if .blueprint != "" then "app.showback.tenant.detail.subtitle-blueprint" else "app.showback.tenant.detail.subtitle" end }'
+    - forPath: subtitleParams
+      expression: '${ {{ $defs }} { month: mlabel(.month), total: (.total | fix2), blueprint: .blueprint } }'
   resourcesRefs:
     items: []
 ---
@@ -260,9 +265,11 @@ spec:
   widgetDataTemplate:
     - forPath: title
       expression: '${ {{ $defs }} if .month == (now | strftime("%Y-%m")) then "Month to date" else "Total for " + mlabel(.month) end }'
-    # "Total for <month>" names a month: no key until the portal can pass a month; an empty key shows the title as written.
     - forPath: titleKey
-      expression: '${ if .month == (now | strftime("%Y-%m")) then "app.showback.tenant.month-to-date" else "" end }'
+      expression: '${ if .month == (now | strftime("%Y-%m")) then "app.showback.tenant.month-to-date" else "app.showback.tenant.total-for" end }'
+    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    - forPath: titleParams
+      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
     - forPath: value
       expression: '${ {{ $defs }} (.total // 0) | fix2 }'
   resourcesRefs:
@@ -435,9 +442,11 @@ spec:
     - forPath: subTitle
       expression: >-
         ${ {{ $defs }} if (.error // "") != "" then "The costs could not be read right now. Try again in a few minutes." else "Nothing has been recorded for " + mlabel(.month) + ". Costs appear here within about an hour of the first metered activity." end }
-    # The sentence with the month has no key yet (it names a month); the error sentence has.
+    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
     - forPath: subTitleKey
-      expression: '${ if (.error // "") != "" then "app.showback.tenant.empty.error" else "" end }'
+      expression: '${ if (.error // "") != "" then "app.showback.tenant.empty.error" else "app.showback.tenant.empty.subtitle" end }'
+    - forPath: subTitleParams
+      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
   resourcesRefs:
     items: []
 ---

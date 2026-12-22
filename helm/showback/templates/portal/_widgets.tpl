@@ -443,6 +443,11 @@ spec:
     - forPath: subTitle
       expression: >-
         ${ {{ $defs }} "Usage appears here within about five minutes of the first metered activity. Nothing has been recorded for " + mlabel(.month) + "." }
+    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    - forPath: subTitleKey
+      expression: '${ "app.showback.usage.empty.subtitle" }'
+    - forPath: subTitleParams
+      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
   resourcesRefs:
     items: []
 {{- if eq $mode "platform" }}
@@ -482,6 +487,11 @@ spec:
   widgetDataTemplate:
     - forPath: title
       expression: '${ {{ $defs }} "No priced rows for " + mlabel(.month) }'
+    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    - forPath: titleKey
+      expression: '${ "app.showback.usage.no-priced-rows.title" }'
+    - forPath: titleParams
+      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
   resourcesRefs:
     items: []
 {{- end }}

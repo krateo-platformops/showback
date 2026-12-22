@@ -53,18 +53,12 @@ SKIP = {"schema", "payloadToOverride", "headers"}
 UNKEYABLE = {
     ("RangePicker", "costs-dates", "placeholder"): "the RangePicker CRD has no placeholderKey (frontend-crds 1.8.231)",
     ("RangePicker", "sba-dates", "placeholder"): "the RangePicker CRD has no placeholderKey (frontend-crds 1.8.231)",
-    ("Form", "sba-add-charge", "successMessage"): "successMessageParams is static: it cannot carry the name and namespace of the created Charge",
 }
 # Texts that name a month, until the portal can pass a month as a parameter: the sentence is written in jq and has no key. (kind, name, field)
 MONTH = {
     ("Select", "showback-month", "options"): "the twelve month names",
     ("Select", "costs-month", "options"): "the twelve month names",
     ("Select", "sba-month", "options"): "the twelve month names",
-    ("Result", "showback-empty", "subTitle"): "names the month",
-    ("Result", "showback-no-priced-rows", "title"): "names the month",
-    ("PageHeader", "costs-detail-header", "subtitle"): "names the month",
-    ("Statistic", "costs-total", "title"): "\"Total for <month>\" names the month (the key is empty then, so the title as written shows)",
-    ("Result", "costs-empty", "subTitle"): "the sentence with the month (the error sentence has its key)",
 }
 KEY_RE = re.compile(r"^app\.showback\.[a-z0-9]+(\.[a-z0-9]+(-[a-z0-9]+)*)+$")
 CODE = re.compile(r"^[A-Z]{3}$")  # a currency code is not a text
@@ -106,6 +100,10 @@ def problems(w, exempt=True):
         return [f"{name}: widget kind {kind} is not in this test's table of text fields"]
     out = []
     wd = w["spec"].get("widgetData", {})
+    for pname, prop in ((wd.get("schema") or {}).get("properties") or {}).items():  # a Form's field labels and help
+        for f in ("title", "description"):
+            if prop.get(f) and not prop.get(f + "Key"):
+                out.append(f"{name}: the schema field {pname} has a {f} and no {f}Key")
     for path, node, k, v in walk(wd, fields):
         key = node.get(k + "Key") or any(t["forPath"].split(".")[-1] == k + "Key" for t in w["spec"].get("widgetDataTemplate") or [])
         if not key and not (exempt and ((kind, name, k) in UNKEYABLE or (kind, name, k) in MONTH)):
@@ -117,8 +115,8 @@ def problems(w, exempt=True):
             if not any(x["forPath"] == sibling for x in w["spec"]["widgetDataTemplate"]) and not (exempt and ((kind, name, leaf) in MONTH or (kind, name, leaf) in UNKEYABLE)):
                 out.append(f"{name}: the template writes {t['forPath']} but none writes {sibling}")
         expr = t["expression"]
-        if re.search(r"(?<!def )mlabel\(", expr) and not (exempt and (kind, name) in {(a, b) for a, b, _ in MONTH}):
-            out.append(f"{name}: writes a month name ({t['forPath']}) and is not listed as waiting for the month token")
+        if t["forPath"].split(".")[-1] == "options" and re.search(r"(?<!def )mlabel\(", expr) and not (exempt and (kind, name) in {(a, b) for a, b, _ in MONTH}):
+            out.append(f"{name}: writes month names as option labels ({t['forPath']}) and is not listed as waiting for the month token")
         for o in objects(expr):
             own = o[1:-1]
             while re.search(r"\{[^{}]*\}", own):
@@ -148,10 +146,13 @@ check(len(keys) > 60 and not bad, f"{len(keys)} keys, all app.showback.<area>.<w
 for table, label in ((UNKEYABLE, "unkeyable"), (MONTH, "month")):
     for (kind, name, field), why in table.items():
         w = next((x for x in widgets if x["kind"] == kind and x["metadata"]["name"] == name), None)
-        needed = w is not None and any(f"{name}:" in p and (f"{field}Key" in p or f".{field}" in p or "month name" in p) for p in problems(w, exempt=False))
+        needed = w is not None and any(f"{name}:" in p and (f"{field}Key" in p or f".{field}" in p or "month names" in p) for p in problems(w, exempt=False))
         check(needed, f"the {label} entry {kind}/{name}.{field} ({why}) is still needed")
 
 # PLANTED CONTROLS
+w = copy.deepcopy(next(x for x in widgets if x["kind"] == "Form"))
+del w["spec"]["widgetData"]["schema"]["properties"]["amount"]["titleKey"]
+check(any("schema field amount" in p for p in problems(w)), "PLANTED CONTROL: a Form field with a title and no titleKey is reported")
 w = copy.deepcopy(next(x for x in widgets if x["kind"] == "Table" and x["metadata"]["name"] == "showback-usage"))
 del w["spec"]["widgetData"]["columns"][1]["titleKey"]
 check(bool(problems(w)), "PLANTED CONTROL: a Table column without titleKey is reported")
