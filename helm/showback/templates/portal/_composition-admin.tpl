@@ -203,7 +203,11 @@ spec:
   keyExtras: {{ $keR }}
   widgetData:
     title: {{ $nav.label | quote }}
+    {{- if eq $nav.label "Showback" }}
+    titleKey: app.showback.nav.showback
+    {{- end }}
     subtitle: Who spends what, the price list and meters behind it, and the charges added by hand.
+    subtitleKey: app.showback.admin.subtitle
   resourcesRefs:
     items: []
 ---
@@ -237,7 +241,9 @@ spec:
   widgetData:
     name: month
     prefix: Month
+    prefixKey: app.showback.common.month
     placeholder: This month
+    placeholderKey: app.showback.common.this-month
     queryParam: month
     size: middle
     options: []
@@ -261,11 +267,11 @@ spec:
     allowedResources: [flexes]
     type: line
     items:
-      - {label: Tenants, resourceRefId: tenants}
-      - {label: Price list, resourceRefId: prices}
-      - {label: Meter catalog, resourceRefId: meters}
-      - {label: Charges, resourceRefId: charges}
-      - {label: Utilization, resourceRefId: utilization}
+      - {label: Tenants, labelKey: app.showback.admin.tab.tenants, resourceRefId: tenants}
+      - {label: Price list, labelKey: app.showback.admin.tab.prices, resourceRefId: prices}
+      - {label: Meter catalog, labelKey: app.showback.admin.tab.meters, resourceRefId: meters}
+      - {label: Charges, labelKey: app.showback.common.charges, resourceRefId: charges}
+      - {label: Utilization, labelKey: app.showback.common.utilization, resourceRefId: utilization}
   resourcesRefs:
     items:
       - {id: tenants, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-tenants, namespace: {{ $ns }}}
@@ -323,6 +329,7 @@ spec:
   keyExtras: {{ $ke }}
   widgetData:
     text: Add charge
+    textKey: app.showback.admin.heading.add-charge
     level: 4
   resourcesRefs:
     items: []
@@ -346,14 +353,19 @@ spec:
     columns:
       - valueKey: tenant
         title: Tenant
+        titleKey: app.showback.common.tenant
       - valueKey: cost
         title: Month total (USD)
+        titleKey: app.showback.admin.tenants.col.cost
       - valueKey: ai
         title: AI credit used (USD)
+        titleKey: app.showback.admin.tenants.col.ai
       - valueKey: data
         title: Data
+        titleKey: app.showback.admin.tenants.col.data
       - valueKey: unattributed
         title: Unattributed (last day)
+        titleKey: app.showback.admin.tenants.col.unattributed
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -362,8 +374,10 @@ spec:
              cell("tenant"; .tenant),
              { valueKey: "cost", kind: "jsonSchemaType", type: "decimal", decimalValue: (.cost | fix2) },
              { valueKey: "ai", kind: "jsonSchemaType", type: "decimal", decimalValue: (.aiUsed | fix2) },
-             { valueKey: "data", kind: "tag", stringValue: (if .status == "fresh" then "Fresh" elif .status == "stale" then "Stale: " + (if .class == "" then "silent" else .class end) + " (" + (.staleFeeds | join(", ")) + ")" else "Not reported" end), color: (if .status == "fresh" then "success" elif .status == "stale" then "warning" else "gray" end) },
-             (if .unattributed > 0 then { valueKey: "unattributed", kind: "tag", stringValue: ((.unattributed | tostring) + (if .unattributed == 1 then " line" else " lines" end)), color: "warning" } else { valueKey: "unattributed", kind: "tag", stringValue: "None", color: "success" } end)
+             { valueKey: "data", kind: "tag", stringValue: (if .status == "fresh" then "Fresh" elif .status == "stale" then "Stale: " + (if .class == "" then "silent" else .class end) + " (" + (.staleFeeds | join(", ")) + ")" else "Not reported" end),
+               stringValueKey: (if .status == "fresh" then "app.showback.admin.tenants.fresh" elif .status == "stale" then (if .class == "" then "app.showback.admin.tenants.stale-silent" else "app.showback.admin.tenants.stale" end) else "app.showback.admin.tenants.not-reported" end),
+               stringValueParams: { class: .class, feeds: (.staleFeeds | join(", ")) }, color: (if .status == "fresh" then "success" elif .status == "stale" then "warning" else "gray" end) },
+             (if .unattributed > 0 then { valueKey: "unattributed", kind: "tag", stringValue: ((.unattributed | tostring) + (if .unattributed == 1 then " line" else " lines" end)), stringValueKey: "app.showback.admin.tenants.lines", stringValueParams: { count: .unattributed }, color: "warning" } else { valueKey: "unattributed", kind: "tag", stringValue: "None", stringValueKey: "app.showback.admin.tenants.none", color: "success" } end)
            ] ] }
   resourcesRefs:
     items: []
@@ -387,14 +401,19 @@ spec:
     columns:
       - valueKey: name
         title: Price list
+        titleKey: app.showback.admin.tab.prices
       - valueKey: currency
         title: Currency
+        titleKey: app.showback.common.currency
       - valueKey: validFrom
         title: Valid from
+        titleKey: app.showback.admin.prices.col.valid-from
       - valueKey: rows
         title: Prices
+        titleKey: app.showback.admin.prices.col.rows
       - valueKey: loaded
         title: Loaded
+        titleKey: app.showback.admin.prices.loaded
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -404,7 +423,7 @@ spec:
              cell("currency"; .currency),
              cell("validFrom"; (.validFrom[0:10])),
              cell("rows"; .rows),
-             { valueKey: "loaded", kind: "tag", stringValue: (if .loaded then "Loaded" else "Not loaded" end), color: (if .loaded then "success" else "warning" end) }
+             { valueKey: "loaded", kind: "tag", stringValue: (if .loaded then "Loaded" else "Not loaded" end), stringValueKey: (if .loaded then "app.showback.admin.prices.loaded" else "app.showback.admin.prices.not-loaded" end), color: (if .loaded then "success" else "warning" end) }
            ] ] }
   resourcesRefs:
     items: []
@@ -428,20 +447,28 @@ spec:
     columns:
       - valueKey: name
         title: Meter
+        titleKey: app.showback.admin.meters.col.name
       - valueKey: metric
         title: Metric
+        titleKey: app.showback.common.metric
       - valueKey: unit
         title: Unit
+        titleKey: app.showback.common.unit
       - valueKey: resource
         title: Resource
+        titleKey: app.showback.common.resource
       - valueKey: blueprints
         title: Blueprints
+        titleKey: app.showback.admin.meters.col.blueprints
       - valueKey: watched
         title: Children watched
+        titleKey: app.showback.admin.meters.col.watched
       - valueKey: observed
         title: Objects observed
+        titleKey: app.showback.admin.meters.col.observed
       - valueKey: ready
         title: Ready
+        titleKey: app.showback.common.ready
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -451,10 +478,10 @@ spec:
              cell("metric"; .metric),
              cell("unit"; .unit),
              cell("resource"; .resource),
-             cell("blueprints"; (if .blueprints == "" then "any" else .blueprints end)),
+             (if .blueprints == "" then cell("blueprints"; "any") + { stringValueKey: "app.showback.admin.meters.any" } else cell("blueprints"; .blueprints) end),
              cell("watched"; .watched),
              cell("observed"; .observed),
-             { valueKey: "ready", kind: "tag", stringValue: (if .ready == "True" then "Ready" elif .ready == "False" then "Not ready" else "Unknown" end), color: (if .ready == "True" then "success" elif .ready == "False" then "error" else "gray" end) }
+             { valueKey: "ready", kind: "tag", stringValue: (if .ready == "True" then "Ready" elif .ready == "False" then "Not ready" else "Unknown" end), stringValueKey: (if .ready == "True" then "app.showback.common.ready" elif .ready == "False" then "app.showback.admin.meters.not-ready" else "app.showback.admin.meters.unknown" end), color: (if .ready == "True" then "success" elif .ready == "False" then "error" else "gray" end) }
            ] ] }
   resourcesRefs:
     items: []
@@ -478,29 +505,38 @@ spec:
     columns:
       - valueKey: tenant
         title: Tenant namespace
+        titleKey: app.showback.admin.charges.col.tenant
       - valueKey: composition
         title: Composition
+        titleKey: app.showback.common.composition
       - valueKey: description
         title: Description
+        titleKey: app.showback.common.description
       - valueKey: type
         title: Type
+        titleKey: app.showback.common.type
       - valueKey: amount
         title: Amount
+        titleKey: app.showback.admin.charges.col.amount
       - valueKey: validFrom
         title: From
+        titleKey: app.showback.admin.charges.col.from
       - valueKey: validTo
         title: To
+        titleKey: app.showback.admin.charges.col.to
       - valueKey: createdBy
         title: Created by
+        titleKey: app.showback.admin.charges.col.created-by
       - valueKey: billedThrough
         title: Billed through
+        titleKey: app.showback.admin.charges.col.billed-through
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
         ${ {{ $defs }} [ (.charges // [])[] | [
              cell("tenant"; .namespace),
-             cell("composition"; (if .composition == "" then "whole tenant" else .composition end)),
+             (if .composition == "" then cell("composition"; "whole tenant") + { stringValueKey: "app.showback.admin.charges.whole-tenant" } else cell("composition"; .composition) end),
              cell("description"; .description),
              cell("type"; .type),
              cell("amount"; (.amount + " " + .currency)),
@@ -566,15 +602,17 @@ spec:
   widgetData:
     name: range
     prefix: Range
+    prefixKey: app.showback.admin.range.prefix
     placeholder: Last day
+    placeholderKey: app.showback.common.last-day
     queryParam: range
     size: middle
     defaultValue: 1d
     options:
-      - {label: Last hour, value: 1h}
-      - {label: Last day, value: 1d}
-      - {label: Last 7 days, value: 7d}
-      - {label: Last 30 days, value: 30d}
+      - {label: Last hour, labelKey: app.showback.common.last-hour, value: 1h}
+      - {label: Last day, labelKey: app.showback.common.last-day, value: 1d}
+      - {label: Last 7 days, labelKey: app.showback.common.last-7-days, value: 7d}
+      - {label: Last 30 days, labelKey: app.showback.common.last-30-days, value: 30d}
   resourcesRefs:
     items: []
 ---
@@ -609,7 +647,9 @@ spec:
   widgetData:
     name: tenant
     prefix: Tenant
+    prefixKey: app.showback.common.tenant
     placeholder: All tenants
+    placeholderKey: app.showback.usage.all-tenants
     queryParam: tenant
     allowClear: true
     size: middle
@@ -629,6 +669,7 @@ spec:
   keyExtras: {{ $keU }}
   widgetData:
     text: By composition (pick a tenant)
+    textKey: app.showback.admin.heading.util-compositions
     level: 4
   resourcesRefs:
     items: []
@@ -652,18 +693,25 @@ spec:
     columns:
       - valueKey: tenant
         title: Tenant
+        titleKey: app.showback.common.tenant
       - valueKey: metric
         title: Metric
+        titleKey: app.showback.common.metric
       - valueKey: unit
         title: Unit
+        titleKey: app.showback.common.unit
       - valueKey: avg
         title: Average
+        titleKey: app.showback.common.average
       - valueKey: peak
         title: Peak
+        titleKey: app.showback.common.peak
       - valueKey: latest
         title: Latest
+        titleKey: app.showback.common.latest
       - valueKey: windows
         title: Windows
+        titleKey: app.showback.common.windows
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -699,18 +747,25 @@ spec:
     columns:
       - valueKey: composition
         title: Composition
+        titleKey: app.showback.common.composition
       - valueKey: metric
         title: Metric
+        titleKey: app.showback.common.metric
       - valueKey: unit
         title: Unit
+        titleKey: app.showback.common.unit
       - valueKey: avg
         title: Average
+        titleKey: app.showback.common.average
       - valueKey: peak
         title: Peak
+        titleKey: app.showback.common.peak
       - valueKey: latest
         title: Latest
+        titleKey: app.showback.common.latest
       - valueKey: windows
         title: Windows
+        titleKey: app.showback.common.windows
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -749,35 +804,59 @@ spec:
       properties:
         tenant:
           type: string
-          description: Tenant namespace
           enum: []
         composition:
           type: string
-          description: Composition name in the tenant's cluster (empty charges the whole tenant)
         description:
           type: string
-          description: What the charge is for
         type:
           type: string
-          description: Recurring is an amount per month, prorated by the hour; OneOff is billed once on the From date
           enum: [Recurring, OneOff]
           default: OneOff
         amount:
           type: string
-          description: Amount, a decimal number (for example 12.50)
         currency:
           type: string
-          description: Currency
           default: USD
         validFrom:
           type: string
-          description: From, a date (YYYY-MM-DD). For a one-off charge, the charge date
         validTo:
           type: string
-          description: To, a date (YYYY-MM-DD), optional
         reason:
           type: string
-          description: Why the charge is made
+    fieldHelp:
+      - name: tenant
+        text: Tenant namespace
+        textKey: app.showback.admin.form.help.tenant
+      - name: composition
+        text: Composition name in the tenant's cluster (empty charges the whole tenant)
+        textKey: app.showback.admin.form.help.composition
+      - name: description
+        text: What the charge is for
+        textKey: app.showback.admin.form.help.description
+      - name: type
+        text: Recurring is an amount per month, prorated by the hour; OneOff is billed once on the From date
+        textKey: app.showback.admin.form.help.type
+      - name: amount
+        text: Amount, a decimal number (for example 12.50)
+        textKey: app.showback.admin.form.help.amount
+      - name: currency
+        text: Currency
+        textKey: app.showback.common.currency
+      - name: validFrom
+        text: From, a date (YYYY-MM-DD). For a one-off charge, the charge date
+        textKey: app.showback.admin.form.help.valid-from
+      - name: validTo
+        text: To, a date (YYYY-MM-DD), optional
+        textKey: app.showback.admin.form.help.valid-to
+      - name: reason
+        text: Why the charge is made
+        textKey: app.showback.admin.form.help.reason
+    optionLabels:
+      - name: type
+        options:
+          - {value: Recurring, label: Recurring, labelKey: app.showback.admin.form.type.recurring}
+          - {value: OneOff, label: OneOff, labelKey: app.showback.admin.form.type.one-off}
     submitActionId: create-charge
     actions:
       rest:

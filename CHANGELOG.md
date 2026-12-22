@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added (every text of the portal pages is translatable)
+
+- Every text of every widget the chart renders (the Cost showback page for the platform and for a tenant, the tenant Costs page, the admin Showback page and its Add charge form) has its translation key beside it, with the English text kept as the fallback: `titleKey`, `subtitleKey`, `textKey`, `prefixKey`, `placeholderKey`, `suffixKey`, `labelKey`, `descriptionKey`, `subTitleKey`, table `columns[].titleKey`, and in a table cell `stringValueKey` (+ `stringValueParams`) for tags and for the words a cell shows. Keys are `app.showback.<area>.<what>`. A text with a value in it takes parameters (`{allowance}`, `{name}`, `{class}`, a plural `{count, plural, ...}`), written in jq beside the text, so the key and the English sentence always change together. Blueprint names and metric names stay as they are. The Add charge form's field texts moved from the schema's `description` to `fieldHelp` (with `textKey`), and its type values carry `optionLabels`.
+- The pages need frontend and frontend-crds **1.8.231 or later** (`krateo.io/requires-frontend`, `requires-frontend-crd`): below it the API server drops the key fields and the pages stay in English.
+- Not yet keyed, and why: the sentences and labels that name a month (the month Select's options, the empty-state sentence, the "No priced rows for" title, the detail page's cost sentence, the per-day chart labels and the table's Period) wait for the portal's month-and-year time token; the RangePicker placeholder has no key field in the CRD; the Add charge form's success message cannot carry the created Charge's name in a static parameter.
+- `hack/portal/test-textkeys.py` fails for any text of any widget (static, written by a template, or built inside a jq cell) without its key, and lists the texts that cannot be keyed yet; each entry must still be needed. `hack/portal/test-rbac.py` walks everything each page can reach (static references, every widget a `resourcesRefsTemplate` can name in any branch, the RESTAction behind each `apiRef`) against the rules of the Role that opens the page, `resourceNames` included, and fails on a reference to an object nobody renders. Both have planted controls and run in CI.
+
 ### Added (a step for the ledger after a restore: `hack/restore/close-open-rows.sql`)
 
 - **Why.** A backup of the database holds resource-ledger rows that were still open. Restored into a new cluster, they are ended only when the reader of a tenant of the same name first polls, and showback then derives hourly usage for the whole outage: measured, 116 rows and 10.73 EUR for 30 hours on a tenant of 0.37 EUR an hour; after 3 weeks the last 72 hours (26.64 EUR), and the rest by a remeter (186.11 EUR).
