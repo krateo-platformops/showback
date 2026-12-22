@@ -181,7 +181,7 @@ spec:
   widgetData:
     name: tenant
     prefix: Tenant
-    prefixKey: app.showback.common.tenant
+    prefixKey: app.showback.filter.tenant
     queryParam: tenant
     placeholder: All tenants
     placeholderKey: app.showback.usage.all-tenants
