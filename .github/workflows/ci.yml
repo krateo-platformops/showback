@@ -285,10 +285,11 @@ jobs:
           echo "::add-mask::$ADMIN_PASSWORD"; echo "::add-mask::$APP_PASSWORD"
           mkdir -p "$RUNNER_TEMP/users.d"
           bash hack/clickhouse/users-d.sh "$ADMIN_PASSWORD" "$APP_PASSWORD" noapp > "$RUNNER_TEMP/users.d/users.xml"
+          # (Mount the one file, not the directory: the image writes its own listen_host file into config.d, and a read-only directory makes the server listen on localhost only.)
           # BACKUP to a file needs a directory the server is allowed to write: prove-no-credential.sh backs the database up and searches the files.
           mkdir -p "$RUNNER_TEMP/config.d"
           printf '<clickhouse><backups><allowed_path>/backups</allowed_path></backups></clickhouse>\n' > "$RUNNER_TEMP/config.d/backups.xml"
-          docker run -d --name ch -p 9000:9000 -v "$RUNNER_TEMP/users.d:/etc/clickhouse-server/users.d:ro" -v "$RUNNER_TEMP/config.d:/etc/clickhouse-server/config.d:ro" mirror.gcr.io/clickhouse/clickhouse-server:26.11.25.11-alpine@sha256:a0e767d4da1247655e5a57ff43aa0b98744e5b71ee1d42847bd4984943458f81 >/dev/null
+          docker run -d --name ch -p 9000:9000 -v "$RUNNER_TEMP/users.d:/etc/clickhouse-server/users.d:ro" -v "$RUNNER_TEMP/config.d/backups.xml:/etc/clickhouse-server/config.d/backups.xml:ro" mirror.gcr.io/clickhouse/clickhouse-server:26.11.25.11-alpine@sha256:a0e767d4da1247655e5a57ff43aa0b98744e5b71ee1d42847bd4984943458f81 >/dev/null
           chlog() { docker cp ch:/var/log/clickhouse-server/clickhouse-server.err.log - 2>/dev/null | grep -a -E "Code:|Exception|CANNOT|rror" | sed -E -f hack/clickhouse/mask.sed | cut -c1-600 | head -20; }
           trap chlog ERR
           for _ in $(seq 1 60); do
