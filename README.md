@@ -516,7 +516,7 @@ namespace, pinned by the guard policy like the other two; `showback-utilization-
 token). Values are shown to four decimals; the API's are exact. The RESTActions pass `from` and `to` to the API unchanged
 (URL-encoded, so a value can never add a parameter: the tenant stays the one fixed from the namespace, once, in the path the guard policy pins) and
 the API validates them (RFC 3339, `from` before `to`, at most 400 days, not older than the raw retention); its error is what the page shows. The date
-picker is the RangePicker widget with `queryParamFrom: from` and `queryParamTo: to`, which needs **frontend and frontend-crds 1.8.221 or later**
+picker is the RangePicker widget with `queryParamFrom: from` and `queryParamTo: to`, which needs **frontend and frontend-crds 1.8.231 or later** (1.8.221 for the picker; 1.8.231 for the translation keys of every text)
 (the chart's `krateo.io/requires-frontend` and `requires-frontend-crd` annotations, which the installer enforces as a floor on the pin; older, the
 CRD prunes the two fields and the picker writes epoch seconds plus `range=custom`, which the API refuses). **Not in the pages yet:** a chart of the series
 (the API serves it).
@@ -687,7 +687,7 @@ The service reads the resources with a dynamic client; with more than one replic
 
 ### The Cost showback portal page (`portal`)
 
-A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds 1.8.221 or later, the chart's
+A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds 1.8.231 or later, the chart's
 `krateo.io/requires-frontend-crd`) and `tenantView.enabled`.
 
 - Platform page (sidebar: Administration, "Cost showback"): month and tenant filters, the AI cost (USD) and

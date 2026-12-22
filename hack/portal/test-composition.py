@@ -430,7 +430,7 @@ check(dp["kind"] == "RangePicker" and dp["spec"]["widgetData"]["queryParamFrom"]
 resolve(tw, "costs-dates", uo)
 check({"from", "to"} <= set(next(d for d in tw if d["metadata"]["name"] == "page-costs")["spec"]["keyExtras"]) and "from,to" in next(d for d in tw if d["metadata"]["name"] == "page-costs")["metadata"]["annotations"]["krateo.io/filter-keys"], "the page root declares from and to among its filter keys")
 chart_yaml = open(os.path.join(L.CHART, "Chart.yaml")).read()
-check(re.search(r'requires-frontend: ">= 1\.8\.(2[2-9]\d|[3-9]\d\d)"', chart_yaml) is not None and L.floor() >= "1.8.221" and tuple(map(int, L.floor().split("."))) >= (1, 8, 221), "the chart's frontend and frontend-crds floors are 1.8.221 or later (RangePicker queryParamFrom / queryParamTo)")
+check(re.search(r'requires-frontend: ">= 1\.8\.(2[3-9]\d|[3-9]\d\d)"', chart_yaml) is not None and tuple(map(int, L.floor().split("."))) >= (1, 8, 231), "the chart's frontend and frontend-crds floors are 1.8.231 or later (RangePicker queryParamFrom / queryParamTo, and the translation keys of every widget)")
 
 # the admin utilization tab
 ura = next(d for d in on if d["kind"] == "RESTAction" and d["metadata"]["name"] == "showback-utilization-platform")

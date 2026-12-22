@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added (every text of the portal pages is translatable)
+
+- Every text of every widget the chart renders (the Cost showback page for the platform and for a tenant, the tenant Costs page, the admin Showback page and its Add charge form) has its translation key beside it, with the English text kept as the fallback: `titleKey`, `subtitleKey`, `textKey`, `prefixKey`, `placeholderKey`, `suffixKey`, `labelKey`, `descriptionKey`, `subTitleKey`, table `columns[].titleKey`, and in a table cell `stringValueKey` (+ `stringValueParams`) for tags and for the words a cell shows. Keys are `app.showback.<area>.<what>`. A text with a value in it takes parameters (`{allowance}`, `{name}`, `{class}`, a plural `{count, plural, ...}`), written in jq beside the text, so the key and the English sentence always change together. Blueprint names and metric names stay as they are. The Add charge form's field texts moved from the schema's `description` to `fieldHelp` (with `textKey`), and its type values carry `optionLabels`.
+- The pages need frontend and frontend-crds **1.8.231 or later** (`krateo.io/requires-frontend`, `requires-frontend-crd`): below it the API server drops the key fields and the pages stay in English.
+- Month sentences (empty state, "No priced rows for", "Total for", the detail subtitle) are keyed with a `{month}` parameter that today carries the English month name; it becomes the portal's month token when the pinned frontend has it. Not yet keyed: the month Select's option labels, the per-day chart labels and the Period cell (they need the month token), and the RangePicker placeholder (no key field in the CRD). The Add charge form's field labels and help use the schema's `titleKey`/`descriptionKey`, and its success message a key without the Charge's name.
+- `hack/portal/test-textkeys.py` fails for any text of any widget (static, written by a template, or built inside a jq cell) without its key, and lists the texts that cannot be keyed yet; each entry must still be needed. `hack/portal/test-rbac.py` walks everything each page can reach (static references, every widget a `resourcesRefsTemplate` can name in any branch, the RESTAction behind each `apiRef`) against the rules of the Role that opens the page, `resourceNames` included, and fails on a reference to an object nobody renders. Both have planted controls and run in CI.
+
 ### Fixed (a tab froze on the Costs page)
 
 - **Before you upgrade:** nothing.
