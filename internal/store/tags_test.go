@@ -413,3 +413,28 @@ func TestTagCatalog(t *testing.T) {
 		t.Errorf("a range with no spend lists tags: %+v", got)
 	}
 }
+
+// The same tags stored in a different key order are ONE rollup row (a GROUP BY over a Map compares it in stored order, so the view sorts it).
+func TestTagRollup_KeyOrderDoesNotSplitARow(t *testing.T) {
+	st := testStore(t, "maporder")
+	ctx := context.Background()
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertPrices(ctx, []PriceEntry{{PriceListID: "p1", Blueprint: "web", Metric: "cpu", Unit: "u", UnitPrice: 1, ValidFrom: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}}); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range []string{"map('a','1','b','2')", "map('b','2','a','1')"} {
+		q := fmt.Sprintf(`INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source)
+			SELECT 'r%d', 'o', 'acme', 'web', 'res%d', 'cpu', 1, 'u', toDateTime64('2026-01-05 01:00:00', 3, 'UTC'), toDateTime64('2026-01-05 02:00:00', 3, 'UTC'), %s, 'adapter'`, st.db, i, i, m)
+		if err := st.conn.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.RefreshRollups(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := scalar(t, st, fmt.Sprintf("SELECT toString(count()) || ' ' || toString(sum(quantity)) FROM %s.showback_daily_by_tags", st.db)); got != "1 2" {
+		t.Errorf("rows and quantity of the same tags in two key orders (want 1 row, 2): %s", got)
+	}
+}

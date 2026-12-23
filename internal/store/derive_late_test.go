@@ -180,3 +180,85 @@ func TestDerive_VersionChangeInTheMiddleOfAnHour(t *testing.T) {
 		t.Errorf("a version change at 10:30: %s, want %s", got, hoursUntagged)
 	}
 }
+
+// An unchanged pass writes NOTHING: the physical row count (no FINAL) does not move, so the table does not grow every few minutes, also
+// for tagged resources and for an hour made of two intervals with different tags (where the stored tags must equal the candidate's).
+func TestDerive_UnchangedPassWritesNothing(t *testing.T) {
+	st, p := lateStore(t, "nowrite")
+	ctx := context.Background()
+	insertRev(t, st,
+		mrRev("mr", d0.Add(-2*time.Hour), d0.Add(-2*time.Hour), map[string]string{"team": "a"}),
+		mrRev("mr", d0.Add(-2*time.Hour), d0.Add(30*time.Minute), map[string]string{"team": "b"}),
+		compRev("c1", d0.Add(-2*time.Hour), d0.Add(-2*time.Hour), "0.1.0", map[string]string{"team": "a"}),
+		compRev("c1", d0.Add(-2*time.Hour), d0.Add(30*time.Minute), "0.2.0", map[string]string{"team": "b"}))
+	if _, err := st.Derive(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	count := func() string {
+		return scalar(t, st, fmt.Sprintf("SELECT count() FROM %s.usage_records WHERE source = 'ledger'", st.db))
+	}
+	n := count()
+	for i := 0; i < 3; i++ {
+		if _, err := st.Derive(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := count(); got != n {
+		t.Errorf("three unchanged passes grew the table: %s -> %s physical rows", n, got)
+	}
+}
+
+// The same revision sent again with another class: the id contains the class, so the old class's rows must not stay beside the new one's.
+// (Probed on main too: this test needs no tags.)
+func TestDerive_SameRevisionAgainWithOtherClass(t *testing.T) {
+	st, p := lateStore(t, "class")
+	ctx := context.Background()
+	insertRev(t, st, managed("mr", "c1", "storage.gib", 1, "ssd", d0.Add(-2*time.Hour), d0.Add(-2*time.Hour), nil))
+	if _, err := st.Derive(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	insertRev(t, st, managed("mr", "c1", "storage.gib", 1, "hdd", d0.Add(-2*time.Hour), d0.Add(-2*time.Hour), nil))
+	if _, err := st.Derive(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := hourSums(t, st, "mr", "storage.gib"); got != hoursUntagged {
+		t.Errorf("after the same revision re-sent with another class, a plain Derive: %s, want %s", got, hoursUntagged)
+	}
+}
+
+// (b) a price period that ends: the lifecycle rows of the hours already derived stay as they were; (c) a stalled tenant: nothing of it changes.
+func TestDerive_PriceEndedAndStalledTenantLeaveRowsAlone(t *testing.T) {
+	st, p := lateStore(t, "stay")
+	ctx := context.Background()
+	insertRev(t, st, compRev("c1", d0.Add(-2*time.Hour), d0.Add(-2*time.Hour), "0.1.0", map[string]string{"team": "a"}))
+	if _, err := st.Derive(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := hourSums(t, st, "c1", MetricCompositionAct); got != hoursUntagged {
+		t.Fatalf("setup: %s", got)
+	}
+	// the price of composition.active ends at 11:00 (a new price list period closing the old one)
+	if err := st.UpsertPrices(ctx, []PriceEntry{{PriceListID: "pl", Blueprint: "web-app", Metric: MetricCompositionAct, Unit: "composition-hour", UnitPrice: 2, Currency: "USD",
+		ValidFrom: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ValidTo: ptrTime(d0.Add(time.Hour))}}); err != nil {
+		t.Fatal(err)
+	}
+	insertRev(t, st, compRev("c1", d0.Add(-2*time.Hour), d0.Add(30*time.Minute), "0.1.0", map[string]string{"team": "b"}))
+	if _, err := st.Derive(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := hourSums(t, st, "c1", MetricCompositionAct); got != hoursUntagged {
+		t.Errorf("a price period that ended removed or changed derived hours: %s", got)
+	}
+	// stalled tenant: another tenant's feed never reported; its rows (none derived) stay none even with a revision
+	other := compRev("o1", d0.Add(-2*time.Hour), d0.Add(-2*time.Hour), "0.1.0", nil)
+	other.Tenant = "globex"
+	insertRev(t, st, other)
+	if _, err := st.Derive(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := scalar(t, st, fmt.Sprintf("SELECT count() FROM %s.usage_records WHERE source = 'ledger' AND tenant = 'globex'", st.db)); got != "0" {
+		t.Errorf("a stalled tenant got %s derived rows", got)
+	}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }
