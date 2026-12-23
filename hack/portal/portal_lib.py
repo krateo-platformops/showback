@@ -120,12 +120,16 @@ def tenant_out(docs, daily_items, month, error=None):
     return json.loads(run("jq", "-c", tenant_filter(docs), inp=json.dumps({"month": month, "showback": {"items": daily_items}, "showbackError": error})).stdout)
 
 
-def template_objects(policy, ns, user):
+def template_objects(policy, ns, user, blocked=False):
     """The objects a GeneratingPolicy generates for one tenant, from its generate[].template (interpolate: cel), as Kyverno
     renders it (pkg/cel/policies/gpol/template): `\\((` is a literal `((`, `((expr))` is replaced by the value of expr. Only the two
-    expressions the chart uses are known; any other placeholder is a failure, never a silent pass."""
+    expressions the chart uses are known; any other placeholder is a failure, never a silent pass.
+    A policy has one cel template and, for the Role and RoleBinding of the tenant's user, one `generator.Apply(object.metadata.name,
+    variables.X)` entry; the result is the union of its entries, as Kyverno generates them. `blocked` is the namespace carrying
+    identity.krateo.io/access=none."""
     gen = policy["spec"]["generate"]
-    assert len(gen) == 1 and "expression" not in gen[0] and gen[0]["template"]["interpolate"] == "cel", "the policy generates through one cel template"
+    assert "template" in gen[0] and gen[0]["template"]["interpolate"] == "cel", "the policy generates the page through a cel template"
+    assert all("template" not in g for g in gen[1:]) and len(gen) <= 2, "after the template, at most one expression entry"
     values = {"object.metadata.name": ns, "variables.tenant": user}
 
     def scan(s):
@@ -149,16 +153,20 @@ def template_objects(policy, ns, user):
             return [walk(x) for x in v]
         return scan(v) if isinstance(v, str) else v
 
-    return [walk(d) for d in yaml.safe_load_all(gen[0]["template"]["value"]) if d]
+    out = [walk(d) for d in yaml.safe_load_all(gen[0]["template"]["value"]) if d]
+    for g in gen[1:]:
+        out += _expression_objects(policy, g, ns, user, blocked)
+    return out
 
 
-def _cel_value(src, ns, tenant, path=None):
+def _cel_value(src, ns, tenant, path=None, blocked=False):
     """Evaluate the small CEL subset the showback-tenant-restaction policy is written in: map and list literals, single- and double-quoted
-    strings, true/false, dyn(...), `'a' + variables.tenant + 'b'`, string(object.metadata.name), variables.tenant and variables.path.
+    strings, true/false, dyn(...), `'a' + variables.tenant + 'b'`, string(object.metadata.name), variables.tenant, variables.path, and
+    `variables.blocked ? A : B`.
     Anything else is a failure, never a silent pass."""
     pos = 0
     n = len(src)
-    ESC = {"\\": "\\", "'": "'", '"': '"', "n": "\n", "t": "\t"}
+    ESC = {"\\": "\\", "'": "'", '"': '"', "n": "\n", "t": "\t", "u": None}
 
     def ws():
         nonlocal pos
@@ -171,7 +179,10 @@ def _cel_value(src, ns, tenant, path=None):
         while src[pos] != q:
             if src[pos] == "\\":
                 assert src[pos + 1] in ESC, f"CEL escape \\{src[pos + 1]} is not supported"
-                out.append(ESC[src[pos + 1]]); pos += 2
+                if src[pos + 1] == "u":
+                    out.append(chr(int(src[pos + 2:pos + 6], 16))); pos += 6
+                else:
+                    out.append(ESC[src[pos + 1]]); pos += 2
             else:
                 out.append(src[pos]); pos += 1
         pos += 1
@@ -209,6 +220,8 @@ def _cel_value(src, ns, tenant, path=None):
             return word == "true"
         if word == "variables.tenant":
             return tenant
+        if word == "variables.blocked":
+            return blocked
         if word == "variables.path":
             assert path is not None, "variables.path used before it is defined"
             return path
@@ -223,6 +236,10 @@ def _cel_value(src, ns, tenant, path=None):
     def expr():
         nonlocal pos
         v = atom(); ws()
+        if pos < n and src[pos] == "?":
+            assert isinstance(v, bool), "a condition is variables.blocked"
+            pos += 1; a = expr(); ws(); assert src[pos] == ":", f"expected ':' at {pos}"; pos += 1; b = expr()
+            return a if v else b
         while pos < n and src[pos] == "+":
             pos += 1; r = atom(); ws(); assert isinstance(v, str) and isinstance(r, str), "+ is string concatenation only"
             v += r
@@ -233,21 +250,26 @@ def _cel_value(src, ns, tenant, path=None):
     return out
 
 
-def policy_objects(policy, ns, user):
-    """What one GeneratingPolicy generates for tenant namespace ns administered by user, expanded offline from the policy's own text:
-    a generate[].template as Kyverno renders it, or a `generator.Apply(object.metadata.name, variables.X)` expression by evaluating the
-    variable X (a CEL literal)."""
-    g = policy["spec"]["generate"]
-    assert len(g) == 1, "one generate entry"
-    if "template" in g[0]:
-        return template_objects(policy, ns, user)
-    m = re.fullmatch(r"generator\.Apply\(object\.metadata\.name, variables\.(\w+)\)", g[0]["expression"].strip())
-    assert m, f"unsupported generate expression {g[0]['expression']!r}"
+def _expression_objects(policy, g, ns, user, blocked=False):
+    """The objects of a `generator.Apply(object.metadata.name, variables.X)` entry, by evaluating the variable X (a CEL literal)."""
+    m = re.fullmatch(r"generator\.Apply\(object\.metadata\.name, variables\.(\w+)\)", g["expression"].strip())
+    assert m, f"unsupported generate expression {g['expression']!r}"
     v = {x["name"]: x["expression"] for x in policy["spec"]["variables"]}
     path = _cel_value(v["path"], ns, user) if "path" in v else None
-    objs = _cel_value(v[m.group(1)], ns, user, path)
+    objs = _cel_value(v[m.group(1)], ns, user, path, blocked)
     assert isinstance(objs, list) and all(isinstance(o, dict) for o in objs), "the variable is a list of objects"
     return objs
+
+
+def policy_objects(policy, ns, user, blocked=False):
+    """What one GeneratingPolicy generates for tenant namespace ns administered by user, expanded offline from the policy's own text:
+    its generate entries, a template as Kyverno renders it and `generator.Apply(object.metadata.name, variables.X)` by evaluating the
+    variable X (a CEL literal)."""
+    g = policy["spec"]["generate"]
+    if "template" in g[0]:
+        return template_objects(policy, ns, user, blocked)
+    assert len(g) == 1, "one generate entry"
+    return _expression_objects(policy, g[0], ns, user, blocked)
 
 
 def presets(widgets):

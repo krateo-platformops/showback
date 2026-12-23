@@ -65,6 +65,10 @@ def carried(name):
 pol, gen_ra = carried("showback-tenant-costs")
 pol_page, gen_page = carried("showback-tenant-costs-page")
 gen = gen_ra + gen_page
+gen_page_blocked = L.template_objects(pol_page, "acme", "acme", blocked=True)
+check(not [d for d in gen_page_blocked if d["kind"] in ("Role", "RoleBinding")] and len(gen_page_blocked) == len(gen_page) - 2 and sum(1 for d in gen_page if d["kind"] in ("Role", "RoleBinding")) == 2,
+      "access=none: the tenant Costs page policy generates its widgets but neither its Role nor its RoleBinding (and without the label it does: planted control)")
+check(not [d for d in gen_ra if d["kind"] in ("Role", "RoleBinding")] and len(pol["spec"]["generate"]) == 1, "the RESTAction policy generates no Role and no RoleBinding, so it needs no access label")
 tw = [d for d in gen if d["apiVersion"].startswith(L.GROUP)]
 ras = {d["metadata"]["name"]: d for d in gen if d["kind"] == "RESTAction"}
 check(len(tw) == 30 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs", "showback-tenant-utilization"] and len(gen_ra) == 3, f"tenant page: 30 widgets, 3 RESTActions ({len(tw)}, {sorted(ras)})")

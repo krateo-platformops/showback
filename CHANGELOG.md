@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed (the tenant pages follow the access label)
+
+- **Before you upgrade:** nothing to do. The two page policies (`showback-tenant-page`, `showback-tenant-costs-page`) are replaced in place by `helm upgrade`; a tenant namespace without the label keeps its Role and RoleBinding (the page policy generates them again with the same names). The tenant pages follow the access label `identity.krateo.io/access`, like the other charts: a namespace that carries it with the exact value `none` gets no Role and no RoleBinding for its user, a label set later removes the ones the policies generated, and a label removed, or any other value (`None`, `NONE`, `full`), gives them back. The widgets stay. Kyverno must be 1.19 or later, as before.
+- The Role and the RoleBinding are the second `generate` entry of each page policy (`generator.Apply(object.metadata.name, variables.access)`), the widgets stay the first (the `template`). A chart older than this one does not read the label: going back to it gives every tenant its Role and RoleBinding again.
+
 ### Fixed (a failed read was shown as "no costs"; texts that stayed English)
 
 - **Before you upgrade:** nothing.

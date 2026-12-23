@@ -104,6 +104,49 @@ escaped as `\((`, the template's own escape, before the placeholders are put in.
 {{- end }}
 
 {{/*
+The access label of a tenant namespace. A namespace that carries identity.krateo.io/access with the exact value "none" gets no
+Role and no RoleBinding for its user from the tenant page policies; any other value, or no label, leaves access as it is.
+*/}}
+{{- define "showback.accessLabel" -}}identity.krateo.io/access{{- end }}
+
+{{/*
+Splits the objects of a tenant page (decoded, with the placeholders __NS__ and __USER__) into the Role and RoleBinding that give the
+tenant's user access, and the rest (the widgets and RESTActions). Returns JSON: {"rest": [...], "access": [...]}.
+Call: include "showback.partitionAccess" $docs | fromJson
+*/}}
+{{- define "showback.partitionAccess" -}}
+{{- $rest := list -}}
+{{- $access := list -}}
+{{- range $d := . -}}
+{{- if has $d.kind (list "Role" "RoleBinding") }}{{ $access = append $access $d }}{{ else }}{{ $rest = append $rest $d }}{{ end -}}
+{{- end -}}
+{{- dict "rest" $rest "access" $access | toJson -}}
+{{- end }}
+
+{{/*
+A decoded value as a CEL literal, every value wrapped in dyn() so that maps and lists of mixed types type-check. The placeholder
+strings __NS__ and __USER__ become the namespace's name and variables.tenant: values, never spliced text.
+*/}}
+{{- define "showback.celValue" -}}
+{{- if kindIs "map" . -}}
+{{- $p := list -}}
+{{- range $k, $v := . }}{{ $p = append $p (printf "%s: %s" ($k | toJson) (include "showback.celValue" $v)) }}{{ end -}}
+dyn({ {{- join ", " $p -}} })
+{{- else if kindIs "slice" . -}}
+{{- $p := list -}}
+{{- range $v := . }}{{ $p = append $p (include "showback.celValue" $v) }}{{ end -}}
+dyn([ {{- join ", " $p -}} ])
+{{- else if kindIs "string" . -}}
+{{- if eq . "__NS__" -}}dyn(string(object.metadata.name))
+{{- else if eq . "__USER__" -}}dyn(variables.tenant)
+{{- else if or (contains "__NS__" .) (contains "__USER__" .) -}}{{ fail (printf "a placeholder inside the text %q: only a whole value may be a placeholder" .) }}
+{{- else -}}dyn({{ toJson . }})
+{{- end -}}
+{{- else -}}dyn({{ toJson . }})
+{{- end -}}
+{{- end }}
+
+{{/*
 In-cluster URL of the showback Service.
 */}}
 {{- define "showback.url" -}}
