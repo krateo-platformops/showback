@@ -249,3 +249,35 @@ func TestSamples_RetentionTTL(t *testing.T) {
 		t.Fatal("enabled with 0 days")
 	}
 }
+
+// Units are never added together: with two units for one metric in an hour, only the minutes in the latest unit are rolled (total, peak and
+// minutes from those alone), so the missing minutes stay visible and the number is not a mix.
+func TestSamples_HourlyRollupNeverMixesUnits(t *testing.T) {
+	st := sampleStore(t, "rollunits", 30)
+	ctx := context.Background()
+	if err := st.InsertSamples(ctx, []Sample{
+		smp("compute", "acme", "", "compute.mem", "gib", 4, s0),
+		smp("compute", "acme", "", "compute.mem", "gib", 4, s0.Add(time.Minute)),
+		smp("compute", "acme", "", "compute.mem", "mib", 4096, s0.Add(2*time.Minute)),
+		// the next hour keeps one unit: unchanged behaviour
+		smp("compute", "acme", "", "compute.mem", "gib", 2, s0.Add(time.Hour)),
+		smp("compute", "acme", "", "compute.mem", "gib", 6, s0.Add(time.Hour+time.Minute)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := st.RollupSamples(ctx, s0.Add(3*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q := func(h int) string {
+		return scalar(t, st, fmt.Sprintf("SELECT concat(toString(count()), ' rows ', toString(sum(minutes)), ' min total ', toString(sum(total)), ' peak ', toString(max(peak)), ' ', any(unit)) FROM %s.usage_samples_1h FINAL WHERE hour = toDateTime('%s', 'UTC')",
+			st.db, s0.Add(time.Duration(h)*time.Hour).Format(sumTime)))
+	}
+	if got := q(0); got != "1 rows 1 min total 4096 peak 4096 mib" {
+		t.Errorf("hour with a unit change: %s", got)
+	}
+	if got := q(1); got != "1 rows 2 min total 8 peak 6 gib" {
+		t.Errorf("hour with one unit: %s", got)
+	}
+}

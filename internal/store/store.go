@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
@@ -53,6 +54,8 @@ type Store struct {
 	conn driver.Conn
 	db   string
 	log  *slog.Logger
+	// unitWarned remembers the (hour, metric) unit changes already logged.
+	unitWarned sync.Map
 	// rawMonths is Config.RawMonths.
 	rawMonths int
 	// zeroTenants is Config.ZeroPriceTenants.
