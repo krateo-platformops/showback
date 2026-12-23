@@ -13,6 +13,12 @@
 - Column order: in the composition list and in the detail page the cost is the second column (Composition, Cost, Blueprint, State; Metric, Cost, Quantity, Unit, Unit price, Class), so it stays on screen on a phone.
 - The AI credit tile and the detail subtitle carry the number as a parameter (`allowance`, `total`) and the messages format it (`{allowance, number, ::.00} USD`), so the limit reads "2.50 USD of 5.00 USD" in the same number format as the tiles, once the frontend catalogs carry the new messages (`app.showback.tenant.ai.*`, `app.showback.tenant.detail.subtitle*`). **Known limit:** until then the tile shows the old message ("USD of 5"); the English fallback text already reads "USD of 5.00 USD".
 
+### Fixed (a revision sent again under another class left two usage rows per hour)
+
+- **What.** The class is part of a usage row's `record_id`. When the ledger received one revision a second time under another class (same tenant, resource, metric and `revision_start`), the next pass wrote rows for the new class and left the earlier ones beside them, so every hour of the range counted twice. It can happen when a writer's clock steps back and a new revision reuses the old start, or when a revision is sent again after a missing acknowledgement and its class was edited in between.
+- **Now.** A pass that has a candidate for the same resource, composition, metric and hour under a different id sets the stored row to 0. A real class change inside an hour keeps both rows, because it is a new revision with its own start. An hour without a candidate is never touched: a tenant whose feed has not reached it, and a lifecycle metric whose price period has ended, keep their rows.
+- **Existing data.** Hours inside the lookback (`DERIVE_LOOKBACK`) correct themselves on the next pass, and their amounts FALL. Older ones need `POST /v1/admin/remeter?from&to`.
+
 ### Fixed (an hour in which a level or a version changes was counted too low)
 
 - **Before you upgrade:** the amounts of the affected hours RISE (a level or version change inside an hour was counted too low). Affected hours within the lookback are rewritten once, by themselves, by the first passes after the upgrade; older ones need a Remeter (see "Existing data").
