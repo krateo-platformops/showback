@@ -250,7 +250,7 @@ spec:
   widgetDataTemplate:
     - forPath: options
       expression: >-
-        ${ {{ $defs }} (now | strftime("%Y-%m")) as $c | (($c[0:4] | tonumber) * 12 + ($c[5:7] | tonumber) - 1) as $t | [ range(0; 12) | ($t - .) as $k | (($k / 12 | floor | tostring) + "-" + (if ($k % 12) + 1 < 10 then "0" else "" end) + ((($k % 12) + 1) | tostring)) | { label: mlabel(.), value: . } ] }
+        ${ {{ $defs }} (now | strftime("%Y-%m")) as $c | (($c[0:4] | tonumber) * 12 + ($c[5:7] | tonumber) - 1) as $t | [ range(0; 12) | ($t - .) as $k | (($k / 12 | floor | tostring) + "-" + (if ($k % 12) + 1 < 10 then "0" else "" end) + ((($k % 12) + 1) | tostring)) | { label: mlabel(.), value: . } + (if . == "*" then {} else { labelKey: "app.shared.date.month-year", labelParams: { month: mms(.) } } end) ] }
     - forPath: defaultValue
       expression: '${ .month }'
   resourcesRefs:
@@ -625,7 +625,7 @@ metadata:
 spec:
   keyExtras: {{ $keU }}
   widgetData:
-    placeholder: [From, To]
+    # no placeholder: the frontend's own words, in the person's language
     format: YYYY-MM-DD
     size: middle
     allowClear: true

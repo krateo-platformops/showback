@@ -190,6 +190,11 @@ check(len(data["showback-month"]["options"]) >= 2 and len(data["showback-tenant-
 ra_out = lambda **k: json.loads(L.run("jq", "-c", ra["spec"]["filter"], inp=json.dumps(F.stages(**k))).stdout)
 empty = page(plat, ra_out(items=[]), "no usage", shell + ["empty"])
 check(empty["showback-empty"]["title"] == "No usage recorded yet" and empty["showback-empty"]["subTitle"].endswith("Nothing has been recorded for " + __import__("time").strftime("%B %Y", __import__("time").gmtime()) + "."), f"empty state names the month: {empty['showback-empty']['subTitle']}")
+# A failed read is not "no usage": the error state has its own heading, status and key, also when the price list could not be read either.
+errs = json.loads(L.run("jq", "-c", ra["spec"]["filter"], inp=json.dumps({**F.stages(items=[], prices=[]), "showbackError": "boom"})).stdout)
+erp = page(plat, errs, "read failed", shell + ["empty"])
+e_ = erp["showback-empty"]
+check(e_["title"] != "No usage recorded yet" and "can't be read" in e_["title"] and e_["titleKey"] == "app.showback.usage.error.title" and e_["status"] == "warning" and e_["subTitleKey"] == "app.showback.usage.empty.error" and "No usage recorded" not in json.dumps(e_), f"platform: a failed read is its own state, not 'no usage' and not 'no price list': {e_['title']}")
 noprice = page(plat, ra_out(items=[], prices=[]), "no price list", shell + ["no-price", "no-priced-rows"])
 check(noprice["showback-no-price"]["title"] == "No price list is loaded yet" and noprice["showback-no-priced-rows"]["title"].startswith("No priced rows for "), "no-price state: the alert and the result")
 
@@ -228,6 +233,8 @@ check(len(trows) == 3 and trows[0][0]["stringValue"] == "_gateway" and any(c.get
 opts = tdata["showback-month"]["options"]
 check(data["showback-month"]["defaultValue"] == F.THIS and tdata["showback-month"]["defaultValue"] == F.THIS, "month Select: defaultValue is this month on both pages")
 check(len(opts) == 12 and opts[0]["value"] == F.THIS and len({o["value"] for o in opts}) == 12 and tdata["showback-month"]["defaultValue"] == F.THIS, f"tenant month options: the last 12 months, this one first ({opts[0]['value']} .. {opts[-1]['value']})")
+terr = page(ten, L.tenant_out(on, [], F.THIS, error="boom"), "tenant read failed", tshell + ["empty"])["showback-empty"]
+check("can't be read" in terr["title"] and terr["titleKey"] == "app.showback.usage.error.title" and terr["status"] == "warning", f"tenant: a failed read is its own state: {terr['title']}")
 tempty = page(ten, L.tenant_out(on, [], F.THIS), "tenant no usage", tshell + ["empty"])
 check("Nothing has been recorded for " in tempty["showback-empty"]["subTitle"], "tenant empty state names the month")
 chart = data["showback-cost-chart"]

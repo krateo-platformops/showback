@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed (a failed read was shown as "no costs"; texts that stayed English)
+
+- **Before you upgrade:** nothing.
+- When the costs (tenant Costs page) or the usage (Cost showback page) could not be read, the page said "No costs recorded yet" / "No usage recorded yet" (the platform page even "No price list is loaded yet"). A failed read now has its own heading and warning status (keys `app.showback.tenant.error.title`, `app.showback.usage.error.title`, `app.showback.usage.empty.error`); the English text stays as the fallback. Known gap: the admin Showback page collects the errors of its reads but draws none of them.
+- The date pickers no longer set a `placeholder`, so the frontend shows its own words in the person's language. Month options carry `labelKey: app.shared.date.month-year` with the month as a timestamp (frontend 1.8.236 and later; older frontends show the English label). The month inside sentences is still the English month name. Known: the sentence on a composition's page writes the amount with a decimal point (`20.00`), the tiles with the portal's number format.
+
 ### Added (every text of the portal pages is translatable)
 
 - Every text of every widget the chart renders (the Cost showback page for the platform and for a tenant, the tenant Costs page, the admin Showback page and its Add charge form) has its translation key beside it, with the English text kept as the fallback: `titleKey`, `subtitleKey`, `textKey`, `prefixKey`, `placeholderKey`, `suffixKey`, `labelKey`, `descriptionKey`, `subTitleKey`, table `columns[].titleKey`, and in a table cell `stringValueKey` (+ `stringValueParams`) for tags and for the words a cell shows. Keys are `app.showback.<area>.<what>`. A text with a value in it takes parameters (`{allowance}`, `{name}`, `{class}`, a plural `{count, plural, ...}`), written in jq beside the text, so the key and the English sentence always change together. Blueprint names and metric names stay as they are. The Add charge form's field texts moved from the schema's `description` to `fieldHelp` (with `textKey`), and its type values carry `optionLabels`.

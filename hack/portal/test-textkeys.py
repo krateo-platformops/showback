@@ -51,8 +51,6 @@ TEXT = {
 SKIP = {"schema", "payloadToOverride", "headers"}
 # Texts that cannot carry a key today, and why. (kind, widget name, field): reason.
 UNKEYABLE = {
-    ("RangePicker", "costs-dates", "placeholder"): "the RangePicker CRD has no placeholderKey (frontend-crds 1.8.231)",
-    ("RangePicker", "sba-dates", "placeholder"): "the RangePicker CRD has no placeholderKey (frontend-crds 1.8.231)",
 }
 # Texts that name a month, until the portal can pass a month as a parameter: the sentence is written in jq and has no key. (kind, name, field)
 MONTH = {

@@ -322,6 +322,9 @@ wd, _ = resolve(tw, "costs-empty", nodata)
 check(wd["title"] == "No costs recorded yet" and wd["subTitle"].startswith("Nothing has been recorded for "), "empty state names the month")
 wd, _ = resolve(tw, "costs-empty", {**nodata, "error": "boom"})
 check(wd["subTitle"].startswith("The costs could not be read"), "an error is not shown as 'no costs'")
+check("can't be read" in wd["title"] and wd["title"] != "No costs recorded yet" and wd["titleKey"] == "app.showback.tenant.error.title" and wd["status"] == "warning" and wd["subTitleKey"] == "app.showback.tenant.empty.error", f"an error has its own heading, status and key, never the empty state's heading ({wd['title']})")
+wd_ok, _ = resolve(tw, "costs-empty", nodata)
+check(wd_ok["title"] == "No costs recorded yet" and wd_ok["titleKey"] == "app.showback.tenant.empty.title" and wd_ok["status"] == "info", "and the empty state keeps its own")
 resolve(tw, "costs-back", out)
 
 # 5. the admin page

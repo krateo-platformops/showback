@@ -8,6 +8,7 @@ Call: include "showback.costs.widgets" (dict "ns" <namespace> "root" $)
 {{- define "showback.costs.defs" -}}
 def mname: ["January","February","March","April","May","June","July","August","September","October","November","December"];
 def mlabel($m): mname[($m[5:7] | tonumber) - 1] + " " + $m[0:4];
+def mms($m): (($m + "-01T00:00:00Z" | fromdateiso8601) + 14 * 86400 + 43200) * 1000;
 def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
 def money: ((. * 10000 | round) / 10000);
 def fix2: (. * 100 | round) as $c | (($c / 100 | floor) | tostring) + "." + (($c % 100) | tostring | if length < 2 then "0" + . else . end);
@@ -163,7 +164,7 @@ spec:
   widgetDataTemplate:
     - forPath: options
       expression: >-
-        ${ {{ $defs }} (now | strftime("%Y-%m")) as $c | (($c[0:4] | tonumber) * 12 + ($c[5:7] | tonumber) - 1) as $t | [ range(0; 12) | ($t - .) as $k | (($k / 12 | floor | tostring) + "-" + (if ($k % 12) + 1 < 10 then "0" else "" end) + ((($k % 12) + 1) | tostring)) | { label: mlabel(.), value: . } ] }
+        ${ {{ $defs }} (now | strftime("%Y-%m")) as $c | (($c[0:4] | tonumber) * 12 + ($c[5:7] | tonumber) - 1) as $t | [ range(0; 12) | ($t - .) as $k | (($k / 12 | floor | tostring) + "-" + (if ($k % 12) + 1 < 10 then "0" else "" end) + ((($k % 12) + 1) | tostring)) | { label: mlabel(.), value: . } + (if . == "*" then {} else { labelKey: "app.shared.date.month-year", labelParams: { month: mms(.) } } end) ] }
     - forPath: defaultValue
       expression: '${ .month }'
   resourcesRefs:
@@ -439,6 +440,13 @@ spec:
     titleKey: app.showback.tenant.empty.title
     subTitle: Costs appear here within about an hour of the first metered activity.
   widgetDataTemplate:
+    # A failed read is not "no costs": its own heading, status and key.
+    - forPath: title
+      expression: '${ if (.error // "") != "" then "Costs can''t be read right now" else "No costs recorded yet" end }'
+    - forPath: titleKey
+      expression: '${ if (.error // "") != "" then "app.showback.tenant.error.title" else "app.showback.tenant.empty.title" end }'
+    - forPath: status
+      expression: '${ if (.error // "") != "" then "warning" else "info" end }'
     - forPath: subTitle
       expression: >-
         ${ {{ $defs }} if (.error // "") != "" then "The costs could not be read right now. Try again in a few minutes." else "Nothing has been recorded for " + mlabel(.month) + ". Costs appear here within about an hour of the first metered activity." end }
@@ -638,7 +646,7 @@ metadata:
 spec:
   keyExtras: {{ $keU }}
   widgetData:
-    placeholder: [From, To]
+    # no placeholder: the frontend's own words, in the person's language
     format: YYYY-MM-DD
     size: middle
     allowClear: true
