@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added (`GET /v1/observed/sum`: read what a feed saw)
+
+- **Why.** `POST /v1/observed` stores, per feed, tenant, metric and window, what a feed saw before classification (the denominator of the unattributed contract; the LLM usage writer also sends the number of calls it could not price as `llm_unpriced_requests`). Nothing could read those rows back one by one, so a caller that must say "N calls had no price" had no number to say it with.
+- **What.** `GET /v1/observed/sum?tenant=<t>&metric=<m>&from=<RFC3339>&to=<RFC3339>[&feed=<compute|external|llm>]` returns `{"tenant","metric","feed","from","to","quantity","unit","rows"}`: the exact total of `usage_observed` read with `FINAL`, rows selected by their window start in `[from, to)`. A row delivered again counts once as its newest version; the pieces of one window are summed. A range with no row answers `200` with `quantity` 0 and `rows` 0 (so "none seen" is told from "could not read" by the status code). Different units in the range: `409`.
+- **Same caller rule as `GET /v1/usage/sum`.** Authenticated (`401`), a listed reader (`403`) and allowed the metric BY NAME (`403`): a reader that is listed for `llm_cost_usd` only cannot read `llm_unpriced_requests`; list it under `auth.readers` with that metric (or `"*"`). Same parameter checks (RFC3339, `from` < `to`, at most 400 days, unknown or repeated parameters `400`); the optional filter here is `feed`, and `source` is not accepted.
+- **Before you upgrade:** nothing changes for existing callers. A caller of an older showback gets `404` for this path.
+
 ### Added (cost by one or several tags, complete, with the remainder as "untagged")
 
 - **Why.** A person must be able to choose one or more tags and get the aggregated and the detailed consumption, the part that carries no such tag included. Until now a record counted as untagged only when its tags were completely empty, so a record with other tags (a basis, a composition) was in no row of a key it did not have, and the rows of a key did not add up to the total.
