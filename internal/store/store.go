@@ -169,6 +169,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.migrateComposition(ctx); err != nil {
 		return err
 	}
+	// The tags of a ledger revision (025).
+	if err := s.addRevisionTags(ctx); err != nil {
+		return err
+	}
 	// Pieces of an observed window (019): usage_observed.piece_start, and the unattributed view that sums them.
 	if err := s.migratePieces(ctx); err != nil {
 		return err
@@ -343,6 +347,9 @@ type QueryParams struct {
 	Granularity string // daily | monthly
 	TagKey      string // if set (or "*"), query the per-tag rollups
 	TagValue    string
+	// TagFilters (AND) and TagKeys (group by) select the query over several tags (QueryShowbackTags); they are not read by QueryShowback.
+	TagFilters []TagFilter
+	TagKeys    []string
 }
 
 // QueryShowback reads the rollups. With TagKey set it queries the per-tag
@@ -405,6 +412,15 @@ func (s *Store) QueryShowback(ctx context.Context, q QueryParams) ([]ShowbackRow
 	}
 	sel += " GROUP BY " + group + " ORDER BY period, org, tenant, blueprint, metric"
 
+	// One key, no value: the rows are that key's values plus its remainder, so that the sum over the values and the remainder is the total.
+	if byTag && q.TagKey != "*" && q.TagKey != "untagged" && q.TagValue == "" {
+		return s.queryKeyWithRemainder(ctx, q, sel, args)
+	}
+	return s.runShowback(ctx, sel, args, byTag)
+}
+
+// runShowback runs a showback SELECT (period, org, tenant, blueprint, metric, currency[, tag_key, tag_value], quantity, cost).
+func (s *Store) runShowback(ctx context.Context, sel string, args []any, byTag bool) ([]ShowbackRow, error) {
 	rows, err := s.conn.Query(ctx, sel, args...)
 	if err != nil {
 		return nil, err
@@ -466,7 +482,7 @@ func (s *Store) Rerate(ctx context.Context, from, to time.Time) error {
 // rollup views and waits for completion, so callers observe consistent
 // rollups when this returns.
 func (s *Store) RefreshRollups(ctx context.Context) error {
-	for _, v := range []string{"mv_showback_daily", "mv_showback_daily_by_tag"} {
+	for _, v := range []string{"mv_showback_daily", "mv_showback_daily_by_tag", "mv_showback_daily_by_tags"} {
 		if err := s.conn.Exec(ctx, fmt.Sprintf("SYSTEM REFRESH VIEW %s.%s", s.db, v)); err != nil {
 			return fmt.Errorf("refreshing %s: %w", v, err)
 		}

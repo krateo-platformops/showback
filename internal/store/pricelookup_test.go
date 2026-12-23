@@ -22,6 +22,8 @@ func openPair(t *testing.T, name string) (oldSt, newSt *Store) {
 	oldSt = testStore(t, name+"old")
 	oldSt.zeroTenants = lookupZero
 	applyReleaseSnapshotZero(t, oldSt, "release-0.14.0", "", "", 13, lookupZero)
+	// The frozen release has no tags on its ledger; the candidate SELECT reads them, so the table gets the column the current start adds.
+	exec(t, oldSt, "ALTER TABLE "+oldSt.db+".resource_revisions ADD COLUMN IF NOT EXISTS tags Map(String, String)")
 	newSt = testStore(t, name+"new")
 	newSt.zeroTenants = lookupZero
 	newSt.rawMonths = 13
@@ -287,8 +289,7 @@ func TestRating_NewPriceAppliesAtOnce(t *testing.T) {
 // oldDeriveFilter is the lifecycle filter of release 0.14.0's deriveCandidates (the dictionary lookups), kept here as the reference.
 const oldDeriveFilter = `    AND (metric NOT IN ('composition.active', 'composition.created')
          OR dictGet('%[1]s.price_dict', 'price_list_id', (blueprint, metric, ''), toDateTime(wsu)) != ''
-         OR dictGet('%[1]s.price_dict', 'price_list_id', ('*', metric, ''), toDateTime(wsu)) != '')
-)`
+         OR dictGet('%[1]s.price_dict', 'price_list_id', ('*', metric, ''), toDateTime(wsu)) != '')`
 
 // referenceCandidates is deriveCandidates with the price lookup of release 0.14.0 in place of the current one.
 func referenceCandidates(t *testing.T, s *Store, lo, hi time.Time, grace time.Duration) string {
@@ -300,7 +301,7 @@ func referenceCandidates(t *testing.T, s *Store, lo, hi time.Time, grace time.Du
 	if a < 0 || b < a || c < b {
 		t.Fatalf("deriveCandidates changed shape: update the reference in pricelookup_test.go\n%s", q)
 	}
-	d := strings.Index(q, "\nGROUP BY org, tenant")
+	d := strings.Index(q, "\n)\nGROUP BY org, tenant")
 	if d < c {
 		t.Fatalf("deriveCandidates changed shape (no per-record aggregation): update the reference in pricelookup_test.go\n%s", q)
 	}

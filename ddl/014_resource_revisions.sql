@@ -12,6 +12,8 @@
 --   metric          the meter name of a managed-resource; '' for a composition
 --   started_at      the object's own creationTimestamp; revision_start is when THIS attribute set became effective
 --   ended_estimated 1 when the end was inferred from a later sighting
+--   tags            the composition's tags (label key -> value) at this revision; a change of tags alone is a new revision. Added to
+--                   an older table by an idempotent ALTER at start (internal/store/migrate_025.go).
 CREATE TABLE IF NOT EXISTS {{database}}.resource_revisions
 (
     tenant            LowCardinality(String),
@@ -30,6 +32,7 @@ CREATE TABLE IF NOT EXISTS {{database}}.resource_revisions
     ended_estimated   UInt8,
     revision_start    DateTime64(3, 'UTC'),
     source            LowCardinality(String),
+    tags              Map(String, String),
     ingested_at       DateTime64(3, 'UTC') DEFAULT now64(3)
 )
 ENGINE = ReplacingMergeTree(ingested_at)

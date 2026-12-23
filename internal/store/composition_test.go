@@ -573,7 +573,10 @@ func TestMigrate017_PreCompositionEstate(t *testing.T) {
 	if rated(t, st, "n1") != "rated|p-cur|0.06|0.6|EUR" || rated(t, st, "n2") != "rated|p-big|1|10|EUR" {
 		t.Errorf("new rating: %s / %s", rated(t, st, "n1"), rated(t, st, "n2"))
 	}
-	// Second run: a no-op, no table is rebuilt.
+	// Second run: a no-op, no table is rebuilt (after the views' first refresh, which swaps their target).
+	if err := st.RefreshRollups(ctx); err != nil {
+		t.Fatal(err)
+	}
 	u1 := uuids(t, st)
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)

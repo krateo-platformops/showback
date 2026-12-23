@@ -42,6 +42,7 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 	mux.HandleFunc("POST /v1/pricelists", h.upsertPrices)
 	mux.HandleFunc("GET /v1/pricelists", h.listPrices)
 	mux.HandleFunc("GET /v1/showback", h.queryShowback)
+	mux.HandleFunc("GET /v1/tags", h.listTags)
 	mux.HandleFunc("POST /v1/admin/rerate", h.rerate)
 	mux.HandleFunc("POST /v1/admin/remeter", h.remeter)
 	mux.HandleFunc("GET /v1/usage/sum", h.usageSum)
@@ -88,6 +89,8 @@ type Backend interface {
 	UpsertPrices(ctx context.Context, entries []store.PriceEntry) error
 	ListPrices(ctx context.Context) ([]store.PriceEntry, error)
 	QueryShowback(ctx context.Context, q store.QueryParams) ([]store.ShowbackRow, error)
+	QueryShowbackTags(ctx context.Context, q store.QueryParams) ([]store.ShowbackRow, error)
+	TagCatalog(ctx context.Context, q store.QueryParams) ([]store.TagCatalogEntry, error)
 	Rerate(ctx context.Context, from, to time.Time) error
 	// RawMonths is the raw retention in months (0 = raw rows are kept forever).
 	RawMonths() int
@@ -257,13 +260,65 @@ func (h *handler) queryShowback(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("to: %w", err))
 		return
 	}
-	rows, err := h.st.QueryShowback(r.Context(), q)
+	query := h.st.QueryShowback
+	// Several tags (a tag filter, or more than one tagKey) read the per-tag-set rollup: tag=key:value (repeated, ANDed) selects, tagKey
+	// (repeated) groups. One tagKey alone keeps the per-key rollup and its remainder.
+	if tags, keys := r.URL.Query()["tag"], r.URL.Query()["tagKey"]; len(tags) > 0 || len(keys) > 1 {
+		if q.TagValue != "" {
+			writeErr(w, http.StatusBadRequest, errors.New("tagValue belongs to a single tagKey: with several tags use tag=key:value"))
+			return
+		}
+		for _, f := range tags {
+			k, v, ok := strings.Cut(f, ":")
+			if !ok {
+				writeErr(w, http.StatusBadRequest, fmt.Errorf("tag %q: use tag=key:value", f))
+				return
+			}
+			q.TagFilters = append(q.TagFilters, store.TagFilter{Key: k, Value: v})
+		}
+		q.TagKeys, q.TagKey = keys, ""
+		query = h.st.QueryShowbackTags
+	}
+	rows, err := query(r.Context(), q)
+	if errors.Is(err, store.ErrTooManyRows) {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
 	if err != nil {
 		h.log.Error("showback query failed", slog.Any("err", err))
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": rows})
+}
+
+// GET /v1/tags: the tag keys and values found in [from, to) (default: this month so far is up to the caller; no range = everything), with the
+// spend they carry. Read like GET /v1/showback: name one tenant, or send a reader token.
+func (h *handler) listTags(w http.ResponseWriter, r *http.Request) {
+	if len(r.URL.Query()["tenant"]) > 1 {
+		writeErr(w, http.StatusBadRequest, errors.New("tenant: given more than once"))
+		return
+	}
+	if r.URL.Query().Get("tenant") == "" && !h.crossTenantRead(w, r) {
+		return
+	}
+	q := store.QueryParams{Org: r.URL.Query().Get("org"), Tenant: r.URL.Query().Get("tenant"), Blueprint: r.URL.Query().Get("blueprint"), Metric: r.URL.Query().Get("metric")}
+	var err error
+	if q.From, err = parseTime(r.URL.Query().Get("from")); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("from: %w", err))
+		return
+	}
+	if q.To, err = parseTime(r.URL.Query().Get("to")); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("to: %w", err))
+		return
+	}
+	items, err := h.st.TagCatalog(r.Context(), q)
+	if err != nil {
+		h.log.Error("tag catalogue failed", slog.Any("err", err))
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 func (h *handler) rerate(w http.ResponseWriter, r *http.Request) {

@@ -48,7 +48,7 @@ func (s *Store) deriveCandidates(lo, hi time.Time, grace time.Duration) string {
 	return fmt.Sprintf(`
 SELECT
   record_id, org, tenant, blueprint, resource_id, metric, q_sum AS quantity, unit_last AS unit, window_start, window_end,
-  mapFilter((k, v) -> v != '', map('composition_id', composition_id, 'blueprint_version', version_last, 'class', class)) AS tags,
+  mapConcat(tags_last, mapFilter((k, v) -> v != '', map('composition_id', composition_id, 'blueprint_version', version_last, 'class', class))) AS tags,
   'ledger' AS source, composition_id, version_last AS blueprint_version, class
 FROM
 (
@@ -57,17 +57,17 @@ SELECT
     formatDateTime(window_start, '%%Y-%%m-%%dT%%H:%%i:%%SZ', 'UTC'), char(0),
     if(composition_id != '' OR class != '', concat(composition_id, char(0), class, char(0)), ''))))), 1, 32) AS record_id,
   org, tenant, blueprint, resource_id, metric, sum(quantity) AS q_sum, argMax(unit, s_u) AS unit_last, window_start, window_end,
-  composition_id, argMax(blueprint_version, s_u) AS version_last, class
+  composition_id, argMax(blueprint_version, s_u) AS version_last, argMax(rtags, s_u) AS tags_last, class
 FROM
 (
-  SELECT org, tenant, blueprint, resource_id, metric, unit, composition_id, blueprint_version, class, s_u,
+  SELECT org, tenant, blueprint, resource_id, metric, unit, composition_id, blueprint_version, class, rtags, s_u,
          toDateTime64(wsu, 3, 'UTC') AS window_start, toDateTime64(wsu + 3600, 3, 'UTC') AS window_end,
          if(kind = 'created', 1., level * (least(e_u, toFloat64(wsu) + 3600) - greatest(s_u, toFloat64(wsu))) / 3600) AS quantity
   FROM
   (
     SELECT org, tenant, blueprint, blueprint_version, resource_id, if(type = 'composition', 'composition', unit) AS unit, 'interval' AS kind, level, s_u, e_u,
            if(type = 'composition', 'composition.active', metric) AS metric,
-           if(type = 'composition', resource_id, composition_id) AS composition_id, class,
+           if(type = 'composition', resource_id, composition_id) AS composition_id, class, rtags,
            arrayJoin(range(
              toUInt64(intDiv(toUInt64(greatest(s_u, %[3]d)), 3600) * 3600),
              toUInt64(ceil(least(e_u, %[4]d))), 3600)) AS wsu
@@ -75,7 +75,7 @@ FROM
     (
       SELECT tenant, org, composition_id, resource_id, type, blueprint, blueprint_version, metric, unit,
              if(type = 'composition', 1., quantity) AS level,
-             if(type = 'managed-resource', attributes['class'], '') AS class,
+             if(type = 'managed-resource', attributes['class'], '') AS class, tags AS rtags,
              toUnixTimestamp64Milli(greatest(revision_start, started_at)) / 1000. AS s_u,
              toUnixTimestamp64Milli(least(if(next_start = toDateTime64(0, 3, 'UTC'), %[1]s, next_start), ifNull(ended_at, %[1]s))) / 1000. AS e_u
       FROM
@@ -89,11 +89,12 @@ FROM
     UNION ALL
 
     SELECT org, tenant, blueprint, blueprint_version, resource_id, 'composition' AS unit, 'created' AS kind, 1. AS level, 0. AS s_u, 0. AS e_u,
-           'composition.created' AS metric, resource_id AS composition_id, '' AS class,
+           'composition.created' AS metric, resource_id AS composition_id, '' AS class, rtags,
            toUInt64(intDiv(toUInt64(started_u), 3600) * 3600) AS wsu
     FROM
     (
       SELECT tenant, any(org) AS org, resource_id, argMin(blueprint, revision_start) AS blueprint, argMin(blueprint_version, revision_start) AS blueprint_version,
+             argMin(tags, revision_start) AS rtags,
              min(toUnixTimestamp64Milli(started_at)) / 1000. AS started_u
       FROM %[2]s.resource_revisions FINAL
       WHERE type = 'composition'
@@ -147,10 +148,10 @@ SELECT c.record_id, c.org, c.tenant, c.blueprint, c.resource_id, c.metric, c.qua
 FROM (%[3]s) AS c
 LEFT JOIN
 (
-  SELECT record_id, quantity AS stored FROM %[1]s.usage_records FINAL
+  SELECT record_id, quantity AS stored, tags AS stored_tags, blueprint_version AS stored_bv FROM %[1]s.usage_records FINAL
   WHERE source = 'ledger' AND window_start >= toDateTime64('%[4]s', 3, 'UTC') AND window_start < toDateTime64('%[5]s', 3, 'UTC')
 ) AS x ON x.record_id = c.record_id
-WHERE x.record_id = '' OR abs(x.stored - c.quantity) > 1e-9`, s.db, derivedColumns, cand, lo.Format(chTime), hi.Format(chTime))
+WHERE x.record_id = '' OR abs(x.stored - c.quantity) > 1e-9 OR x.stored_tags != c.tags OR x.stored_bv != c.blueprint_version`, s.db, derivedColumns, cand, lo.Format(chTime), hi.Format(chTime))
 	if err := s.conn.Exec(ctx, insert); err != nil {
 		return DeriveResult{}, fmt.Errorf("deriving ledger windows: %w", err)
 	}

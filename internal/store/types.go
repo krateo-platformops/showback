@@ -217,6 +217,13 @@ type ShowbackRow struct {
 	Currency  string    `json:"currency"`
 	TagKey    *string   `json:"tagKey,omitempty"`
 	TagValue  *string   `json:"tagValue,omitempty"`
-	Quantity  float64   `json:"quantity"`
-	Cost      float64   `json:"cost"`
+	// Untagged marks the remainder row of a single-key query: the part of the total that has no value for TagKey (TagValue is "" then; a real
+	// tag value is never empty).
+	Untagged bool `json:"untagged,omitempty"`
+	// Tags and UntaggedKeys are set by a query over several tags: the value of each requested key ("" when the row has none) and the keys
+	// that have none.
+	Tags         map[string]string `json:"tags,omitempty"`
+	UntaggedKeys []string          `json:"untaggedKeys,omitempty"`
+	Quantity     float64           `json:"quantity"`
+	Cost         float64           `json:"cost"`
 }

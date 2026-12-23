@@ -297,6 +297,10 @@ func TestMigrate_EstateWithRows(t *testing.T) {
 	}
 
 	// Second run: a no-op (no table is rebuilt: every table keeps its UUID).
+	// A refreshable view that has just been created is still on its first refresh, which swaps its target table: wait for it.
+	if err := st.RefreshRollups(ctx); err != nil {
+		t.Fatal(err)
+	}
 	u1, idsNow := uuids(t, st), ids(t, st, "usage_records")
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
@@ -320,6 +324,9 @@ func TestMigrate_EmptyEstates(t *testing.T) {
 			if scalar(t, st, fmt.Sprintf("SELECT count() FROM system.columns WHERE database='%s' AND table='%s' AND name='service'", st.db, tb)) != "0" {
 				t.Errorf("%s has service on a new estate", tb)
 			}
+		}
+		if err := st.RefreshRollups(ctx); err != nil {
+			t.Fatal(err)
 		}
 		u1 := uuids(t, st)
 		if err := st.Migrate(ctx); err != nil {

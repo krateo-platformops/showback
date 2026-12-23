@@ -40,6 +40,9 @@ type ResourceRevision struct {
 	RevisionStart    time.Time         `json:"revision_start"`
 	EndedAt          *time.Time        `json:"ended_at"`
 	EndedEstimated   bool              `json:"ended_estimated"`
+	// Tags are the tags of the resource's composition (a composition's own revision and each of its managed resources carry the same). A
+	// change of tags alone is a new revision. See ValidateTags.
+	Tags map[string]string `json:"tags,omitempty"`
 }
 
 var metricName = regexp.MustCompile(`^[a-z][a-z0-9_.-]*$`)
@@ -70,6 +73,9 @@ func (r *ResourceRevision) Validate() error {
 	case r.EndedAt != nil && r.EndedAt.Before(r.RevisionStart):
 		return fmt.Errorf("ended_at must not be before revision_start")
 	}
+	if err := ValidateTags(r.Tags); err != nil {
+		return err
+	}
 	if r.Org == "" {
 		r.Org = DefaultOrg
 	}
@@ -80,7 +86,7 @@ func (r *ResourceRevision) Validate() error {
 func (s *Store) InsertRevisions(ctx context.Context, revs []ResourceRevision, source string) error {
 	batch, err := s.conn.PrepareBatch(ctx, fmt.Sprintf(
 		`INSERT INTO %s.resource_revisions (tenant, org, composition_id, resource_id, type, blueprint, blueprint_version, metric, attributes,
-		 quantity, unit, started_at, ended_at, ended_estimated, revision_start, source)`, s.db))
+		 quantity, unit, started_at, ended_at, ended_estimated, revision_start, source, tags)`, s.db))
 	if err != nil {
 		return err
 	}
@@ -88,6 +94,10 @@ func (s *Store) InsertRevisions(ctx context.Context, revs []ResourceRevision, so
 		attrs := r.Attributes
 		if attrs == nil {
 			attrs = map[string]string{}
+		}
+		tags := r.Tags
+		if tags == nil {
+			tags = map[string]string{}
 		}
 		var ended *time.Time
 		if r.EndedAt != nil {
@@ -99,7 +109,7 @@ func (s *Store) InsertRevisions(ctx context.Context, revs []ResourceRevision, so
 			est = 1
 		}
 		if err := batch.Append(r.Tenant, r.Org, r.CompositionID, r.ResourceID, r.Type, r.Blueprint, r.BlueprintVersion, r.Metric, attrs,
-			r.Quantity, r.Unit, r.StartedAt.UTC(), ended, est, r.RevisionStart.UTC(), source); err != nil {
+			r.Quantity, r.Unit, r.StartedAt.UTC(), ended, est, r.RevisionStart.UTC(), source, tags); err != nil {
 			return err
 		}
 	}
@@ -111,7 +121,7 @@ func (s *Store) InsertRevisions(ctx context.Context, revs []ResourceRevision, so
 func (s *Store) OpenRevisions(ctx context.Context, tenant string) ([]ResourceRevision, error) {
 	rows, err := s.conn.Query(ctx, fmt.Sprintf(
 		`SELECT tenant, org, composition_id, resource_id, type, blueprint, blueprint_version, metric, attributes, quantity, unit,
-		        started_at, ended_at, ended_estimated, revision_start
+		        started_at, ended_at, ended_estimated, revision_start, tags
 		   FROM %s.resource_revisions FINAL
 		  WHERE tenant = ?
 		  ORDER BY type, resource_id, metric, revision_start`, s.db), tenant)
@@ -128,8 +138,11 @@ func (s *Store) OpenRevisions(ctx context.Context, tenant string) ([]ResourceRev
 		var r ResourceRevision
 		var est uint8
 		if err := rows.Scan(&r.Tenant, &r.Org, &r.CompositionID, &r.ResourceID, &r.Type, &r.Blueprint, &r.BlueprintVersion, &r.Metric,
-			&r.Attributes, &r.Quantity, &r.Unit, &r.StartedAt, &r.EndedAt, &est, &r.RevisionStart); err != nil {
+			&r.Attributes, &r.Quantity, &r.Unit, &r.StartedAt, &r.EndedAt, &est, &r.RevisionStart, &r.Tags); err != nil {
 			return nil, err
+		}
+		if len(r.Tags) == 0 {
+			r.Tags = nil
 		}
 		r.EndedEstimated = est == 1
 		k := key{r.ResourceID, r.Metric}
