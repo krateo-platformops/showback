@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added (a reviewed way back from 0.15.x to 0.13.3)
+
+- **Before you upgrade:** nothing; this is a tool for going back. `hack/way-back/` holds a Job that recreates the price dictionary 0.13.3 needs, with the order to run it in (roll back first, then the Job, then delete the restarting pod; the other order is undone by any 0.15.x restart). The statement now ends with `SYSTEM RELOAD DICTIONARY`, so a dictionary that cannot read its prices fails at once. See `hack/way-back/README.md`.
+
 ### Fixed (a failed read was shown as "no costs"; texts that stayed English)
 
 - **Before you upgrade:** nothing.

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Way back from showback 0.15.2 to 0.13.3, step 1 of 2: create the price dictionary that 0.13.3 needs.
+# Run it as showback_app, where clickhouse-client can reach the ClickHouse and the Secret of showback_app is mounted as the
+# environment variable CLICKHOUSE_PASSWORD. The statement WITHOUT its password arrives on stdin (the file price_dict.sql beside this
+# one, which holds the placeholder __PW__); the password never stands in an argument list, a file or the shell history
+# (printf and the substitutions are shell builtins).
+#   usage:  bash way-back.sh < price_dict.sql
+# Step 2 of 2: roll the showback chart back to 0.13.3 (it swaps the rating view's query itself).
+# Proven on ClickHouse 26.10.3.7, user showback_app with exactly the one grant of the chart (see the hand-over).
+set -euo pipefail
+shopt -u patsub_replacement 2>/dev/null || true
+: "${CLICKHOUSE_PASSWORD:?CLICKHOUSE_PASSWORD must be set}"
+sql=$(cat)
+esc=${CLICKHOUSE_PASSWORD//\\/\\\\}
+esc=${esc//\'/\\\'}
+# on a failure clickhouse-client prints the whole statement, password included: keep only the error lines, never the statement
+printf '%s\n' "${sql//__PW__/$esc}" | clickhouse-client --user showback_app --multiquery 2>&1 | { grep -E '^(Code:|Received exception)' || true; }
