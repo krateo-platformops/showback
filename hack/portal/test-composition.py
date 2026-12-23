@@ -54,7 +54,7 @@ check(all(gates.values()), f"portal.composition.enabled is refused without porta
 
 # 2. widgets
 admin = [d for d in on if d["apiVersion"].startswith(L.GROUP) and d["metadata"]["namespace"] == NS and (d["metadata"]["name"].startswith("sba-") or d["metadata"]["name"] == "page-showback-admin")]
-check(len(admin) == 23, f"admin page: 23 widgets, the utilization tab and its date picker included ({len(admin)})")
+check(len(admin) == 24, f"admin page: 24 widgets (the error notice included), the utilization tab and its date picker included ({len(admin)})")
 def carried(name):
     """The JSON document a generating policy carries, with its placeholders substituted as the policy does."""
     pol = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
@@ -458,6 +458,22 @@ AU = {"range": "7d", "tenant": "",
 auo = jqf(AUF, AU)
 check(auo["tenants"] == ["acme", "globex"] and [m["tenant"] for m in auo["metrics"]] == ["acme", "globex"] and auo["compositions"] == [], "admin utilization: every tenant offered, every tenant's rows, no compositions until a tenant is picked")
 auo2 = jqf(AUF, {**AU, "tenant": "acme"})
+
+# A failed read is told, never drawn as an empty table: the root shows the notice, and the tab whose read failed shows the notice INSTEAD of its table.
+def ids(name, data):
+    wd, _ = resolve(admin, name, data)
+    return [i["resourceRefId"] for i in wd["items"]]
+okd = jqf(af, ADMIN)
+check(ids("page-showback-admin", okd) == ["header", "filters", "tabs"] and ids("sba-tab-tenants", okd) == ["table"] and ids("sba-tab-charges", okd) == ["table", "heading", "form"], "no failure: no notice, the tables as before")
+for err, tab, want in (("overviewError", "tenants", ["errors"]), ("feedsError", "tenants", ["errors"]), ("unattributedError", "tenants", ["errors"]), ("pricelistsError", "prices", ["errors"]), ("metersError", "meters", ["errors"]),
+                       ("chargesError", "charges", ["errors"]), ("namespacesError", "charges", ["errors"])):
+    bad = jqf(af, {**ADMIN, err: "boom"})
+    check(ids("page-showback-admin", bad) == ["header", "filters", "errors", "tabs"] and ids(f"sba-tab-{tab}", bad) == want, f"{err}: the notice at the top and in the {tab} tab, instead of the table")
+    others = [t for t in ("tenants", "prices", "meters") if t != tab]
+    check(all(ids(f"sba-tab-{t}", bad) == ["table"] for t in others), f"{err}: the other tabs keep their tables")
+check(ids("sba-tab-utilization", auo) == ["filters", "tenants", "heading", "compositions"] and ids("sba-tab-utilization", jqf(AUF, {**AU, "utilizationError": "boom"})) == ["filters", "errors"], "utilization tab: a failed read shows the notice, not two empty tables")
+notice = next(d for d in admin if d["metadata"]["name"] == "sba-error-notice")["spec"]["widgetData"]
+check(notice["type"] == "error" and notice["titleKey"] == "app.showback.admin.error.title" and notice["descriptionKey"] == "app.showback.admin.error.description", "the notice is an error alert with its keys")
 check(auo2["compositions"][0]["composition"] == "c1" and auo2["compositions"][0]["peak"] == 6, "admin utilization: with a tenant picked, its compositions")
 check(jqf(AUF, {**AU, "tenant": "*"})["tenant"] == "" and jqf(AUF, {**AU, "utilizationError": "forbidden"})["errors"] == ["forbidden"], "the cleared Select is all tenants; a failed read is an error, not an empty table")
 wd, _ = resolve(admin, "sba-tenant", auo)
