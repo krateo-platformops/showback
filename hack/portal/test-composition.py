@@ -67,7 +67,7 @@ pol_page, gen_page = carried("showback-tenant-costs-page")
 gen = gen_ra + gen_page
 tw = [d for d in gen if d["apiVersion"].startswith(L.GROUP)]
 ras = {d["metadata"]["name"]: d for d in gen if d["kind"] == "RESTAction"}
-check(len(tw) == 27 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs", "showback-tenant-utilization"] and len(gen_ra) == 3, f"tenant page: 27 widgets, 3 RESTActions ({len(tw)}, {sorted(ras)})")
+check(len(tw) == 30 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs", "showback-tenant-utilization"] and len(gen_ra) == 3, f"tenant page: 30 widgets, 3 RESTActions ({len(tw)}, {sorted(ras)})")
 check(all(d["apiVersion"].startswith(L.GROUP) or d["kind"] in ("Role", "RoleBinding") for d in gen_page) and all(d["kind"] == "RESTAction" for d in gen_ra), "one policy carries the RESTActions, the other the widgets and the tenant's Role and RoleBinding")
 for d in admin + tw:
     errs = L.validate(d, schemas)
@@ -226,18 +226,18 @@ def resolve(widgets, name, data):
 
 cells = lambda row: {c["valueKey"]: c for c in row}
 wd, refs = resolve(tw, "page-costs", out)
-check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "tiles", "heading", "compositions", "util-heading", "util", "util-comps-heading", "util-comps"] and [x["id"] for x in refs] == [i["resourceRefId"] for i in wd["items"]], "list view: header, filters, tiles, compositions, utilization")
+check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "tiles", "heading", "compositions", "util"] and [x["id"] for x in refs] == [i["resourceRefId"] for i in wd["items"]], "list view: header, filters, tiles, compositions, utilization")
 wd, refs = resolve(tw, "page-costs", nodata)
-check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "empty", "util-heading", "util", "util-comps-heading", "util-comps"], "no data: header, filters, the empty result, and utilization (which has its own data)")
+check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "empty", "util"], "no data: header, filters, the empty result, and utilization (which has its own data)")
 wd, refs = resolve(tw, "page-costs", {**out, "composition": "c1"})
-check([i["resourceRefId"] for i in wd["items"]] == ["detail-header", "filters", "back", "items-heading", "items", "resources-heading", "resources", "util-comps-heading", "util-comps"], "detail view: header, back, items, resources, the composition's utilization")
+check([i["resourceRefId"] for i in wd["items"]] == ["detail-header", "filters", "back", "items-heading", "items", "resources-heading", "resources", "util-comps"], "detail view: header, back, items, resources, the composition's utilization")
 check(all(x["name"] in {d["metadata"]["name"] for d in tw} for x in refs), "every ref the root resolves is a rendered widget")
 wd, _ = resolve(tw, "costs-total", out)
 check(wd["value"] == "23.50" and wd["title"] == "Month to date" and wd["suffix"] == "USD", "tile: month to date total")
 wd, _ = resolve(tw, "costs-total", {**out, "month": "2026-01"})
 check(wd["title"] == "Total for January 2026", f"tile: another month is named ({wd['title']})")
 wd, _ = resolve(tw, "costs-ai", out)
-check(wd["value"] == "2.50" and wd["suffix"] == "USD of 5", f"AI credit: used of the allowance ({wd['value']} {wd['suffix']})")
+check(wd["value"] == "2.50" and wd["suffix"] == "USD of 5.00 USD" and wd["suffixParams"]["allowance"] == 5, f"AI credit: used of the allowance ({wd['value']} {wd['suffix']})")
 wd, _ = resolve(tw, "costs-ai-progress", out)
 check(wd["percent"] == 50 and wd["status"] == "normal", "AI credit bar: 50 percent")
 wd, _ = resolve(tw, "costs-ai-progress", {**out, "creditUsed": 9})
@@ -273,9 +273,9 @@ for k in ("unmetered", "absent stage", "error", "unknown state"):
     wd, refs = resolve(tw, "costs-card-ai", res[k])
     check([i["resourceRefId"] for i in wd["items"]] == ["stat"], f"AI credit, {k}: no bar")
 wd, _ = resolve(tw, "costs-ai", res["suspended"])
-check(wd["value"] == "4.50" and wd["suffix"] == "USD of 4 - suspended (monthly limit reached)", f"AI credit, suspended: shows its reason ({wd['suffix']})")
+check(wd["value"] == "4.50" and wd["suffix"] == "USD of 4.00 USD - suspended (monthly limit reached)", f"AI credit, suspended: shows its reason ({wd['suffix']})")
 wd, _ = resolve(tw, "costs-ai", res["trial exhausted"])
-check(wd["suffix"] == "USD of 0 - suspended (trial credit used up)", f"AI credit, trial exhausted ({wd['suffix']})")
+check(wd["suffix"] == "USD of 0.00 USD - suspended (trial credit used up)", f"AI credit, trial exhausted ({wd['suffix']})")
 wd, _ = resolve(tw, "costs-ai-progress", res["suspended"])
 check(wd["percent"] == 100 and wd["status"] == "exception", "AI credit bar, suspended: full and red")
 wd, _ = resolve(tw, "costs-ai-progress", res["trial exhausted"])
@@ -408,6 +408,17 @@ UT = {"range": "7d", "composition": "",
                                   {"tenant": "acme", "composition": "c2", "metric": "compute.cpu", "unit": "core", "windows": 1, "avg": 7, "peak": 7, "latest": 7}]},
       "compositions": {"items": [{"resource_id": "c1", "attributes": {"name": "shop"}}]}}
 uo = jqf(UF, UT)
+# the usage sections: the notice replaces the tables when THEIR read failed (the filter reports `error`), and only then
+uok = jqf(UF, UT)
+sec = lambda n, d: [i["resourceRefId"] for i in resolve(tw, n, d)[0]["items"]]
+check(sec("costs-util-section", uok) == ["heading", "table", "comps-heading", "comps"] and sec("costs-util-comps-section", uok) == ["comps-heading", "comps"], "usage sections: tables when read")
+for e in ("utilizationError", "byCompositionError", "compositionsError"):
+    ubad = jqf(UF, {**UT, e: "boom"})
+    check(sec("costs-util-section", ubad) == ["errors"] and sec("costs-util-comps-section", ubad) == ["errors"], f"usage sections: {e} -> the notice, never two empty tables")
+un = next(d for d in tw if d["metadata"]["name"] == "costs-error-notice")["spec"]["widgetData"]
+check(un["type"] == "error" and un["titleKey"] == "app.showback.tenant.util-error.title", "the usage notice is an error alert with its key")
+# column order: the cost is the second column (it is what the page is about, and a phone shows two or three columns)
+check([c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-compositions")["spec"]["widgetData"]["columns"]][:2] == ["name", "cost"] and [c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-items")["spec"]["widgetData"]["columns"]][:2] == ["metric", "cost"], "cost is the second column of the list and of the detail items")
 check(uo["range"] == "7d" and uo["metrics"][0]["avg"] == 6.2 and uo["metrics"][0]["peak"] == 12 and uo["metrics"][0]["latest"] == 9 and uo["metrics"][0]["windows"] == 15, f"utilization filter keeps avg, peak, latest and windows as the API gave them ({uo['metrics']})")
 check([c["name"] for c in uo["compositions"]] == ["shop", "c2"], "compositions are named from the ledger, by id when unknown")
 check(jqf(UF, {**UT, "composition": "c2"})["compositions"][0]["composition"] == "c2" and len(jqf(UF, {**UT, "composition": "c2"})["compositions"]) == 1, "the detail view keeps its own composition's rows only")

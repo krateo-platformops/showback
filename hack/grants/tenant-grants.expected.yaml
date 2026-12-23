@@ -53,6 +53,14 @@ showback-tenant-costs-page:
     - apiGroups:
       - widgets.templates.krateo.io
       resourceNames:
+      - costs-error-notice
+      resources:
+      - alerts
+      verbs:
+      - get
+    - apiGroups:
+      - widgets.templates.krateo.io
+      resourceNames:
       - costs-back
       resources:
       - buttons
@@ -72,6 +80,8 @@ showback-tenant-costs-page:
       - widgets.templates.krateo.io
       resourceNames:
       - costs-filters
+      - costs-util-comps-section
+      - costs-util-section
       - page-costs
       resources:
       - flexes
