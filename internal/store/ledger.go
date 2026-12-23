@@ -62,6 +62,8 @@ func (r *ResourceRevision) Validate() error {
 		return fmt.Errorf("metric must be empty for a composition")
 	case r.Type == TypeManagedResource && !metricName.MatchString(r.Metric):
 		return fmt.Errorf("metric is required for a managed-resource (lowercase letters, digits, '.', '_' and '-', starting with a letter)")
+	case r.Type == TypeManagedResource && (r.Metric == MetricCompositionAct || r.Metric == MetricCompositionNew):
+		return fmt.Errorf("metric %q is reserved for the composition's own lifecycle rows and cannot name a managed resource's metric", r.Metric)
 	case r.Quantity < 0:
 		return fmt.Errorf("quantity must be >= 0")
 	case r.StartedAt.IsZero() || r.RevisionStart.IsZero():

@@ -301,10 +301,9 @@ func referenceCandidates(t *testing.T, s *Store, lo, hi time.Time, grace time.Du
 	if a < 0 || b < a || c < b {
 		t.Fatalf("deriveCandidates changed shape: update the reference in pricelookup_test.go\n%s", q)
 	}
-	// what follows the filter in deriveCandidates: the close of the per-interval select and the per-hour grouping
-	d := strings.Index(q, "\n  )\n  GROUP BY")
+	d := strings.Index(q, "\n)\nGROUP BY org, tenant")
 	if d < c {
-		t.Fatalf("deriveCandidates changed shape (the grouping): update the reference in pricelookup_test.go\n%s", q)
+		t.Fatalf("deriveCandidates changed shape (no per-record aggregation): update the reference in pricelookup_test.go\n%s", q)
 	}
 	return q[:a] + q[b:c] + fmt.Sprintf(oldDeriveFilter, s.db) + q[d:]
 }

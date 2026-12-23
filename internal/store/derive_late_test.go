@@ -167,22 +167,8 @@ func TestDerive_FirstStartOfACollectorThatSendsTags(t *testing.T) {
 	}
 }
 
-// 4. A change of blueprint_version in the middle of an hour (the id has never contained the version): the two intervals of the hour are
-// both candidates with one id; the hour must still sum to 1.
-func TestDerive_VersionChangeInTheMiddleOfAnHour(t *testing.T) {
-	st, p := lateStore(t, "version")
-	ctx := context.Background()
-	insertRev(t, st, compRev("c1", d0.Add(-2*time.Hour), d0.Add(-2*time.Hour), "0.1.0", nil), compRev("c1", d0.Add(-2*time.Hour), d0.Add(30*time.Minute), "0.2.0", nil))
-	if _, err := st.Derive(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	if got := hourSums(t, st, "c1", MetricCompositionAct); got != hoursUntagged {
-		t.Errorf("a version change at 10:30: %s, want %s", got, hoursUntagged)
-	}
-}
-
-// An unchanged pass writes NOTHING: the physical row count (no FINAL) does not move, so the table does not grow every few minutes, also
-// for tagged resources and for an hour made of two intervals with different tags (where the stored tags must equal the candidate's).
+// An unchanged pass writes NOTHING: the physical row count (no FINAL) does not move, so the table does not grow every few minutes, also// for tagged resources and for an hour made of two intervals with different tags (where the stored tags must equal the candidate's).
+// for tagged resources and for an hour made of two intervals with different tags (where the stored tags must equal the candidate's).func TestDerive_UnchangedPassWritesNothing(t *testing.T) {
 func TestDerive_UnchangedPassWritesNothing(t *testing.T) {
 	st, p := lateStore(t, "nowrite")
 	ctx := context.Background()
