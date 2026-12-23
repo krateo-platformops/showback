@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added (a reviewed way back from 0.15.x to 0.13.3)
+
+- **Before you upgrade:** nothing; this is a tool for going back. `hack/way-back/` holds a Job that recreates the price dictionary 0.13.3 needs, with the order to run it in (roll back first, then the Job, then delete the restarting pod; the other order is undone by any 0.15.x restart). The statement now ends with `SYSTEM RELOAD DICTIONARY`, so a dictionary that cannot read its prices fails at once. See `hack/way-back/README.md`.
+
 ### Changed (the tenant pages follow the access label)
 
 - **Before you upgrade:** nothing to do. The three tenant policies that create a Role and a RoleBinding (`showback-tenant-page`, `showback-tenant-costs-page`, `showback-tenant-charges`) are replaced in place by `helm upgrade`; a tenant namespace without the label keeps its Role and RoleBinding (the page policy generates them again with the same names). The tenant pages follow the access label `identity.krateo.io/access`, like the other charts: a namespace that carries it with the exact value `none` gets no Role and no RoleBinding for its user, a label set later removes the ones the policies generated, and a label removed, or any other value (`None`, `NONE`, `full`), gives them back. The widgets stay. Kyverno must be 1.19 or later, as before.

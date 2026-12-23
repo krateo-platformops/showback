@@ -1,0 +1,79 @@
+# Way back from showback 0.15.x to 0.13.3, the statement step: recreate the price dictionary 0.13.3 needs.
+# Fill EVERY placeholder before applying; there are no defaults on purpose:
+#   __NAMESPACE__         the namespace showback runs in (the Secret below must be there)
+#   __CLICKHOUSE_HOST__   ClickHouse host as seen from that namespace, e.g. clickhouse.<ns>.svc
+#   __CLICKHOUSE_PORT__   ClickHouse native port, usually 9000
+#   __PASSWORD_SECRET__   the Secret holding showback_app's password (the one showback's Deployment reads)
+#   __PASSWORD_KEY__      the key inside that Secret
+# Refuse to apply a file that still contains "__": grep -q __ rendered.yaml && echo UNFILLED
+# The ConfigMap carries way-back.sh and price_dict.sql from this folder (no password in either); create it with
+#   kubectl -n __NAMESPACE__ create configmap showback-way-back --from-file=way-back.sh --from-file=price_dict.sql
+# Exit status: the Job succeeds only if the script exits 0. Its log is the script's filtered output: empty on success, only
+# "Code:" / "Received exception" lines on failure; it never contains the statement or the password.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: showback-way-back-client
+  namespace: __NAMESPACE__
+data:
+  config.xml: |
+    <config>
+      <host>__CLICKHOUSE_HOST__</host>
+      <port>__CLICKHOUSE_PORT__</port>
+    </config>
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: showback-way-back
+  namespace: __NAMESPACE__
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: way-back
+          # clickhouse/clickhouse-server:26.10.3.7, pinned by digest: only clickhouse-client and bash are used
+          image: clickhouse/clickhouse-server@sha256:739e099abd1157390960a59e4532d21781d8fde57e6e4151cb920ea02c30b1ce
+          command: ["bash", "-c", "bash /way-back/way-back.sh < /way-back/price_dict.sql"]
+          env:
+            - name: HOME
+              value: /tmp
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: __PASSWORD_SECRET__
+                  key: __PASSWORD_KEY__
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: way-back
+              mountPath: /way-back
+              readOnly: true
+            - name: client-config
+              mountPath: /etc/clickhouse-client
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: way-back
+          configMap:
+            name: showback-way-back
+        - name: client-config
+          configMap:
+            name: showback-way-back-client
+        - name: tmp
+          emptyDir: {}
