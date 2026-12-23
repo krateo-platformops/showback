@@ -1,0 +1,40 @@
+# Way back from 0.15.x to 0.13.3
+
+0.15.x drops the price dictionary `price_dict` at its first start (migration 024), and 0.13.3 does not start without it
+(`Dictionary (showback.price_dict) not found`). No table, column or row is changed, so the way back is: recreate the dictionary,
+and run 0.13.3. Nothing is lost. Going back makes 0.13.3 rewrite the last 72 hours with its own (older) amounts; rolling forward
+again corrects them.
+
+## Order (measured on a kind cluster with the real chart, 0.13.3 and 0.15.1)
+
+1. **Roll back first.** Move showback to 0.13.3 by the way your platform installs it (for the Krateo platform: the installer
+   release with the previous complete values file). 0.13.3 then fails at start and restarts; the 0.15.x pod keeps serving while
+   it does (the 0.13.3 chart rolls, it does not recreate). Nothing is half-applied by the failed start: the views and their
+   definitions are unchanged during the restarts.
+2. **Run the Job** in `way-back-job.yaml`: fill every `__PLACEHOLDER__`, create the ConfigMap from `way-back.sh` and
+   `price_dict.sql` as the file's header says, apply, and wait for it. Exit 0 and an empty log is success.
+3. **Delete the restarting 0.13.3 pod**, so it starts now instead of after its back-off. It swaps the view to the dictionary
+   itself and becomes ready.
+
+Do NOT run the statement first and roll back afterwards: every start of 0.15.x drops the dictionary again
+(`dropPriceDictionary` runs on every start), so a 0.15.x restart between the two steps undoes the statement. That was measured:
+after the statement, a deleted 0.15.x pod came back in about 3 s and the dictionary was gone. A shorter window remains in the order
+above, from the statement until 0.13.3 has swapped the view (about 12 s in the measurement); step 3 keeps it short.
+
+After going back or forward, the daily figures (`showback_daily`, `showback_daily_by_tag`) are complete only after their next
+refresh: both are refreshable views (`REFRESH EVERY 5 MINUTE`), so allow up to 5 minutes before reading them.
+
+## What the statement does and stores
+
+`price_dict.sql` is 0.13.3's own `ddl/004_price_dict.sql` with the database and the user filled in, followed by
+`SYSTEM RELOAD DICTIONARY`, so a dictionary that cannot read `price_periods` fails here (`Code: 516`, Job failed) and not at
+0.13.3's first rating. Without the reload such a dictionary is created silently and fails only on first use (measured).
+
+The dictionary reads `price_periods` through its own connection, so its definition holds showback_app's password: ClickHouse
+stores it in its metadata files and in every `BACKUP` taken while the dictionary exists; `SHOW CREATE DICTIONARY` hides it.
+Rolling forward to 0.15.x drops the dictionary again. `way-back.sh` reads the password from `CLICKHOUSE_PASSWORD` (the Secret,
+via `secretKeyRef`), passes the statement on stdin, and prints only `Code:` / `Received exception` lines: on a failure the client
+would otherwise echo the whole statement, password included.
+
+The user needs, on `showback.*`: `CREATE DICTIONARY`, `dictGet`, `SELECT` (on `price_periods`), and `SYSTEM RELOAD DICTIONARY`
+(the grant in `hack/clickhouse/grants.sql` has all four).

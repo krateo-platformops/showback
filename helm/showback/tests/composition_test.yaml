@@ -173,17 +173,24 @@ tests:
       - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {krateo.io/tenant: "true"}}
         documentIndex: 2
       # The tenant's read access: get and list on charges, in its own namespace, to the user of the label, never a ClusterRole.
-      - equal: {path: 'spec.generate[0].template.interpolate', value: cel}
+      # Applied from the list `access`, which is empty for a namespace marked identity.krateo.io/access=none.
+      - equal: {path: 'spec.generate[0].expression', value: 'generator.Apply(object.metadata.name, variables.access)'}
         documentIndex: 2
-      - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'json.unmarshal'}
+      - lengthEqual: {path: spec.generate, count: 1}
         documentIndex: 2
-      - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'verbs:\n  - get\n  - list'}
+      - equal: {path: 'spec.variables[1].expression', value: 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
         documentIndex: 2
-      - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'kind: Role\n'}
+      - matchRegex: {path: 'spec.variables[2].expression', pattern: '^variables.blocked \? \[\] : \['}
         documentIndex: 2
-      - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'namespace: \(\(object.metadata.name\)\)'}
+      - matchRegex: {path: 'spec.variables[2].expression', pattern: '"resources": dyn\(\[dyn\("charges"\)\]\), "verbs": dyn\(\[dyn\("get"\), dyn\("list"\)\]\)'}
         documentIndex: 2
-      - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'ClusterRole'}
+      - matchRegex: {path: 'spec.variables[2].expression', pattern: '"kind": dyn\("Role"\)'}
+        documentIndex: 2
+      - matchRegex: {path: 'spec.variables[2].expression', pattern: '"namespace": dyn\(string\(object.metadata.name\)\)'}
+        documentIndex: 2
+      - notMatchRegex: {path: 'spec.variables[2].expression', pattern: 'ClusterRole|__NS__|__USER__'}
+        documentIndex: 2
+      - notMatchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'access'}
         documentIndex: 2
 
   - it: ships the grants Kyverno's background controller needs for the tenant Role

@@ -60,6 +60,14 @@ static = [d for d in on if d["metadata"].get("namespace") == "acme" and d["kind"
 key = lambda d: (d["kind"], d["metadata"]["name"])
 check(len(generated) == len(static) == 17 and sorted(map(key, generated)) == sorted(map(key, static)), f"generated and static render the same objects ({len(generated)} and {len(static)}: 15 widgets, Role, RoleBinding)")
 check(all(g == next(d for d in static if key(d) == key(g)) for g in generated), "every generated object is identical to the static one, field for field")
+# 1c. the access label: a namespace marked identity.krateo.io/access=none gets the page but neither the Role nor the RoleBinding
+blocked = L.template_objects(pol, "acme", "acme", blocked=True)
+check(sorted(map(key, blocked)) == sorted(k for k in map(key, generated) if k[0] not in ("Role", "RoleBinding")) and len(blocked) == 15,
+      f"access=none: the 15 widgets stay, the Role and the RoleBinding are not generated ({len(blocked)})")
+check(sum(1 for d in generated if d["kind"] in ("Role", "RoleBinding")) == 2 and not [d for d in blocked if d["kind"] in ("Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding")],
+      "PLANTED CONTROL: without the label the same policy does generate the Role and the RoleBinding")
+check(next(v["expression"] for v in pol["spec"]["variables"] if v["name"] == "blocked") == 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"',
+      "the access label is read from the namespace itself, and only the exact value none blocks")
 check(not [d for d in gen if d["metadata"].get("namespace") == "acme"], "no static tenant objects when portal.tenant.namespaces is empty (the policy alone serves the tenants)")
 check(any(c["expression"] == '!(object.metadata.name in ["acme"])' for c in next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-page")["spec"]["matchConditions"]), "a namespace rendered by Helm is skipped by the policy (never two owners)")
 
