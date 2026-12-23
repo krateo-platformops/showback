@@ -20,7 +20,8 @@ pick(.month // "") as $m
     meters: [ (.meters.items // [])[] | { name: .metadata.name, metric: (.spec.metric // ""), unit: (.spec.unit // ""), resource: (((.spec.match.resource.group // "") | if . == "" then "core" else . end) + "/" + (.spec.match.resource.kind // "")), blueprints: ((.spec.match.blueprints // []) | join(", ")), watched: (.status.childrenWatched // 0), observed: (.status.objectsObserved // 0), ready: ([ (.status.conditions // [])[] | select(.type == "Ready") | .status ] | (.[0] // "Unknown")) } ],
     charges: ([ (.charges.items // [])[] | { namespace: .metadata.namespace, name: .metadata.name, composition: (.spec.composition // ""), description: (.spec.description // ""), type: (.spec.type // ""), amount: (.spec.amount // ""), currency: (.spec.currency // ""), validFrom: (.spec.validFrom // ""), validTo: (.spec.validTo // ""), createdBy: ((.metadata.annotations // {})["showback.krateo.io/created-by"] // ""), billedThrough: (.status.billedThrough // "") } ] | sort_by(.validFrom) | reverse),
     chargeTargets: ([ (.namespaces.items // [])[] | select(((.metadata.labels // {})["krateo.io/tenant-user"] // "") != "") | .metadata.name ] | sort),
-    errors: [ .overviewError, .feedsError, .unattributedError, .pricelistsError, .metersError, .chargesError, .namespacesError ] | map(select(. != null)) }
+    errors: [ .overviewError, .feedsError, .unattributedError, .pricelistsError, .metersError, .chargesError, .namespacesError ] | map(select(. != null)),
+    failed: { tenants: ((.overviewError // .feedsError // .unattributedError) != null), prices: (.pricelistsError != null), meters: (.metersError != null), charges: ((.chargesError // .namespacesError) != null) } }
 {{- end }}
 
 {{/*
@@ -195,6 +196,23 @@ spec:
       - {id: tabs, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tabs, verb: GET, name: sba-tabs, namespace: {{ $ns }}}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: sba-error-notice
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    type: error
+    showIcon: true
+    title: Some of this data can't be read right now
+    titleKey: app.showback.admin.error.title
+    description: What could not be read is not shown below as empty. Try again in a few minutes.
+    descriptionKey: app.showback.admin.error.description
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
 kind: PageHeader
 metadata:
   name: sba-header
@@ -250,7 +268,7 @@ spec:
   widgetDataTemplate:
     - forPath: options
       expression: >-
-        ${ {{ $defs }} (now | strftime("%Y-%m")) as $c | (($c[0:4] | tonumber) * 12 + ($c[5:7] | tonumber) - 1) as $t | [ range(0; 12) | ($t - .) as $k | (($k / 12 | floor | tostring) + "-" + (if ($k % 12) + 1 < 10 then "0" else "" end) + ((($k % 12) + 1) | tostring)) | { label: mlabel(.), value: . } ] }
+        ${ {{ $defs }} (now | strftime("%Y-%m")) as $c | (($c[0:4] | tonumber) * 12 + ($c[5:7] | tonumber) - 1) as $t | [ range(0; 12) | ($t - .) as $k | (($k / 12 | floor | tostring) + "-" + (if ($k % 12) + 1 < 10 then "0" else "" end) + ((($k % 12) + 1) | tostring)) | { label: mlabel(.), value: . } + (if . == "*" then {} else { labelKey: "app.shared.date.month-year", labelParams: { month: mms(.) } } end) ] }
     - forPath: defaultValue
       expression: '${ .month }'
   resourcesRefs:
@@ -288,15 +306,22 @@ metadata:
   namespace: {{ $ns }}
 spec:
   keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-composition-platform
+    namespace: {{ $ns }}
   widgetData:
-    allowedResources: [tables]
+    allowedResources: [tables, alerts]
     vertical: true
     gap: middle
-    items:
-      - resourceRefId: table
+    items: []
+  widgetDataTemplate:
+    # the table is replaced by the notice when ITS read failed: a table that was not read must not say "no rows"
+    - forPath: items
+      expression: '${ [ { resourceRefId: (if (.failed.{{ $t.n }} // false) then "errors" else "table" end) } ] }'
   resourcesRefs:
     items:
       - {id: table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: {{ $t.r }}, namespace: {{ $ns }}}
+      - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: sba-error-notice, namespace: {{ $ns }}}
 {{- end }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -306,19 +331,24 @@ metadata:
   namespace: {{ $ns }}
 spec:
   keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-composition-platform
+    namespace: {{ $ns }}
   widgetData:
-    allowedResources: [tables, paragraphs, forms]
+    allowedResources: [tables, paragraphs, forms, alerts]
     vertical: true
     gap: middle
-    items:
-      - resourceRefId: table
-      - resourceRefId: heading
-      - resourceRefId: form
+    items: []
+  widgetDataTemplate:
+    # failed read of the charges or of the tenant list: the notice instead of the table and the form (a form with no tenants to pick is no form)
+    - forPath: items
+      expression: '${ if (.failed.charges // false) then [ { resourceRefId: "errors" } ] else [ { resourceRefId: "table" }, { resourceRefId: "heading" }, { resourceRefId: "form" } ] end }'
   resourcesRefs:
     items:
       - {id: table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: sba-charges, namespace: {{ $ns }}}
       - {id: heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sba-heading-add-charge, namespace: {{ $ns }}}
       - {id: form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: sba-add-charge, namespace: {{ $ns }}}
+      - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: sba-error-notice, namespace: {{ $ns }}}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Paragraph
@@ -555,21 +585,25 @@ metadata:
   namespace: {{ $ns }}
 spec:
   keyExtras: {{ $keU }}
+  apiRef:
+    name: showback-utilization-platform
+    namespace: {{ $ns }}
   widgetData:
-    allowedResources: [flexes, tables, paragraphs]
+    allowedResources: [flexes, tables, paragraphs, alerts]
     vertical: true
     gap: middle
-    items:
-      - resourceRefId: filters
-      - resourceRefId: tenants
-      - resourceRefId: heading
-      - resourceRefId: compositions
+    items: []
+  widgetDataTemplate:
+    # a failed read of the samples: the notice instead of the tables (which would say "no rows" for data that was not read)
+    - forPath: items
+      expression: '${ [ { resourceRefId: "filters" } ] + (if ((.errors // []) | length) > 0 then [ { resourceRefId: "errors" } ] else [ { resourceRefId: "tenants" }, { resourceRefId: "heading" }, { resourceRefId: "compositions" } ] end) }'
   resourcesRefs:
     items:
       - {id: filters, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-util-filters, namespace: {{ $ns }}}
       - {id: tenants, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: sba-util-tenants, namespace: {{ $ns }}}
       - {id: heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sba-heading-util-compositions, namespace: {{ $ns }}}
       - {id: compositions, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: sba-util-compositions, namespace: {{ $ns }}}
+      - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: sba-error-notice, namespace: {{ $ns }}}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
@@ -625,7 +659,7 @@ metadata:
 spec:
   keyExtras: {{ $keU }}
   widgetData:
-    placeholder: [From, To]
+    # no placeholder: the frontend's own words, in the person's language
     format: YYYY-MM-DD
     size: middle
     allowClear: true
@@ -720,9 +754,9 @@ spec:
              cell("tenant"; .tenant),
              cell("metric"; .metric),
              cell("unit"; .unit),
-             cell("avg"; .avg),
-             cell("peak"; .peak),
-             cell("latest"; .latest),
+             dec("avg"; .avg),
+             dec("peak"; .peak),
+             dec("latest"; .latest),
              cell("windows"; .windows)
            ] ] }
   resourcesRefs:
@@ -774,9 +808,9 @@ spec:
              cell("composition"; .composition),
              cell("metric"; .metric),
              cell("unit"; .unit),
-             cell("avg"; .avg),
-             cell("peak"; .peak),
-             cell("latest"; .latest),
+             dec("avg"; .avg),
+             dec("peak"; .peak),
+             dec("latest"; .latest),
              cell("windows"; .windows)
            ] ] }
   resourcesRefs:

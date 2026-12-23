@@ -54,7 +54,7 @@ check(all(gates.values()), f"portal.composition.enabled is refused without porta
 
 # 2. widgets
 admin = [d for d in on if d["apiVersion"].startswith(L.GROUP) and d["metadata"]["namespace"] == NS and (d["metadata"]["name"].startswith("sba-") or d["metadata"]["name"] == "page-showback-admin")]
-check(len(admin) == 23, f"admin page: 23 widgets, the utilization tab and its date picker included ({len(admin)})")
+check(len(admin) == 24, f"admin page: 24 widgets (the error notice included), the utilization tab and its date picker included ({len(admin)})")
 def carried(name):
     """The JSON document a generating policy carries, with its placeholders substituted as the policy does."""
     pol = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
@@ -67,7 +67,7 @@ pol_page, gen_page = carried("showback-tenant-costs-page")
 gen = gen_ra + gen_page
 tw = [d for d in gen if d["apiVersion"].startswith(L.GROUP)]
 ras = {d["metadata"]["name"]: d for d in gen if d["kind"] == "RESTAction"}
-check(len(tw) == 27 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs", "showback-tenant-utilization"] and len(gen_ra) == 3, f"tenant page: 27 widgets, 3 RESTActions ({len(tw)}, {sorted(ras)})")
+check(len(tw) == 30 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs", "showback-tenant-utilization"] and len(gen_ra) == 3, f"tenant page: 30 widgets, 3 RESTActions ({len(tw)}, {sorted(ras)})")
 check(all(d["apiVersion"].startswith(L.GROUP) or d["kind"] in ("Role", "RoleBinding") for d in gen_page) and all(d["kind"] == "RESTAction" for d in gen_ra), "one policy carries the RESTActions, the other the widgets and the tenant's Role and RoleBinding")
 for d in admin + tw:
     errs = L.validate(d, schemas)
@@ -226,18 +226,24 @@ def resolve(widgets, name, data):
 
 cells = lambda row: {c["valueKey"]: c for c in row}
 wd, refs = resolve(tw, "page-costs", out)
-check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "tiles", "heading", "compositions", "util-heading", "util", "util-comps-heading", "util-comps"] and [x["id"] for x in refs] == [i["resourceRefId"] for i in wd["items"]], "list view: header, filters, tiles, compositions, utilization")
+check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "tiles", "heading", "compositions", "util"] and [x["id"] for x in refs] == [i["resourceRefId"] for i in wd["items"]], "list view: header, filters, tiles, compositions, utilization")
 wd, refs = resolve(tw, "page-costs", nodata)
-check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "empty", "util-heading", "util", "util-comps-heading", "util-comps"], "no data: header, filters, the empty result, and utilization (which has its own data)")
+check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "empty", "util"], "no data: header, filters, the empty result, and utilization (which has its own data)")
 wd, refs = resolve(tw, "page-costs", {**out, "composition": "c1"})
-check([i["resourceRefId"] for i in wd["items"]] == ["detail-header", "filters", "back", "items-heading", "items", "resources-heading", "resources", "util-comps-heading", "util-comps"], "detail view: header, back, items, resources, the composition's utilization")
+check([i["resourceRefId"] for i in wd["items"]] == ["detail-header", "filters", "back", "items-heading", "items", "resources-heading", "resources", "util-comps"], "detail view: header, back, items, resources, the composition's utilization")
 check(all(x["name"] in {d["metadata"]["name"] for d in tw} for x in refs), "every ref the root resolves is a rendered widget")
 wd, _ = resolve(tw, "costs-total", out)
 check(wd["value"] == "23.50" and wd["title"] == "Month to date" and wd["suffix"] == "USD", "tile: month to date total")
 wd, _ = resolve(tw, "costs-total", {**out, "month": "2026-01"})
 check(wd["title"] == "Total for January 2026", f"tile: another month is named ({wd['title']})")
+check(wd["titleKey"] == "app.showback.tenant.total-for-month" and wd["titleParams"]["month"] == 1768478400000 and "1768478400000" not in wd["title"], "tile: the month key takes ms of the 15th 12:00 UTC; the fallback title reads the month name, never the number")
+# a read that failed, ?month=abc, ?month= : no widget breaks on the month (it reads as this month, as the filter does)
+for bad_m in ("", "abc", "2026-13", "2026-1", None, 5):
+    for wname, extra in (("costs-total", {}), ("costs-total", {"error": "boom"}), ("costs-empty", {"error": "boom"}), ("costs-empty", {}), ("costs-detail-header", {"name": "shop", "blueprint": "web-app", "total": 1})):
+        wd, _ = resolve(tw, wname, {**out, **extra, "month": bad_m})
+        check(all(isinstance(wd.get(k2, {}).get("month", 0), (int, float)) for k2 in ("titleParams", "subTitleParams", "subtitleParams")), f"{wname} {extra} with month {bad_m!r}: the month parameter is a number")
 wd, _ = resolve(tw, "costs-ai", out)
-check(wd["value"] == "2.50" and wd["suffix"] == "USD of 5", f"AI credit: used of the allowance ({wd['value']} {wd['suffix']})")
+check(wd["value"] == "2.50" and wd["suffix"] == "USD of 5.00 USD" and wd["suffixParams"]["allowance"] == 5, f"AI credit: used of the allowance ({wd['value']} {wd['suffix']})")
 wd, _ = resolve(tw, "costs-ai-progress", out)
 check(wd["percent"] == 50 and wd["status"] == "normal", "AI credit bar: 50 percent")
 wd, _ = resolve(tw, "costs-ai-progress", {**out, "creditUsed": 9})
@@ -273,9 +279,9 @@ for k in ("unmetered", "absent stage", "error", "unknown state"):
     wd, refs = resolve(tw, "costs-card-ai", res[k])
     check([i["resourceRefId"] for i in wd["items"]] == ["stat"], f"AI credit, {k}: no bar")
 wd, _ = resolve(tw, "costs-ai", res["suspended"])
-check(wd["value"] == "4.50" and wd["suffix"] == "USD of 4 - suspended (monthly limit reached)", f"AI credit, suspended: shows its reason ({wd['suffix']})")
+check(wd["value"] == "4.50" and wd["suffix"] == "USD of 4.00 USD - suspended (monthly limit reached)", f"AI credit, suspended: shows its reason ({wd['suffix']})")
 wd, _ = resolve(tw, "costs-ai", res["trial exhausted"])
-check(wd["suffix"] == "USD of 0 - suspended (trial credit used up)", f"AI credit, trial exhausted ({wd['suffix']})")
+check(wd["suffix"] == "USD of 0.00 USD - suspended (trial credit used up)", f"AI credit, trial exhausted ({wd['suffix']})")
 wd, _ = resolve(tw, "costs-ai-progress", res["suspended"])
 check(wd["percent"] == 100 and wd["status"] == "exception", "AI credit bar, suspended: full and red")
 wd, _ = resolve(tw, "costs-ai-progress", res["trial exhausted"])
@@ -309,6 +315,7 @@ check(dout["name"] == "shop" and dout["blueprint"] == "web-app" and dout["state"
 check(jqf(cmp_f, {**DETAIL, "composition": "nope"})["state"] == "unknown", "an unknown composition id is 'unknown', not another's data")
 wd, _ = resolve(tw, "costs-detail-header", dout)
 check(wd["title"] == "shop" and "Blueprint web-app" in wd["subtitle"] and "20.00 USD" in wd["subtitle"], f"detail header: {wd['title']} / {wd['subtitle']}")
+check(wd["subtitleKey"] == "app.showback.tenant.detail.subtitle-blueprint-month" and isinstance(wd["subtitleParams"]["month"], int) and "December 2026" in wd["subtitle"] and "1768" not in wd["subtitle"], f"detail header: month key in ms, readable fallback ({wd['subtitle']})")
 wd, _ = resolve(tw, "costs-items", dout)
 ir = [cells(x) for x in wd["dataSource"]]
 check([c["metric"]["stringValue"] for c in ir] == ["storage.gib", "bucket.count", "compute.cpu"] and ir[0]["unitPrice"]["stringValue"] == "0.5 USD" and ir[0]["cost"]["decimalValue"] == "20.00" and ir[0]["class"]["stringValue"] == "ssd", "items: metric, class, quantity, unit price, cost")
@@ -320,8 +327,12 @@ check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] 
 check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-items")["spec"]["widgetData"]["columns"]) == sorted(ir[0]), "items: every column has its cell")
 wd, _ = resolve(tw, "costs-empty", nodata)
 check(wd["title"] == "No costs recorded yet" and wd["subTitle"].startswith("Nothing has been recorded for "), "empty state names the month")
+check(wd["subTitleKey"] == "app.showback.tenant.empty.subtitle-month" and isinstance(wd["subTitleParams"]["month"], int), "empty state: the month key takes the month in ms, the fallback text names it")
 wd, _ = resolve(tw, "costs-empty", {**nodata, "error": "boom"})
 check(wd["subTitle"].startswith("The costs could not be read"), "an error is not shown as 'no costs'")
+check("can't be read" in wd["title"] and wd["title"] != "No costs recorded yet" and wd["titleKey"] == "app.showback.tenant.error.title" and wd["status"] == "warning" and wd["subTitleKey"] == "app.showback.tenant.empty.error", f"an error has its own heading, status and key, never the empty state's heading ({wd['title']})")
+wd_ok, _ = resolve(tw, "costs-empty", nodata)
+check(wd_ok["title"] == "No costs recorded yet" and wd_ok["titleKey"] == "app.showback.tenant.empty.title" and wd_ok["status"] == "info", "and the empty state keeps its own")
 resolve(tw, "costs-back", out)
 
 # 5. the admin page
@@ -405,6 +416,17 @@ UT = {"range": "7d", "composition": "",
                                   {"tenant": "acme", "composition": "c2", "metric": "compute.cpu", "unit": "core", "windows": 1, "avg": 7, "peak": 7, "latest": 7}]},
       "compositions": {"items": [{"resource_id": "c1", "attributes": {"name": "shop"}}]}}
 uo = jqf(UF, UT)
+# the usage sections: the notice replaces the tables when THEIR read failed (the filter reports `error`), and only then
+uok = jqf(UF, UT)
+sec = lambda n, d: [i["resourceRefId"] for i in resolve(tw, n, d)[0]["items"]]
+check(sec("costs-util-section", uok) == ["heading", "table", "comps-heading", "comps"] and sec("costs-util-comps-section", uok) == ["comps-heading", "comps"], "usage sections: tables when read")
+for e in ("utilizationError", "byCompositionError", "compositionsError"):
+    ubad = jqf(UF, {**UT, e: "boom"})
+    check(sec("costs-util-section", ubad) == ["errors"] and sec("costs-util-comps-section", ubad) == ["errors"], f"usage sections: {e} -> the notice, never two empty tables")
+un = next(d for d in tw if d["metadata"]["name"] == "costs-error-notice")["spec"]["widgetData"]
+check(un["type"] == "error" and un["titleKey"] == "app.showback.tenant.util-error.title", "the usage notice is an error alert with its key")
+# column order: the cost is the second column (it is what the page is about, and a phone shows two or three columns)
+check([c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-compositions")["spec"]["widgetData"]["columns"]][:2] == ["name", "cost"] and [c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-items")["spec"]["widgetData"]["columns"]][:2] == ["metric", "cost"], "cost is the second column of the list and of the detail items")
 check(uo["range"] == "7d" and uo["metrics"][0]["avg"] == 6.2 and uo["metrics"][0]["peak"] == 12 and uo["metrics"][0]["latest"] == 9 and uo["metrics"][0]["windows"] == 15, f"utilization filter keeps avg, peak, latest and windows as the API gave them ({uo['metrics']})")
 check([c["name"] for c in uo["compositions"]] == ["shop", "c2"], "compositions are named from the ledger, by id when unknown")
 check(jqf(UF, {**UT, "composition": "c2"})["compositions"][0]["composition"] == "c2" and len(jqf(UF, {**UT, "composition": "c2"})["compositions"]) == 1, "the detail view keeps its own composition's rows only")
@@ -412,11 +434,11 @@ check(jqf(UF, {**UT, "range": "zzz"})["range"] == "1d" and jqf(UF, {**UT, "utili
 check(jqf(UF, {**UT, "utilizationError": "boom"})["error"] == "boom", "a failed read is carried as an error")
 wd, _ = resolve(tw, "costs-utilization", uo)
 ur = [cells(x) for x in wd["dataSource"]]
-check(len(ur) == 1 and [ur[0][k]["stringValue"] for k in ("metric", "unit", "avg", "peak", "latest", "windows")] == ["compute.cpu", "core", "6.2", "12", "9", "15"], "tenant utilization table: metric, unit, average, peak, latest, windows")
+check(len(ur) == 1 and [ur[0][k]["stringValue"] for k in ("metric", "unit", "windows")] == ["compute.cpu", "core", "15"] and [(ur[0][k]["type"], ur[0][k]["decimalValue"]) for k in ("avg", "peak", "latest")] == [("decimal", "6.20"), ("decimal", "12.00"), ("decimal", "9.00")], "tenant utilization table: the measures are decimal cells (the portal formats them in the person's language, as the costs), the rest text")
 check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-utilization")["spec"]["widgetData"]["columns"]) == sorted(ur[0]), "tenant utilization: every column has its cell")
 wd, _ = resolve(tw, "costs-utilization-compositions", uo)
 ucr = [cells(x) for x in wd["dataSource"]]
-check([c["name"]["stringValue"] for c in ucr] == ["shop", "c2"] and ucr[0]["peak"]["stringValue"] == "6", "composition utilization table")
+check([c["name"]["stringValue"] for c in ucr] == ["shop", "c2"] and ucr[0]["peak"]["decimalValue"] == "6.00", "composition utilization table")
 check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-utilization-compositions")["spec"]["widgetData"]["columns"]) == sorted(ucr[0]), "composition utilization: every column has its cell")
 for n in ("costs-range", "costs-heading-utilization", "costs-heading-utilization-compositions"):
     resolve(tw, n, uo)
@@ -455,6 +477,22 @@ AU = {"range": "7d", "tenant": "",
 auo = jqf(AUF, AU)
 check(auo["tenants"] == ["acme", "globex"] and [m["tenant"] for m in auo["metrics"]] == ["acme", "globex"] and auo["compositions"] == [], "admin utilization: every tenant offered, every tenant's rows, no compositions until a tenant is picked")
 auo2 = jqf(AUF, {**AU, "tenant": "acme"})
+
+# A failed read is told, never drawn as an empty table: the tab whose read failed shows the notice INSTEAD of its table.
+def ids(name, data):
+    wd, _ = resolve(admin, name, data)
+    return [i["resourceRefId"] for i in wd["items"]]
+okd = jqf(af, ADMIN)
+check(ids("page-showback-admin", okd) == ["header", "filters", "tabs"] and ids("sba-tab-tenants", okd) == ["table"] and ids("sba-tab-charges", okd) == ["table", "heading", "form"], "no failure: no notice, the tables as before")
+for err, tab, want in (("overviewError", "tenants", ["errors"]), ("feedsError", "tenants", ["errors"]), ("unattributedError", "tenants", ["errors"]), ("pricelistsError", "prices", ["errors"]), ("metersError", "meters", ["errors"]),
+                       ("chargesError", "charges", ["errors"]), ("namespacesError", "charges", ["errors"])):
+    bad = jqf(af, {**ADMIN, err: "boom"})
+    check(ids("page-showback-admin", bad) == ["header", "filters", "tabs"] and ids(f"sba-tab-{tab}", bad) == want, f"{err}: the notice only in the {tab} tab, instead of the table, and not at the top as well")
+    others = [t for t in ("tenants", "prices", "meters") if t != tab]
+    check(all(ids(f"sba-tab-{t}", bad) == ["table"] for t in others), f"{err}: the other tabs keep their tables")
+check(ids("sba-tab-utilization", auo) == ["filters", "tenants", "heading", "compositions"] and ids("sba-tab-utilization", jqf(AUF, {**AU, "utilizationError": "boom"})) == ["filters", "errors"], "utilization tab: a failed read shows the notice, not two empty tables")
+notice = next(d for d in admin if d["metadata"]["name"] == "sba-error-notice")["spec"]["widgetData"]
+check(notice["type"] == "error" and notice["titleKey"] == "app.showback.admin.error.title" and notice["descriptionKey"] == "app.showback.admin.error.description", "the notice is an error alert with its keys")
 check(auo2["compositions"][0]["composition"] == "c1" and auo2["compositions"][0]["peak"] == 6, "admin utilization: with a tenant picked, its compositions")
 check(jqf(AUF, {**AU, "tenant": "*"})["tenant"] == "" and jqf(AUF, {**AU, "utilizationError": "forbidden"})["errors"] == ["forbidden"], "the cleared Select is all tenants; a failed read is an error, not an empty table")
 wd, _ = resolve(admin, "sba-tenant", auo)
