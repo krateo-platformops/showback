@@ -46,6 +46,7 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 	mux.HandleFunc("POST /v1/admin/rerate", h.rerate)
 	mux.HandleFunc("POST /v1/admin/remeter", h.remeter)
 	mux.HandleFunc("GET /v1/usage/sum", h.usageSum)
+	mux.HandleFunc("GET /v1/observed/sum", h.observedSum)
 
 	// Composition-level showback: the resource ledger, the observed denominators and the feed heartbeats.
 	mux.HandleFunc("POST /v1/resources", h.ingestResources)
@@ -95,6 +96,7 @@ type Backend interface {
 	// RawMonths is the raw retention in months (0 = raw rows are kept forever).
 	RawMonths() int
 	UsageSum(ctx context.Context, p store.SumParams) (store.SumResult, error)
+	ObservedSum(ctx context.Context, p store.ObservedSumParams) (store.ObservedSumResult, error)
 	InsertRevisions(ctx context.Context, revs []store.ResourceRevision, source string) error
 	OpenRevisions(ctx context.Context, tenant string) ([]store.ResourceRevision, error)
 	CompositionResources(ctx context.Context, tenant, compositionID string) ([]store.ResourceRevision, error)
@@ -504,10 +506,16 @@ const maxSumField = 256
 // to are required, source is optional, nothing else is accepted, from and to are RFC3339 with
 // from < to, and the range is at most 400 days.
 func parseSum(r *http.Request) (store.SumParams, error) {
+	return parseSumQuery(r, "source")
+}
+
+// parseSumQuery is parseSum with the name of the one optional filter: "source" for GET /v1/usage/sum, "feed" for GET /v1/observed/sum
+// (its value comes back in the Source field of the result and is validated by the caller).
+func parseSumQuery(r *http.Request, optional string) (store.SumParams, error) {
 	q := r.URL.Query()
 	for k := range q {
 		switch k {
-		case "tenant", "metric", "source", "from", "to":
+		case "tenant", "metric", "from", "to", optional:
 		default:
 			return store.SumParams{}, fmt.Errorf("unknown parameter %q", k)
 		}
@@ -537,7 +545,7 @@ func parseSum(r *http.Request) (store.SumParams, error) {
 	if p.Metric, err = one("metric", true); err != nil {
 		return p, err
 	}
-	if p.Source, err = one("source", false); err != nil {
+	if p.Source, err = one(optional, false); err != nil {
 		return p, err
 	}
 	for _, f := range []struct {
@@ -593,6 +601,46 @@ func (h *handler) usageSum(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.log.Error("usage sum failed", slog.Any("err", err))
 		writeErr(w, http.StatusInternalServerError, errors.New("usage sum failed"))
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// observedSum answers GET /v1/observed/sum: the exact total of what a feed saw (the observed rows of POST /v1/observed, the pieces of
+// a window summed), for a tenant and a metric over [from, to) on the window start. Same caller rule as usageSum: authenticated, a listed
+// reader, and allowed the metric by name. `feed` (compute, external or llm) is optional.
+func (h *handler) observedSum(w http.ResponseWriter, r *http.Request) {
+	user, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	if h.auth.Enforcing() && !h.auth.IsReader(user) {
+		h.log.Warn("observed read denied", slog.String("user", user), reasonAttr(auth.ReasonNotReader))
+		writeErr(w, http.StatusForbidden, fmt.Errorf("%s is not a reader", user))
+		return
+	}
+	sp, err := parseSumQuery(r, "feed")
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	if sp.Source != "" && !store.ValidFeed(sp.Source) {
+		writeErr(w, http.StatusBadRequest, errors.New("feed must be compute, external or llm"))
+		return
+	}
+	if h.auth.Enforcing() && !h.auth.MetricReadable(user, sp.Metric) {
+		h.log.Warn("observed read denied", slog.String("user", user), slog.String("metric", sp.Metric), reasonAttr(auth.ReasonMetricNotReadable))
+		writeErr(w, http.StatusForbidden, fmt.Errorf("%s may not read metric %q", user, sp.Metric))
+		return
+	}
+	res, err := h.st.ObservedSum(r.Context(), store.ObservedSumParams{Tenant: sp.Tenant, Metric: sp.Metric, Feed: sp.Source, From: sp.From, To: sp.To})
+	switch {
+	case errors.Is(err, store.ErrMixedUnits):
+		writeErr(w, http.StatusConflict, err)
+		return
+	case err != nil:
+		h.log.Error("observed sum failed", slog.Any("err", err))
+		writeErr(w, http.StatusInternalServerError, errors.New("observed sum failed"))
 		return
 	}
 	writeJSON(w, http.StatusOK, res)

@@ -541,6 +541,48 @@ func (s *Store) UsageSum(ctx context.Context, p SumParams) (SumResult, error) {
 	return res, nil
 }
 
+// ObservedSumParams selects observed rows to add up. Feed "" matches every feed.
+type ObservedSumParams struct {
+	Tenant, Metric, Feed string
+	From, To             time.Time
+}
+
+// ObservedSumResult is the exact total of the observed rows of a range (what a feed saw, before classification).
+type ObservedSumResult struct {
+	Tenant   string    `json:"tenant"`
+	Metric   string    `json:"metric"`
+	Feed     string    `json:"feed"`
+	From     time.Time `json:"from"`
+	To       time.Time `json:"to"`
+	Quantity float64   `json:"quantity"`
+	Unit     string    `json:"unit"`
+	Rows     uint64    `json:"rows"`
+}
+
+// ObservedSum adds up usage_observed for one tenant and metric over the rows whose window starts in [From, To). It reads with FINAL,
+// so a row delivered again (same feed, tenant, metric, window and piece) counts once as its newest version, and the pieces of one window
+// (a rollout handing the sampling over) are summed. Every value is a bound argument. A range with no row sums to 0 with 0 rows.
+func (s *Store) ObservedSum(ctx context.Context, p ObservedSumParams) (ObservedSumResult, error) {
+	q := fmt.Sprintf(`SELECT toFloat64(sum(quantity)), count(), uniqExact(unit), anyLast(unit)
+	  FROM %s.usage_observed FINAL
+	 WHERE tenant = ? AND metric = ?
+	   AND window_start >= toDateTime64(?, 3, 'UTC') AND window_start < toDateTime64(?, 3, 'UTC')`, s.db)
+	args := []any{p.Tenant, p.Metric, p.From.UTC().Format(sumTime), p.To.UTC().Format(sumTime)}
+	if p.Feed != "" {
+		q += " AND feed = ?"
+		args = append(args, p.Feed)
+	}
+	res := ObservedSumResult{Tenant: p.Tenant, Metric: p.Metric, Feed: p.Feed, From: p.From.UTC(), To: p.To.UTC()}
+	var units uint64
+	if err := s.conn.QueryRow(ctx, q, args...).Scan(&res.Quantity, &res.Rows, &units, &res.Unit); err != nil {
+		return ObservedSumResult{}, err
+	}
+	if units > 1 {
+		return ObservedSumResult{}, ErrMixedUnits
+	}
+	return res, nil
+}
+
 // ClosePriceList closes, at the given instant, every period of the price list with this id that is valid at that instant. History is never
 // deleted: a closed period keeps rating the windows it covered. The dictionary is reloaded when anything changed.
 func (s *Store) ClosePriceList(ctx context.Context, id string, at time.Time) error {

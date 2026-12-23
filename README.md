@@ -182,6 +182,21 @@ auth:
 
 The other read endpoints (`GET /v1/showback`, `GET /v1/pricelists`) are unchanged.
 
+### Observed sum
+
+`GET /v1/observed/sum?tenant=<t>&metric=<m>&from=<RFC3339>&to=<RFC3339>[&feed=<compute|external|llm>]` returns the exact total of the observed rows
+(`usage_observed`, what a feed saw in each window before classification: see `POST /v1/observed`), for example the number of LLM calls that had no price:
+
+```json
+{"tenant":"acme","metric":"llm_unpriced_requests","feed":"llm","from":"2026-01-01T00:00:00Z","to":"2026-01-02T00:00:00Z","quantity":3,"unit":"requests","rows":2}
+```
+
+- Read with `FINAL`: a row sent again (same feed, tenant, metric, window and piece) counts once, as its newest version; the pieces of one window are summed.
+  Rows are selected by their window start in `[from, to)`. No row in the range is `200` with `quantity` 0 and `rows` 0; different units is `409`.
+- The caller rule and the parameter checks are those of `GET /v1/usage/sum` (`401`, `403` for a user that is not a reader or may not read the metric,
+  `400` for anything unknown, repeated or out of range); the metric is checked by name, so list `llm_unpriced_requests` under `auth.readers`. The optional filter is `feed`.
+- The rows are kept for the raw retention of `usage_observed` (migration 020); an older range sums only what is left.
+
 ### Why a request was refused
 
 Every refusal (a `401` or a `403`, on a write, on `GET /v1/usage/sum`, on a read across tenants) is logged at warning level with one structured field,
