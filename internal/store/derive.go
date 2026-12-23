@@ -43,16 +43,22 @@ func (s *Store) deriveCandidates(lo, hi time.Time, grace time.Duration) string {
 SELECT
   substring(lower(hex(SHA256(concat('ledger', char(0), org, char(0), tenant, char(0), blueprint, char(0), resource_id, char(0), metric, char(0),
     formatDateTime(window_start, '%%Y-%%m-%%dT%%H:%%i:%%SZ', 'UTC'), char(0),
-    if(composition_id != '' OR class != '', concat(composition_id, char(0), class, char(0)), ''),
-    if(length(rtags) > 0, concat(arrayStringConcat(arraySort(arrayMap((k, v) -> concat(k, '=', v), mapKeys(rtags), mapValues(rtags))), char(0)), char(0)), ''))))), 1, 32) AS record_id,
+    if(composition_id != '' OR class != '', concat(composition_id, char(0), class, char(0)), ''))))), 1, 32) AS record_id,
   org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end,
-  mapConcat(rtags, mapFilter((k, v) -> v != '', map('composition_id', composition_id, 'blueprint_version', blueprint_version, 'class', class))) AS tags,
-  'ledger' AS source, composition_id, blueprint_version, class
+  mapConcat(rtx, mapFilter((k, v) -> v != '', map('composition_id', composition_id, 'blueprint_version', bvx, 'class', class))) AS tags,
+  'ledger' AS source, composition_id, bvx AS blueprint_version, class
 FROM
 (
-  SELECT org, tenant, blueprint, resource_id, metric, unit, composition_id, blueprint_version, class, rtags,
+  -- One row per (id, hour): the intervals of one hour that share an id (a change of blueprint_version or of tags in the middle of the
+  -- hour, which the id has never contained) are SUMMED, so the hour is the hour; the row carries the tags and the version of the
+  -- interval that held most of it (the later one on a tie). Never two rows for one id: the store would keep one and drop the other.
+  SELECT org, tenant, blueprint, resource_id, metric, unit, composition_id, class, window_start, window_end,
+         sum(q) AS quantity, argMax(blueprint_version, (q, ord)) AS bvx, argMax(rtags, (q, ord)) AS rtx
+  FROM
+  (
+  SELECT org, tenant, blueprint, resource_id, metric, unit, composition_id, blueprint_version, class, rtags, s_u AS ord,
          toDateTime64(wsu, 3, 'UTC') AS window_start, toDateTime64(wsu + 3600, 3, 'UTC') AS window_end,
-         if(kind = 'created', 1., level * (least(e_u, toFloat64(wsu) + 3600) - greatest(s_u, toFloat64(wsu))) / 3600) AS quantity
+         if(kind = 'created', 1., level * (least(e_u, toFloat64(wsu) + 3600) - greatest(s_u, toFloat64(wsu))) / 3600) AS q
   FROM
   (
     SELECT org, tenant, blueprint, blueprint_version, resource_id, if(type = 'composition', 'composition', unit) AS unit, 'interval' AS kind, level, s_u, e_u,
@@ -112,6 +118,8 @@ FROM
     AND (metric NOT IN ('composition.active', 'composition.created')
          OR arrayExists(p -> p.1 <= toDateTime(wsu) AND toDateTime(wsu) <= p.2, own)
          OR arrayExists(p -> p.1 <= toDateTime(wsu) AND toDateTime(wsu) <= p.2, any_bp))
+  )
+  GROUP BY org, tenant, blueprint, resource_id, metric, unit, composition_id, class, window_start, window_end
 )`, inf, s.db, loU, hiU, int64(grace.Seconds()))
 }
 
@@ -136,10 +144,10 @@ SELECT c.record_id, c.org, c.tenant, c.blueprint, c.resource_id, c.metric, c.qua
 FROM (%[3]s) AS c
 LEFT JOIN
 (
-  SELECT record_id, quantity AS stored FROM %[1]s.usage_records FINAL
+  SELECT record_id, quantity AS stored, tags AS stored_tags, blueprint_version AS stored_bv FROM %[1]s.usage_records FINAL
   WHERE source = 'ledger' AND window_start >= toDateTime64('%[4]s', 3, 'UTC') AND window_start < toDateTime64('%[5]s', 3, 'UTC')
 ) AS x ON x.record_id = c.record_id
-WHERE x.record_id = '' OR abs(x.stored - c.quantity) > 1e-9`, s.db, derivedColumns, cand, lo.Format(chTime), hi.Format(chTime))
+WHERE x.record_id = '' OR abs(x.stored - c.quantity) > 1e-9 OR x.stored_tags != c.tags OR x.stored_bv != c.blueprint_version`, s.db, derivedColumns, cand, lo.Format(chTime), hi.Format(chTime))
 	if err := s.conn.Exec(ctx, insert); err != nil {
 		return DeriveResult{}, fmt.Errorf("deriving ledger windows: %w", err)
 	}

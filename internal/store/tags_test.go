@@ -263,8 +263,8 @@ func contains(l []string, s string) bool {
 	return false
 }
 
-// A tags-only revision at 10:30: the hour yields two rows (one per tag set), their quantities add up to what the untagged case yields,
-// the ids differ, the price is the same, earlier hours keep their old tags, and a second pass writes nothing. An untagged resource keeps
+// A tags-only revision at 10:30: the hour yields ONE row (the id never contains tags), the whole hour, with the tags of the half that
+// held more of it (the later on a tie), what the untagged case yields, the price is the same, earlier hours keep their old tags, and a second pass writes nothing. An untagged resource keeps
 // the id it always had.
 func TestDerive_TagsOnlyChange(t *testing.T) {
 	st := deriveStore(t, "dtags")
@@ -292,11 +292,11 @@ func TestDerive_TagsOnlyChange(t *testing.T) {
 		return scalar(t, st, fmt.Sprintf(`SELECT arrayStringConcat(arraySort(groupArray(concat(formatDateTime(window_start, '%%H:%%i'), '=', toString(round(quantity, 4)), '[', tags['environment'], ']'))), ' ')
 			FROM %s.usage_records FINAL WHERE source = 'ledger' AND resource_id = '%s'`, st.db, res))
 	}
-	if got := rowsOf("tagged"); got != "08:00=1[dev] 09:00=1[dev] 10:00=0.5[dev] 10:00=0.5[prod] 11:00=1[prod] 12:00=1[prod]" {
+	if got := rowsOf("tagged"); got != "08:00=1[dev] 09:00=1[dev] 10:00=1[prod] 11:00=1[prod] 12:00=1[prod]" {
 		t.Errorf("tags change at 10:30: %s", got)
 	}
-	// two rows in the hour, different ids, quantities adding up to the hour of the untagged resource, the same rating
-	if got := scalar(t, st, fmt.Sprintf("SELECT toString(count()) || ' ' || toString(uniqExact(record_id)) || ' ' || toString(sum(quantity)) FROM %s.usage_records FINAL WHERE source = 'ledger' AND resource_id = 'tagged' AND window_start = '2026-12-01 10:00:00'", st.db)); got != "2 2 1" {
+	// one row for the hour (the id has no tags, so a tags change never makes a second one), carrying the tags that held the later half on a tie, the quantity of the whole hour, the same rating
+	if got := scalar(t, st, fmt.Sprintf("SELECT toString(count()) || ' ' || toString(uniqExact(record_id)) || ' ' || toString(sum(quantity)) FROM %s.usage_records FINAL WHERE source = 'ledger' AND resource_id = 'tagged' AND window_start = '2026-12-01 10:00:00'", st.db)); got != "1 1 1" {
 		t.Errorf("10:00 hour of the tagged resource (rows ids quantity): %s", got)
 	}
 	if got := scalar(t, st, fmt.Sprintf("SELECT toString(round(sumIf(cost, resource_id = 'tagged'), 6)) || ' ' || toString(round(sumIf(cost, resource_id = 'plain'), 6)) FROM %s.showback_records FINAL WHERE window_start = '2026-12-01 10:00:00' AND rated = 1", st.db)); got != "2 2" {

@@ -233,6 +233,14 @@ tests:
       - equal: {path: 'spec.variables[5].name', value: utilizationPaths}
       - matchRegex: {path: 'spec.variables[5].expression', pattern: '/v1/utilization\?tenant=__TENANT__&series=false&"\s+\+ \$win'}
       - matchRegex: {path: 'spec.variables[5].expression', pattern: "by=composition&\"\\s+\\+ \\$win"}
+      # /v1/tags lists the tag keys and values of a tenant (a tag can be a person's name): no tenant RESTAction may reach it, and none of the
+      # three allow-lists names it, so a tenant namespace can read neither the catalogue nor a tag breakdown (tagKey/tag are not in an exact path).
+      - notMatchRegex: {path: 'spec.variables[3].expression', pattern: "/v1/tags"}
+      - notMatchRegex: {path: 'spec.variables[4].expression', pattern: "/v1/tags"}
+      - notMatchRegex: {path: 'spec.variables[5].expression', pattern: "/v1/tags"}
+      - notMatchRegex: {path: 'spec.variables[3].expression', pattern: "[?&]tag=|tagKey=[^c]"}
+      - notMatchRegex: {path: 'spec.variables[4].expression', pattern: "[?&]tag=|tagKey=[^c]"}
+      - notMatchRegex: {path: 'spec.variables[5].expression', pattern: "[?&]tag=|tagKey=[^c]"}
       - matchRegex: {path: 'spec.variables[5].expression', pattern: '\(\.from // ""\) \| tostring\) as \$wf'}
       - matchRegex: {path: 'spec.variables[5].expression', pattern: '"from=" \+ \(\$wf \| @uri\) \+ "&to=" \+ \(\$wt \| @uri\)'}
       - notMatchRegex: {path: 'spec.variables[5].expression', pattern: "/v1/feeds|/v1/credit"}
