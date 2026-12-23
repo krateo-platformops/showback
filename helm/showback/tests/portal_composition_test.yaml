@@ -311,10 +311,10 @@ tests:
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'queryParam: range'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'kind: RangePicker\nmetadata:\n  name: costs-dates'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'queryParamFrom: from\n\s+queryParamTo: to'}
-      - matchRegex: {path: 'spec.generate[0].template.value', pattern: '- costs-dates\n\s+resources:\n\s+- rangepickers'}
+      - matchRegex: {path: 'spec.variables[2].expression', pattern: '"resourceNames": dyn\(\[dyn\("costs-dates"\)\]\), "resources": dyn\(\[dyn\("rangepickers"\)\]\)'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'name: costs-utilization\n'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'name: costs-utilization-compositions'}
-      - matchRegex: {path: 'spec.generate[0].template.value', pattern: '- showback-tenant-composition\n\s+- showback-tenant-utilization'}
+      - matchRegex: {path: 'spec.variables[2].expression', pattern: 'dyn\("showback-tenant-composition"\), dyn\("showback-tenant-utilization"\)'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'krateo.io/filter-keys: month,composition,range,from,to'}
   - it: the admin page has a Utilization tab with a range and a tenant filter, read through its own RESTAction in the showback namespace
     set: *on
