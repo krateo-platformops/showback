@@ -19,6 +19,7 @@ import (
 type fakeBackend struct {
 	inserted, upserted, rerated, remetered int
 	sums                                   []store.SumParams
+	observedSums                           []store.ObservedSumParams
 	rawMonths                              int
 	sumErr                                 error
 	revisions                              []store.ResourceRevision
@@ -75,6 +76,11 @@ func (f *fakeBackend) Rerate(context.Context, time.Time, time.Time) error { f.re
 func (f *fakeBackend) UsageSum(_ context.Context, p store.SumParams) (store.SumResult, error) {
 	f.sums = append(f.sums, p)
 	return store.SumResult{Tenant: p.Tenant, Metric: p.Metric, Source: p.Source, From: p.From, To: p.To, Quantity: 1.5, Unit: "usd", Records: 3}, f.sumErr
+}
+
+func (f *fakeBackend) ObservedSum(_ context.Context, p store.ObservedSumParams) (store.ObservedSumResult, error) {
+	f.observedSums = append(f.observedSums, p)
+	return store.ObservedSumResult{Tenant: p.Tenant, Metric: p.Metric, Feed: p.Feed, From: p.From, To: p.To, Quantity: 2, Unit: "requests", Rows: 4}, f.sumErr
 }
 
 func (f *fakeBackend) Remeter(context.Context, time.Time, time.Time) (store.DeriveResult, error) {
