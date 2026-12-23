@@ -7,7 +7,7 @@
 # (printf and the substitutions are shell builtins).
 #   usage:  bash way-back.sh < price_dict.sql
 # Step 3 of 3: delete the restarting 0.13.3 pod; it starts and swaps the rating view's query itself.
-# Do NOT run this step before the roll-back: any 0.15.x start drops the dictionary again (README.md).
+# Do NOT run this script before step 1: any 0.15.x start drops the dictionary again (README.md).
 # Proven on ClickHouse 26.10.3.7, user showback_app with exactly the one grant of the chart (see the hand-over).
 set -euo pipefail
 shopt -u patsub_replacement 2>/dev/null || true
