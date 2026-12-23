@@ -257,7 +257,7 @@ tests:
     template: templates/kyverno-rbac.yaml
     documentIndex: 0
     asserts:
-      - equal: {path: "rules[2]", value: {apiGroups: [widgets.templates.krateo.io], resources: [progresses, tags, buttons, rangepickers], verbs: [get, list, watch, create, update, patch, delete]}}
+      - equal: {path: "rules[2]", value: {apiGroups: [widgets.templates.krateo.io], resources: [progresses, tags, buttons, rangepickers, alerts], verbs: [get, list, watch, create, update, patch, delete]}}
   - it: the existing platform page is unchanged by the composition pages
     set: *on
     template: templates/portal/page-platform.yaml

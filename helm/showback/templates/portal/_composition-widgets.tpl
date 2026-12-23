@@ -7,15 +7,18 @@ Call: include "showback.costs.widgets" (dict "ns" <namespace> "root" $)
 {{/* The jq definitions the widgets use (a trimmed set of showback.portal.defs: every widget carries its own copy, and the generated policy carries them all). */}}
 {{- define "showback.costs.defs" -}}
 def mname: ["January","February","March","April","May","June","July","August","September","October","November","December"];
-def mlabel($m): mname[($m[5:7] | tonumber) - 1] + " " + $m[0:4];
+def mm($m): if ($m | type) == "string" and ($m | test("^[0-9]{4}-(0[1-9]|1[0-2])$")) then $m else (now | strftime("%Y-%m")) end;
+def mlabel($m): mm($m) as $x | mname[($x[5:7] | tonumber) - 1] + " " + $x[0:4];
+def mms($m): ((mm($m) + "-01T00:00:00Z" | fromdateiso8601) + 14 * 86400 + 43200) * 1000;
 def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
 def money: ((. * 10000 | round) / 10000);
 def fix2: (. * 100 | round) as $c | (($c / 100 | floor) | tostring) + "." + (($c % 100) | tostring | if length < 2 then "0" + . else . end);
+def dec(k; v): { valueKey: k, kind: "jsonSchemaType", type: "decimal", decimalValue: ((v // 0) | fix2) };
 {{- end }}
 
 {{- define "showback.costs.plan" -}}
-def util: [ { id: "util-heading", resource: "paragraphs", name: "costs-heading-utilization" }, { id: "util", resource: "tables", name: "costs-utilization" }, { id: "util-comps-heading", resource: "paragraphs", name: "costs-heading-utilization-compositions" }, { id: "util-comps", resource: "tables", name: "costs-utilization-compositions" } ];
-def plan: if (.composition // "") != "" then [ { id: "detail-header", resource: "pageheaders", name: "costs-detail-header" }, { id: "filters", resource: "flexes", name: "costs-filters" }, { id: "back", resource: "buttons", name: "costs-back" }, { id: "items-heading", resource: "paragraphs", name: "costs-heading-items" }, { id: "items", resource: "tables", name: "costs-items" }, { id: "resources-heading", resource: "paragraphs", name: "costs-heading-resources" }, { id: "resources", resource: "tables", name: "costs-resources" }, { id: "util-comps-heading", resource: "paragraphs", name: "costs-heading-utilization-compositions" }, { id: "util-comps", resource: "tables", name: "costs-utilization-compositions" } ]
+def util: [ { id: "util", resource: "flexes", name: "costs-util-section" } ];
+def plan: if (.composition // "") != "" then [ { id: "detail-header", resource: "pageheaders", name: "costs-detail-header" }, { id: "filters", resource: "flexes", name: "costs-filters" }, { id: "back", resource: "buttons", name: "costs-back" }, { id: "items-heading", resource: "paragraphs", name: "costs-heading-items" }, { id: "items", resource: "tables", name: "costs-items" }, { id: "resources-heading", resource: "paragraphs", name: "costs-heading-resources" }, { id: "resources", resource: "tables", name: "costs-resources" }, { id: "util-comps", resource: "flexes", name: "costs-util-comps-section" } ]
   else [ { id: "header", resource: "pageheaders", name: "costs-header" }, { id: "filters", resource: "flexes", name: "costs-filters" } ]
     + (if (.lines | length) > 0 then [ { id: "tiles", resource: "rows", name: "costs-tiles" }, { id: "heading", resource: "paragraphs", name: "costs-heading-compositions" }, { id: "compositions", resource: "tables", name: "costs-compositions" } ] else [ { id: "empty", resource: "results", name: "costs-empty" } ] end)
     + util end;
@@ -112,11 +115,11 @@ spec:
       expression: '${ { name: .name } }'
     - forPath: subtitle
       expression: '${ {{ $defs }} (if .blueprint != "" then "Blueprint " + .blueprint + ". " else "" end) + "Cost for " + mlabel(.month) + ": " + (.total | fix2) + " USD." }'
-    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    # the -month keys take the month as milliseconds (the 15th, 12:00 UTC) and format it in the message; the English text above is the fallback, so a frontend without them shows a readable month, never the number.
     - forPath: subtitleKey
-      expression: '${ if .blueprint != "" then "app.showback.tenant.detail.subtitle-blueprint" else "app.showback.tenant.detail.subtitle" end }'
+      expression: '${ if .blueprint != "" then "app.showback.tenant.detail.subtitle-blueprint-month" else "app.showback.tenant.detail.subtitle-month" end }'
     - forPath: subtitleParams
-      expression: '${ {{ $defs }} { month: mlabel(.month), total: (.total | fix2), blueprint: .blueprint } }'
+      expression: '${ {{ $defs }} { month: mms(.month), total: ((.total * 100 | round) / 100), blueprint: .blueprint } }'
   resourcesRefs:
     items: []
 ---
@@ -163,7 +166,7 @@ spec:
   widgetDataTemplate:
     - forPath: options
       expression: >-
-        ${ {{ $defs }} (now | strftime("%Y-%m")) as $c | (($c[0:4] | tonumber) * 12 + ($c[5:7] | tonumber) - 1) as $t | [ range(0; 12) | ($t - .) as $k | (($k / 12 | floor | tostring) + "-" + (if ($k % 12) + 1 < 10 then "0" else "" end) + ((($k % 12) + 1) | tostring)) | { label: mlabel(.), value: . } ] }
+        ${ {{ $defs }} (now | strftime("%Y-%m")) as $c | (($c[0:4] | tonumber) * 12 + ($c[5:7] | tonumber) - 1) as $t | [ range(0; 12) | ($t - .) as $k | (($k / 12 | floor | tostring) + "-" + (if ($k % 12) + 1 < 10 then "0" else "" end) + ((($k % 12) + 1) | tostring)) | { label: mlabel(.), value: . } + (if . == "*" then {} else { labelKey: "app.shared.date.month-year", labelParams: { month: mms(.) } } end) ] }
     - forPath: defaultValue
       expression: '${ .month }'
   resourcesRefs:
@@ -266,10 +269,10 @@ spec:
     - forPath: title
       expression: '${ {{ $defs }} if .month == (now | strftime("%Y-%m")) then "Month to date" else "Total for " + mlabel(.month) end }'
     - forPath: titleKey
-      expression: '${ if .month == (now | strftime("%Y-%m")) then "app.showback.tenant.month-to-date" else "app.showback.tenant.total-for" end }'
-    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+      expression: '${ if .month == (now | strftime("%Y-%m")) then "app.showback.tenant.month-to-date" else "app.showback.tenant.total-for-month" end }'
+    # the -month keys take the month as milliseconds (the 15th, 12:00 UTC) and format it in the message; the English text above is the fallback, so a frontend without them shows a readable month, never the number.
     - forPath: titleParams
-      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
+      expression: '${ {{ $defs }} { month: mms(.month) } }'
     - forPath: value
       expression: '${ {{ $defs }} (.total // 0) | fix2 }'
   resourcesRefs:
@@ -296,9 +299,9 @@ spec:
       expression: '${ {{ $defs }} (if .creditState == "active" or .creditState == "suspended" then (.creditUsed // 0) else (.aiUsed // 0) end) | fix2 }'
     - forPath: suffix
       expression: >-
-        ${ def why: if . == "trial_exhausted" then "trial credit used up" elif . == "monthly_limit" then "monthly limit reached" else . end;
-        if .creditState == "active" then "USD of " + (.allowanceUsd | tostring)
-        elif .creditState == "suspended" then "USD of " + (.allowanceUsd | tostring) + " - suspended" + (if (.creditReason // "") != "" then " (" + (.creditReason | why) + ")" else "" end)
+        ${ {{ $defs }} def why: if . == "trial_exhausted" then "trial credit used up" elif . == "monthly_limit" then "monthly limit reached" else . end;
+        if .creditState == "active" then "USD of " + ((.allowanceUsd // 0) | fix2) + " USD"
+        elif .creditState == "suspended" then "USD of " + ((.allowanceUsd // 0) | fix2) + " USD - suspended" + (if (.creditReason // "") != "" then " (" + (.creditReason | why) + ")" else "" end)
         elif .creditState == "error" then "USD - AI credit unavailable"
         else "USD - No AI credit limit" end }
     - forPath: suffixKey
@@ -308,7 +311,7 @@ spec:
         elif .creditState == "error" then "app.showback.tenant.ai.unavailable"
         else "app.showback.tenant.ai.unlimited" end }
     - forPath: suffixParams
-      expression: '${ { allowance: ((.allowanceUsd // 0) | tostring), reason: (.creditReason // "") } }'
+      expression: '${ { allowance: (.allowanceUsd // 0), reason: (.creditReason // "") } }'
   resourcesRefs:
     items: []
 ---
@@ -399,15 +402,15 @@ spec:
       - valueKey: name
         title: Composition
         titleKey: app.showback.common.composition
+      - valueKey: cost
+        title: Cost (USD)
+        titleKey: app.showback.tenant.col.cost-usd
       - valueKey: blueprint
         title: Blueprint
         titleKey: app.showback.common.blueprint
       - valueKey: state
         title: State
         titleKey: app.showback.common.state
-      - valueKey: cost
-        title: Cost (USD)
-        titleKey: app.showback.tenant.col.cost-usd
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -439,14 +442,21 @@ spec:
     titleKey: app.showback.tenant.empty.title
     subTitle: Costs appear here within about an hour of the first metered activity.
   widgetDataTemplate:
+    # A failed read is not "no costs": its own heading, status and key.
+    - forPath: title
+      expression: '${ if (.error // "") != "" then "Costs can''t be read right now" else "No costs recorded yet" end }'
+    - forPath: titleKey
+      expression: '${ if (.error // "") != "" then "app.showback.tenant.error.title" else "app.showback.tenant.empty.title" end }'
+    - forPath: status
+      expression: '${ if (.error // "") != "" then "warning" else "info" end }'
     - forPath: subTitle
       expression: >-
         ${ {{ $defs }} if (.error // "") != "" then "The costs could not be read right now. Try again in a few minutes." else "Nothing has been recorded for " + mlabel(.month) + ". Costs appear here within about an hour of the first metered activity." end }
-    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    # the -month keys take the month as milliseconds (the 15th, 12:00 UTC) and format it in the message; the English text above is the fallback, so a frontend without them shows a readable month, never the number.
     - forPath: subTitleKey
-      expression: '${ if (.error // "") != "" then "app.showback.tenant.empty.error" else "app.showback.tenant.empty.subtitle" end }'
+      expression: '${ if (.error // "") != "" then "app.showback.tenant.empty.error" else "app.showback.tenant.empty.subtitle-month" end }'
     - forPath: subTitleParams
-      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
+      expression: '${ {{ $defs }} { month: mms(.month) } }'
   resourcesRefs:
     items: []
 ---
@@ -519,9 +529,9 @@ spec:
       - valueKey: metric
         title: Metric
         titleKey: app.showback.common.metric
-      - valueKey: class
-        title: Class
-        titleKey: app.showback.common.class
+      - valueKey: cost
+        title: Cost
+        titleKey: app.showback.common.cost
       - valueKey: quantity
         title: Quantity
         titleKey: app.showback.common.quantity
@@ -531,9 +541,9 @@ spec:
       - valueKey: unitPrice
         title: Unit price
         titleKey: app.showback.common.unit-price
-      - valueKey: cost
-        title: Cost
-        titleKey: app.showback.common.cost
+      - valueKey: class
+        title: Class
+        titleKey: app.showback.common.class
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -638,7 +648,7 @@ metadata:
 spec:
   keyExtras: {{ $keU }}
   widgetData:
-    placeholder: [From, To]
+    # no placeholder: the frontend's own words, in the person's language
     format: YYYY-MM-DD
     size: middle
     allowClear: true
@@ -672,6 +682,75 @@ spec:
     text: Utilization by composition
     textKey: app.showback.tenant.heading.utilization-compositions
     level: 4
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: costs-util-section
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  apiRef:
+    name: showback-tenant-utilization
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: [paragraphs, tables, alerts]
+    vertical: true
+    gap: middle
+    items: []
+  widgetDataTemplate:
+    # a failed read of the samples: the notice instead of the tables (a table that was not read must not say "no rows")
+    - forPath: items
+      expression: '${ if (.error // "") != "" then [ { resourceRefId: "errors" } ] else [ { resourceRefId: "heading" }, { resourceRefId: "table" }, { resourceRefId: "comps-heading" }, { resourceRefId: "comps" } ] end }'
+  resourcesRefs:
+    items:
+      - {id: heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-heading-utilization, namespace: {{ $ns }}}
+      - {id: table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: costs-utilization, namespace: {{ $ns }}}
+      - {id: comps-heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-heading-utilization-compositions, namespace: {{ $ns }}}
+      - {id: comps, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: costs-utilization-compositions, namespace: {{ $ns }}}
+      - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: costs-error-notice, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: costs-util-comps-section
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  apiRef:
+    name: showback-tenant-utilization
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: [paragraphs, tables, alerts]
+    vertical: true
+    gap: middle
+    items: []
+  widgetDataTemplate:
+    # a failed read of the samples: the notice instead of the tables (a table that was not read must not say "no rows")
+    - forPath: items
+      expression: '${ if (.error // "") != "" then [ { resourceRefId: "errors" } ] else [ { resourceRefId: "comps-heading" }, { resourceRefId: "comps" } ] end }'
+  resourcesRefs:
+    items:
+      - {id: comps-heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-heading-utilization-compositions, namespace: {{ $ns }}}
+      - {id: comps, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: costs-utilization-compositions, namespace: {{ $ns }}}
+      - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: costs-error-notice, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: costs-error-notice
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    type: error
+    showIcon: true
+    title: Utilization can't be read right now
+    titleKey: app.showback.tenant.util-error.title
+    description: What could not be read is not shown as empty. Try again in a few minutes.
+    descriptionKey: app.showback.tenant.util-error.description
   resourcesRefs:
     items: []
 ---
@@ -717,9 +796,9 @@ spec:
         ${ {{ $defs }} [ (.metrics // [])[] | [
              cell("metric"; .metric),
              cell("unit"; .unit),
-             cell("avg"; .avg),
-             cell("peak"; .peak),
-             cell("latest"; .latest),
+             dec("avg"; .avg),
+             dec("peak"; .peak),
+             dec("latest"; .latest),
              cell("windows"; .windows)
            ] ] }
   resourcesRefs:
@@ -771,9 +850,9 @@ spec:
              cell("name"; .name),
              cell("metric"; .metric),
              cell("unit"; .unit),
-             cell("avg"; .avg),
-             cell("peak"; .peak),
-             cell("latest"; .latest),
+             dec("avg"; .avg),
+             dec("peak"; .peak),
+             dec("latest"; .latest),
              cell("windows"; .windows)
            ] ] }
   resourcesRefs:

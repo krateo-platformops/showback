@@ -24,7 +24,7 @@ rules:
 {{- if include "showback.costs.on" . }}
   # composition pages: the further widget kinds of the tenant Costs page (the RESTActions it reads are the ones granted above).
   - apiGroups: [widgets.templates.krateo.io]
-    resources: [progresses, tags, buttons, rangepickers]
+    resources: [progresses, tags, buttons, rangepickers, alerts]
     verbs: [get, list, watch, create, update, patch, delete]
 {{- end }}
   # ... and the namespaced Role and RoleBinding for the tenant's user. To create the Role the controller must hold what the Role

@@ -15,7 +15,9 @@ Call: include "showback.portal.set" (dict "ns" <namespace> "mode" "platform|tena
 {{/* jq prelude shared by the widgetDataTemplate expressions. `.` is the RESTAction output. */}}
 {{- define "showback.portal.defs" -}}
 def mname: ["January","February","March","April","May","June","July","August","September","October","November","December"];
-def mlabel($m): if $m == "*" then "all months" else mname[($m[5:7] | tonumber) - 1] + " " + $m[0:4] end;
+def mm($m): if ($m | type) == "string" and ($m | test("^[0-9]{4}-(0[1-9]|1[0-2])$")) then $m else (now | strftime("%Y-%m")) end;
+def mlabel($m): if $m == "*" then "all months" else mm($m) as $x | mname[($x[5:7] | tonumber) - 1] + " " + $x[0:4] end;
+def mms($m): ((mm($m) + "-01T00:00:00Z" | fromdateiso8601) + 14 * 86400 + 43200) * 1000;
 def rows: (.items // []);
 def isai: (.blueprint == "_gateway" and .metric == "llm_cost_usd");
 def unbilled: ((.cost // 0) == 0 and ((.currency // "") == ""));
@@ -29,7 +31,7 @@ def plabel: mshort[(.[5:7] | tonumber) - 1] + " " + .[0:4];
 {{/* The state of the page body, from the item count (and, for the platform page, the price list). */}}
 {{- define "showback.portal.state" -}}
 {{- if eq . "platform" -}}
-def st: if (rows | length) > 0 then "data" elif (.prices // 0) == 0 then "noprice" else "empty" end;
+def st: if (rows | length) > 0 then "data" elif (.error // "") != "" then "empty" elif (.prices // 0) == 0 then "noprice" else "empty" end;
 {{- else -}}
 def st: if (rows | length) > 0 then "data" else "empty" end;
 {{- end -}}
@@ -161,7 +163,7 @@ spec:
   widgetDataTemplate:
     - forPath: options
       expression: >-
-        ${ {{ $defs }} {{ if eq $mode "platform" }}[ (.months // [])[] | { label: mlabel(.), value: . } ]{{ else }}(now | strftime("%Y-%m")) as $c | (($c[0:4] | tonumber) * 12 + ($c[5:7] | tonumber) - 1) as $t | [ range(0; 12) | ($t - .) as $k | (($k / 12 | floor | tostring) + "-" + (if ($k % 12) + 1 < 10 then "0" else "" end) + ((($k % 12) + 1) | tostring)) | { label: mlabel(.), value: . } ]{{ end }} }
+        ${ {{ $defs }} {{ if eq $mode "platform" }}[ (.months // [])[] | { label: mlabel(.), value: . } + (if . == "*" then {} else { labelKey: "app.shared.date.month-year", labelParams: { month: mms(.) } } end) ]{{ else }}(now | strftime("%Y-%m")) as $c | (($c[0:4] | tonumber) * 12 + ($c[5:7] | tonumber) - 1) as $t | [ range(0; 12) | ($t - .) as $k | (($k / 12 | floor | tostring) + "-" + (if ($k % 12) + 1 < 10 then "0" else "" end) + ((($k % 12) + 1) | tostring)) | { label: mlabel(.), value: . } + (if . == "*" then {} else { labelKey: "app.shared.date.month-year", labelParams: { month: mms(.) } } end) ]{{ end }} }
     - forPath: defaultValue
       expression: '${ .month }'
   resourcesRefs:
@@ -440,14 +442,21 @@ spec:
     titleKey: app.showback.usage.empty.title
     subTitle: Usage appears here within about five minutes of the first metered activity.
   widgetDataTemplate:
+    # A failed read is not "no usage": its own heading, status and key.
+    - forPath: title
+      expression: '${ if (.error // "") != "" then "Usage can''t be read right now" else "No usage recorded yet" end }'
+    - forPath: titleKey
+      expression: '${ if (.error // "") != "" then "app.showback.usage.error.title" else "app.showback.usage.empty.title" end }'
+    - forPath: status
+      expression: '${ if (.error // "") != "" then "warning" else "info" end }'
     - forPath: subTitle
       expression: >-
-        ${ {{ $defs }} "Usage appears here within about five minutes of the first metered activity. Nothing has been recorded for " + mlabel(.month) + "." }
-    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+        ${ {{ $defs }} if (.error // "") != "" then "The usage could not be read right now. Try again in a few minutes." else "Usage appears here within about five minutes of the first metered activity. Nothing has been recorded for " + mlabel(.month) + "." end }
+    # the -month keys take the month as milliseconds (the 15th, 12:00 UTC) and format it in the message; the English text above is the fallback, so a frontend without them shows a readable month, never the number.
     - forPath: subTitleKey
-      expression: '${ "app.showback.usage.empty.subtitle" }'
+      expression: '${ if (.error // "") != "" then "app.showback.usage.empty.error" else (if (.month // "" | test("^[0-9]{4}-[0-9]{2}$")) then "app.showback.usage.empty.subtitle-month" else "app.showback.usage.empty.subtitle" end) end }'
     - forPath: subTitleParams
-      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
+      expression: '${ {{ $defs }} { month: (if (.month // "" | test("^[0-9]{4}-[0-9]{2}$")) then mms(.month) else mlabel(.month) end) } }'
   resourcesRefs:
     items: []
 {{- if eq $mode "platform" }}
@@ -487,11 +496,11 @@ spec:
   widgetDataTemplate:
     - forPath: title
       expression: '${ {{ $defs }} "No priced rows for " + mlabel(.month) }'
-    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    # the -month keys take the month as milliseconds (the 15th, 12:00 UTC) and format it in the message; the English text above is the fallback, so a frontend without them shows a readable month, never the number.
     - forPath: titleKey
-      expression: '${ "app.showback.usage.no-priced-rows.title" }'
+      expression: '${ if (.month // "" | test("^[0-9]{4}-[0-9]{2}$")) then "app.showback.usage.no-priced-rows.title-month" else "app.showback.usage.no-priced-rows.title" end }'
     - forPath: titleParams
-      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
+      expression: '${ {{ $defs }} { month: (if (.month // "" | test("^[0-9]{4}-[0-9]{2}$")) then mms(.month) else mlabel(.month) end) } }'
   resourcesRefs:
     items: []
 {{- end }}
