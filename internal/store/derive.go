@@ -198,7 +198,8 @@ WHERE source = 'ledger' AND quantity > 0
 			return res, fmt.Errorf("zeroing stale ledger windows: %w", err)
 		}
 	}
-	if err := s.Rerate(ctx, from, to); err != nil {
+	// The cut range, not the one asked for: the hours Derive recalculated are the hours that are rerated.
+	if err := s.Rerate(ctx, lo, hi); err != nil {
 		return res, err
 	}
 	return res, nil

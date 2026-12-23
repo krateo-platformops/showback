@@ -183,3 +183,64 @@ func TestRemeter_KeepsAnHourOfSeveralIntervals(t *testing.T) {
 		t.Errorf("after a remeter: %s", got)
 	}
 }
+
+// Remeter cuts the range to whole hours and derives AND rates exactly those hours: a range that starts or ends inside an hour with a change
+// must leave that hour right in quantity and in amount. (The lifecycle price is irrelevant here; storage is priced at 2 per gib-hour.)
+func TestRemeter_RangeEdgesInsideTheChangedHour(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		from, to time.Time
+	}{
+		{"from inside the hour", d0.Add(30 * time.Minute), d0.Add(3 * time.Hour)},
+		{"to exactly at the change plus an hour", d0, d0.Add(time.Hour + 30*time.Minute)},
+		{"to at the hour", d0, d0.Add(2 * time.Hour)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st := deriveStore(t, "edge")
+			ctx := context.Background()
+			if err := st.UpsertPrices(ctx, []PriceEntry{{PriceListID: "p", Blueprint: "web-app", Metric: "storage.gib", Class: "ssd", Unit: "gib-hour", UnitPrice: 2, Currency: "USD", ValidFrom: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}}); err != nil {
+				t.Fatal(err)
+			}
+			insertRev(t, st,
+				managed("disk", "c1", "storage.gib", 10, "ssd", d0, d0, nil),
+				managed("disk", "c1", "storage.gib", 20, "ssd", d0, d0.Add(30*time.Minute), nil),
+			)
+			okHeartbeat(t, st, FeedExternal, "acme", d0.Add(6*time.Hour))
+			// What the earlier version left for the changed hour: one interval's share, rated.
+			wrong := UsageRecord{Source: "ledger", Org: DefaultOrg, Tenant: "acme", Blueprint: "web-app", ResourceID: "disk", Metric: "storage.gib", Unit: "gib-hour",
+				CompositionID: "c1", Class: "ssd", Quantity: 5, WindowStart: d0, WindowEnd: d0.Add(time.Hour)}
+			if err := wrong.Validate(); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.InsertUsage(ctx, []UsageRecord{wrong}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.Remeter(ctx, c.from, c.to); err != nil {
+				t.Fatal(err)
+			}
+			q := scalar(t, st, fmt.Sprintf("SELECT toString(quantity) FROM %s.usage_records FINAL WHERE resource_id = 'disk' AND window_start = toDateTime64('%s', 3, 'UTC')", st.db, d0.Format(chTime)))
+			cost := scalar(t, st, fmt.Sprintf("SELECT toString(cost) FROM %s.showback_records FINAL WHERE resource_id = 'disk' AND window_start = toDateTime64('%s', 3, 'UTC') AND rated = 1", st.db, d0.Format(chTime)))
+			if q != "15" || cost != "30" {
+				t.Errorf("changed hour after %s: quantity %s (want 15), amount %s (want 30)", c.name, q, cost)
+			}
+		})
+	}
+}
+
+// A managed resource cannot take the name of a lifecycle metric: its rows would be added to the composition's hour.
+func TestValidate_ManagedResourceCannotUseALifecycleMetric(t *testing.T) {
+	for _, m := range []string{MetricCompositionAct, MetricCompositionNew} {
+		r := managed("disk", "c1", m, 1, "ssd", d0, d0, nil)
+		if err := r.Validate(); err == nil {
+			t.Errorf("metric %s was accepted for a managed resource", m)
+		}
+	}
+	ok := managed("disk", "c1", "storage.gib", 1, "ssd", d0, d0, nil)
+	if err := ok.Validate(); err != nil {
+		t.Errorf("an ordinary metric is refused: %v", err)
+	}
+	c := ResourceRevision{Tenant: "acme", ResourceID: "c1", Type: TypeComposition, Blueprint: "web-app", StartedAt: d0, RevisionStart: d0}
+	if err := c.Validate(); err != nil {
+		t.Errorf("a composition is refused: %v", err)
+	}
+}
