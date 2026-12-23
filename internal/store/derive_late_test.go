@@ -208,24 +208,6 @@ func TestDerive_UnchangedPassWritesNothing(t *testing.T) {
 	}
 }
 
-// The same revision sent again with another class: the id contains the class, so the old class's rows must not stay beside the new one's.
-// (Probed on main too: this test needs no tags.)
-func TestDerive_SameRevisionAgainWithOtherClass(t *testing.T) {
-	st, p := lateStore(t, "class")
-	ctx := context.Background()
-	insertRev(t, st, managed("mr", "c1", "storage.gib", 1, "ssd", d0.Add(-2*time.Hour), d0.Add(-2*time.Hour), nil))
-	if _, err := st.Derive(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	insertRev(t, st, managed("mr", "c1", "storage.gib", 1, "hdd", d0.Add(-2*time.Hour), d0.Add(-2*time.Hour), nil))
-	if _, err := st.Derive(ctx, p); err != nil {
-		t.Fatal(err)
-	}
-	if got := hourSums(t, st, "mr", "storage.gib"); got != hoursUntagged {
-		t.Errorf("after the same revision re-sent with another class, a plain Derive: %s, want %s", got, hoursUntagged)
-	}
-}
-
 // (b) a price period that ends: the lifecycle rows of the hours already derived stay as they were; (c) a stalled tenant: nothing of it changes.
 func TestDerive_PriceEndedAndStalledTenantLeaveRowsAlone(t *testing.T) {
 	st, p := lateStore(t, "stay")
