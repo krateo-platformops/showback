@@ -34,6 +34,12 @@ const derivedColumns = "record_id, org, tenant, blueprint, resource_id, metric, 
 //   - composition.active: the same for a composition at level 1;
 //   - composition.created: quantity 1 in the hour the composition started.
 //
+// The row is the unit of record_id, which holds no level and no blueprint_version: one row per record_id, however many ledger intervals
+// the hour has. Its quantity is the SUM over the intervals (a disk that grows from 10 to 20 GiB at 10:30 is 15 for the hour; a composition
+// that changes version at 10:30 is 1.0, not 0.5), and the columns outside the id (blueprint_version, unit) come from the latest interval
+// of the hour (argMax by its start). Without this the hour had several candidates with one id, a ReplacingMergeTree kept one of them,
+// and each pass wrote the hour again because the stored value never matched both.
+//
 // The two lifecycle metrics exist only where a price period covers them (a price for the blueprint or for "*", read from price_periods at
 // the time of the pass): no price row, no fee, and no tariff-gap row either. record_id is the id UsageRecord computes for the row (source ledger), so a row has the same id whoever writes it.
 func (s *Store) deriveCandidates(lo, hi time.Time, grace time.Duration) string {
@@ -41,15 +47,20 @@ func (s *Store) deriveCandidates(lo, hi time.Time, grace time.Duration) string {
 	loU, hiU := lo.UTC().Unix(), hi.UTC().Unix()
 	return fmt.Sprintf(`
 SELECT
+  record_id, org, tenant, blueprint, resource_id, metric, q_sum AS quantity, unit_last AS unit, window_start, window_end,
+  mapFilter((k, v) -> v != '', map('composition_id', composition_id, 'blueprint_version', version_last, 'class', class)) AS tags,
+  'ledger' AS source, composition_id, version_last AS blueprint_version, class
+FROM
+(
+SELECT
   substring(lower(hex(SHA256(concat('ledger', char(0), org, char(0), tenant, char(0), blueprint, char(0), resource_id, char(0), metric, char(0),
     formatDateTime(window_start, '%%Y-%%m-%%dT%%H:%%i:%%SZ', 'UTC'), char(0),
     if(composition_id != '' OR class != '', concat(composition_id, char(0), class, char(0)), ''))))), 1, 32) AS record_id,
-  org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end,
-  mapFilter((k, v) -> v != '', map('composition_id', composition_id, 'blueprint_version', blueprint_version, 'class', class)) AS tags,
-  'ledger' AS source, composition_id, blueprint_version, class
+  org, tenant, blueprint, resource_id, metric, sum(quantity) AS q_sum, argMax(unit, s_u) AS unit_last, window_start, window_end,
+  composition_id, argMax(blueprint_version, s_u) AS version_last, class
 FROM
 (
-  SELECT org, tenant, blueprint, resource_id, metric, unit, composition_id, blueprint_version, class,
+  SELECT org, tenant, blueprint, resource_id, metric, unit, composition_id, blueprint_version, class, s_u,
          toDateTime64(wsu, 3, 'UTC') AS window_start, toDateTime64(wsu + 3600, 3, 'UTC') AS window_end,
          if(kind = 'created', 1., level * (least(e_u, toFloat64(wsu) + 3600) - greatest(s_u, toFloat64(wsu))) / 3600) AS quantity
   FROM
@@ -110,6 +121,8 @@ FROM
     AND (metric NOT IN ('composition.active', 'composition.created')
          OR arrayExists(p -> p.1 <= toDateTime(wsu) AND toDateTime(wsu) <= p.2, own)
          OR arrayExists(p -> p.1 <= toDateTime(wsu) AND toDateTime(wsu) <= p.2, any_bp))
+)
+GROUP BY org, tenant, blueprint, resource_id, metric, window_start, window_end, composition_id, class
 )`, inf, s.db, loU, hiU, int64(grace.Seconds()))
 }
 
