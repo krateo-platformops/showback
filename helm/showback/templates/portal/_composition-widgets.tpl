@@ -113,11 +113,11 @@ spec:
       expression: '${ { name: .name } }'
     - forPath: subtitle
       expression: '${ {{ $defs }} (if .blueprint != "" then "Blueprint " + .blueprint + ". " else "" end) + "Cost for " + mlabel(.month) + ": " + (.total | fix2) + " USD." }'
-    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    # the -month keys take the month as milliseconds (the 15th, 12:00 UTC) and format it in the message; the English text above is the fallback, so a frontend without them shows a readable month, never the number.
     - forPath: subtitleKey
-      expression: '${ if .blueprint != "" then "app.showback.tenant.detail.subtitle-blueprint" else "app.showback.tenant.detail.subtitle" end }'
+      expression: '${ if .blueprint != "" then "app.showback.tenant.detail.subtitle-blueprint-month" else "app.showback.tenant.detail.subtitle-month" end }'
     - forPath: subtitleParams
-      expression: '${ {{ $defs }} { month: mlabel(.month), total: ((.total * 100 | round) / 100), blueprint: .blueprint } }'
+      expression: '${ {{ $defs }} { month: mms(.month), total: ((.total * 100 | round) / 100), blueprint: .blueprint } }'
   resourcesRefs:
     items: []
 ---
@@ -267,10 +267,10 @@ spec:
     - forPath: title
       expression: '${ {{ $defs }} if .month == (now | strftime("%Y-%m")) then "Month to date" else "Total for " + mlabel(.month) end }'
     - forPath: titleKey
-      expression: '${ if .month == (now | strftime("%Y-%m")) then "app.showback.tenant.month-to-date" else "app.showback.tenant.total-for" end }'
-    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+      expression: '${ if .month == (now | strftime("%Y-%m")) then "app.showback.tenant.month-to-date" else "app.showback.tenant.total-for-month" end }'
+    # the -month keys take the month as milliseconds (the 15th, 12:00 UTC) and format it in the message; the English text above is the fallback, so a frontend without them shows a readable month, never the number.
     - forPath: titleParams
-      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
+      expression: '${ {{ $defs }} { month: mms(.month) } }'
     - forPath: value
       expression: '${ {{ $defs }} (.total // 0) | fix2 }'
   resourcesRefs:
@@ -450,11 +450,11 @@ spec:
     - forPath: subTitle
       expression: >-
         ${ {{ $defs }} if (.error // "") != "" then "The costs could not be read right now. Try again in a few minutes." else "Nothing has been recorded for " + mlabel(.month) + ". Costs appear here within about an hour of the first metered activity." end }
-    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    # the -month keys take the month as milliseconds (the 15th, 12:00 UTC) and format it in the message; the English text above is the fallback, so a frontend without them shows a readable month, never the number.
     - forPath: subTitleKey
-      expression: '${ if (.error // "") != "" then "app.showback.tenant.empty.error" else "app.showback.tenant.empty.subtitle" end }'
+      expression: '${ if (.error // "") != "" then "app.showback.tenant.empty.error" else "app.showback.tenant.empty.subtitle-month" end }'
     - forPath: subTitleParams
-      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
+      expression: '${ {{ $defs }} { month: mms(.month) } }'
   resourcesRefs:
     items: []
 ---

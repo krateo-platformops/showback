@@ -451,11 +451,11 @@ spec:
     - forPath: subTitle
       expression: >-
         ${ {{ $defs }} if (.error // "") != "" then "The usage could not be read right now. Try again in a few minutes." else "Usage appears here within about five minutes of the first metered activity. Nothing has been recorded for " + mlabel(.month) + "." end }
-    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    # the -month keys take the month as milliseconds (the 15th, 12:00 UTC) and format it in the message; the English text above is the fallback, so a frontend without them shows a readable month, never the number.
     - forPath: subTitleKey
-      expression: '${ if (.error // "") != "" then "app.showback.usage.empty.error" else "app.showback.usage.empty.subtitle" end }'
+      expression: '${ if (.error // "") != "" then "app.showback.usage.empty.error" else (if (.month // "" | test("^[0-9]{4}-[0-9]{2}$")) then "app.showback.usage.empty.subtitle-month" else "app.showback.usage.empty.subtitle" end) end }'
     - forPath: subTitleParams
-      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
+      expression: '${ {{ $defs }} { month: (if (.month // "" | test("^[0-9]{4}-[0-9]{2}$")) then mms(.month) else mlabel(.month) end) } }'
   resourcesRefs:
     items: []
 {{- if eq $mode "platform" }}
@@ -495,11 +495,11 @@ spec:
   widgetDataTemplate:
     - forPath: title
       expression: '${ {{ $defs }} "No priced rows for " + mlabel(.month) }'
-    # month param: the English month name until the portal's month token ({month:YYYY-MM}) is in the pinned frontend; then only this expression changes.
+    # the -month keys take the month as milliseconds (the 15th, 12:00 UTC) and format it in the message; the English text above is the fallback, so a frontend without them shows a readable month, never the number.
     - forPath: titleKey
-      expression: '${ "app.showback.usage.no-priced-rows.title" }'
+      expression: '${ if (.month // "" | test("^[0-9]{4}-[0-9]{2}$")) then "app.showback.usage.no-priced-rows.title-month" else "app.showback.usage.no-priced-rows.title" end }'
     - forPath: titleParams
-      expression: '${ {{ $defs }} { month: mlabel(.month) } }'
+      expression: '${ {{ $defs }} { month: (if (.month // "" | test("^[0-9]{4}-[0-9]{2}$")) then mms(.month) else mlabel(.month) end) } }'
   resourcesRefs:
     items: []
 {{- end }}

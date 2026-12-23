@@ -236,6 +236,7 @@ wd, _ = resolve(tw, "costs-total", out)
 check(wd["value"] == "23.50" and wd["title"] == "Month to date" and wd["suffix"] == "USD", "tile: month to date total")
 wd, _ = resolve(tw, "costs-total", {**out, "month": "2026-01"})
 check(wd["title"] == "Total for January 2026", f"tile: another month is named ({wd['title']})")
+check(wd["titleKey"] == "app.showback.tenant.total-for-month" and wd["titleParams"]["month"] == 1768478400000 and "1768478400000" not in wd["title"], "tile: the month key takes ms of the 15th 12:00 UTC; the fallback title reads the month name, never the number")
 wd, _ = resolve(tw, "costs-ai", out)
 check(wd["value"] == "2.50" and wd["suffix"] == "USD of 5.00 USD" and wd["suffixParams"]["allowance"] == 5, f"AI credit: used of the allowance ({wd['value']} {wd['suffix']})")
 wd, _ = resolve(tw, "costs-ai-progress", out)
@@ -309,6 +310,7 @@ check(dout["name"] == "shop" and dout["blueprint"] == "web-app" and dout["state"
 check(jqf(cmp_f, {**DETAIL, "composition": "nope"})["state"] == "unknown", "an unknown composition id is 'unknown', not another's data")
 wd, _ = resolve(tw, "costs-detail-header", dout)
 check(wd["title"] == "shop" and "Blueprint web-app" in wd["subtitle"] and "20.00 USD" in wd["subtitle"], f"detail header: {wd['title']} / {wd['subtitle']}")
+check(wd["subtitleKey"] == "app.showback.tenant.detail.subtitle-blueprint-month" and isinstance(wd["subtitleParams"]["month"], int) and "December 2026" in wd["subtitle"] and "1768" not in wd["subtitle"], f"detail header: month key in ms, readable fallback ({wd['subtitle']})")
 wd, _ = resolve(tw, "costs-items", dout)
 ir = [cells(x) for x in wd["dataSource"]]
 check([c["metric"]["stringValue"] for c in ir] == ["storage.gib", "bucket.count", "compute.cpu"] and ir[0]["unitPrice"]["stringValue"] == "0.5 USD" and ir[0]["cost"]["decimalValue"] == "20.00" and ir[0]["class"]["stringValue"] == "ssd", "items: metric, class, quantity, unit price, cost")
@@ -320,6 +322,7 @@ check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] 
 check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-items")["spec"]["widgetData"]["columns"]) == sorted(ir[0]), "items: every column has its cell")
 wd, _ = resolve(tw, "costs-empty", nodata)
 check(wd["title"] == "No costs recorded yet" and wd["subTitle"].startswith("Nothing has been recorded for "), "empty state names the month")
+check(wd["subTitleKey"] == "app.showback.tenant.empty.subtitle-month" and isinstance(wd["subTitleParams"]["month"], int), "empty state: the month key takes the month in ms, the fallback text names it")
 wd, _ = resolve(tw, "costs-empty", {**nodata, "error": "boom"})
 check(wd["subTitle"].startswith("The costs could not be read"), "an error is not shown as 'no costs'")
 check("can't be read" in wd["title"] and wd["title"] != "No costs recorded yet" and wd["titleKey"] == "app.showback.tenant.error.title" and wd["status"] == "warning" and wd["subTitleKey"] == "app.showback.tenant.empty.error", f"an error has its own heading, status and key, never the empty state's heading ({wd['title']})")
@@ -470,7 +473,7 @@ auo = jqf(AUF, AU)
 check(auo["tenants"] == ["acme", "globex"] and [m["tenant"] for m in auo["metrics"]] == ["acme", "globex"] and auo["compositions"] == [], "admin utilization: every tenant offered, every tenant's rows, no compositions until a tenant is picked")
 auo2 = jqf(AUF, {**AU, "tenant": "acme"})
 
-# A failed read is told, never drawn as an empty table: the root shows the notice, and the tab whose read failed shows the notice INSTEAD of its table.
+# A failed read is told, never drawn as an empty table: the tab whose read failed shows the notice INSTEAD of its table.
 def ids(name, data):
     wd, _ = resolve(admin, name, data)
     return [i["resourceRefId"] for i in wd["items"]]
@@ -479,7 +482,7 @@ check(ids("page-showback-admin", okd) == ["header", "filters", "tabs"] and ids("
 for err, tab, want in (("overviewError", "tenants", ["errors"]), ("feedsError", "tenants", ["errors"]), ("unattributedError", "tenants", ["errors"]), ("pricelistsError", "prices", ["errors"]), ("metersError", "meters", ["errors"]),
                        ("chargesError", "charges", ["errors"]), ("namespacesError", "charges", ["errors"])):
     bad = jqf(af, {**ADMIN, err: "boom"})
-    check(ids("page-showback-admin", bad) == ["header", "filters", "errors", "tabs"] and ids(f"sba-tab-{tab}", bad) == want, f"{err}: the notice at the top and in the {tab} tab, instead of the table")
+    check(ids("page-showback-admin", bad) == ["header", "filters", "tabs"] and ids(f"sba-tab-{tab}", bad) == want, f"{err}: the notice only in the {tab} tab, instead of the table, and not at the top as well")
     others = [t for t in ("tenants", "prices", "meters") if t != tab]
     check(all(ids(f"sba-tab-{t}", bad) == ["table"] for t in others), f"{err}: the other tabs keep their tables")
 check(ids("sba-tab-utilization", auo) == ["filters", "tenants", "heading", "compositions"] and ids("sba-tab-utilization", jqf(AUF, {**AU, "utilizationError": "boom"})) == ["filters", "errors"], "utilization tab: a failed read shows the notice, not two empty tables")

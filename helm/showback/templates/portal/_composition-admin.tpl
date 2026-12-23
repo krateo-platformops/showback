@@ -181,24 +181,18 @@ metadata:
     krateo.io/verbose: "true"
 spec:
   keyExtras: {{ $keR }}
-  apiRef:
-    name: showback-composition-platform
-    namespace: {{ $ns }}
   widgetData:
-    allowedResources: [pageheaders, flexes, tabs, alerts]
+    allowedResources: [pageheaders, flexes, tabs]
     vertical: true
     gap: middle
-    items: []
-  widgetDataTemplate:
-    # A failed read is told at the top, whichever tab it is in.
-    - forPath: items
-      expression: >-
-        ${ [ { resourceRefId: "header" }, { resourceRefId: "filters" } ] + (if ((.errors // []) | length) > 0 then [ { resourceRefId: "errors" } ] else [] end) + [ { resourceRefId: "tabs" } ] }
+    items:
+      - resourceRefId: header
+      - resourceRefId: filters
+      - resourceRefId: tabs
   resourcesRefs:
     items:
       - {id: header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: sba-header, namespace: {{ $ns }}}
       - {id: filters, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-filters, namespace: {{ $ns }}}
-      - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: sba-error-notice, namespace: {{ $ns }}}
       - {id: tabs, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tabs, verb: GET, name: sba-tabs, namespace: {{ $ns }}}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1

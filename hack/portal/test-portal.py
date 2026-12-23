@@ -197,6 +197,7 @@ e_ = erp["showback-empty"]
 check(e_["title"] != "No usage recorded yet" and "can't be read" in e_["title"] and e_["titleKey"] == "app.showback.usage.error.title" and e_["status"] == "warning" and e_["subTitleKey"] == "app.showback.usage.empty.error" and "No usage recorded" not in json.dumps(e_), f"platform: a failed read is its own state, not 'no usage' and not 'no price list': {e_['title']}")
 noprice = page(plat, ra_out(items=[], prices=[]), "no price list", shell + ["no-price", "no-priced-rows"])
 check(noprice["showback-no-price"]["title"] == "No price list is loaded yet" and noprice["showback-no-priced-rows"]["title"].startswith("No priced rows for "), "no-price state: the alert and the result")
+check(noprice["showback-no-priced-rows"]["titleKey"] == "app.showback.usage.no-priced-rows.title-month" and isinstance(noprice["showback-no-priced-rows"]["titleParams"]["month"], int) and empty["showback-empty"]["subTitleKey"] == "app.showback.usage.empty.subtitle-month" and isinstance(empty["showback-empty"]["subTitleParams"]["month"], int), "usage month sentences: -month keys take the month in ms, the fallback names it")
 
 tby = {d["metadata"]["name"]: d for d in ten}
 check(tby["showback-usage"]["spec"]["apiRef"] == {"name": "showback-tenant", "namespace": "acme"}, "tenant widgets are bound to showback-tenant in the tenant namespace")
