@@ -244,3 +244,38 @@ func TestValidate_ManagedResourceCannotUseALifecycleMetric(t *testing.T) {
 		t.Errorf("a composition is refused: %v", err)
 	}
 }
+
+// A price of a past period is corrected, then a remeter starts INSIDE the changed hour: the hour at the start edge must get the new price.
+// Remeter rates the whole hours it re-derived, so the 10:00 hour is rated although the range starts at 10:30.
+func TestRemeter_PriceCorrectionReachesTheStartEdgeHour(t *testing.T) {
+	st := deriveStore(t, "edgeprice")
+	ctx := context.Background()
+	first := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	price := func(p float64, from time.Time) {
+		if err := st.UpsertPrices(ctx, []PriceEntry{{PriceListID: "p", Blueprint: "web-app", Metric: "storage.gib", Class: "ssd", Unit: "gib-hour", UnitPrice: p, Currency: "USD", ValidFrom: from}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	price(2, first)
+	insertRev(t, st,
+		managed("disk", "c1", "storage.gib", 10, "ssd", d0, d0, nil),
+		managed("disk", "c1", "storage.gib", 20, "ssd", d0, d0.Add(30*time.Minute), nil),
+	)
+	okHeartbeat(t, st, FeedExternal, "acme", d0.Add(6*time.Hour))
+	if _, err := st.Derive(ctx, hp); err != nil {
+		t.Fatal(err)
+	}
+	cost := func() string {
+		return scalar(t, st, fmt.Sprintf("SELECT toString(cost) FROM %s.showback_records FINAL WHERE resource_id = 'disk' AND window_start = toDateTime64('%s', 3, 'UTC') AND rated = 1", st.db, d0.Format(chTime)))
+	}
+	if got := cost(); got != "30" {
+		t.Fatalf("setup: 15 gib-hours at 2: %s", got)
+	}
+	price(3, first.AddDate(0, 11, 0)) // the corrected price covers 1 December, the day of the usage
+	if _, err := st.Remeter(ctx, d0.Add(30*time.Minute), d0.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := cost(); got != "45" {
+		t.Errorf("the 10:00 hour after the price correction and a remeter from 10:30: %s (want 45 = 15 x 3)", got)
+	}
+}

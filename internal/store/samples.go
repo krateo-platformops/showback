@@ -164,16 +164,53 @@ func (s *Store) RollupSamples(ctx context.Context, now time.Time) (int, error) {
 	if !start.Before(end) {
 		return 0, nil
 	}
+	// A metric posted in two units within one hour is never added together: only the minutes in the LATEST unit of the hour are rolled
+	// (total, peak and minutes count those alone, so the missing minutes show in `minutes`). No conversion (the units are not all known) and
+	// no refusal at ingest (one odd sample must not stall a feed); the change is logged, once per hour and metric.
+	lo, hi := start.Format(sumTime), end.Format(sumTime)
+	if err := s.warnUnitChanges(ctx, lo, hi); err != nil {
+		return 0, err
+	}
 	err := s.conn.Exec(ctx, fmt.Sprintf(
 		`INSERT INTO %[1]s.usage_samples_1h (feed, tenant, composition_id, metric, unit, hour, minutes, total, peak, latest, latest_at)
-		 SELECT feed, tenant, composition_id, metric, unit, toStartOfHour(minute) AS h, toUInt32(count()), sum(quantity), max(quantity),
-		        argMax(quantity, minute), max(minute)
-		   FROM %[1]s.usage_samples_1m FINAL
-		  WHERE minute >= toDateTime(?, 'UTC') AND minute < toDateTime(?, 'UTC')
-		  GROUP BY feed, tenant, composition_id, metric, unit, h`, s.db),
-		start.Format(sumTime), end.Format(sumTime))
+		 SELECT feed, tenant, composition_id, metric, any(unit), h, toUInt32(count()), sum(quantity), max(quantity), argMax(quantity, minute), max(minute)
+		   FROM
+		   (
+		     SELECT feed, tenant, composition_id, metric, unit, minute, quantity, toStartOfHour(minute) AS h,
+		            argMax(unit, minute) OVER (PARTITION BY feed, tenant, composition_id, metric, toStartOfHour(minute)) AS latest_unit
+		       FROM %[1]s.usage_samples_1m FINAL
+		      WHERE minute >= toDateTime(?, 'UTC') AND minute < toDateTime(?, 'UTC')
+		   )
+		  WHERE unit = latest_unit
+		  GROUP BY feed, tenant, composition_id, metric, h`, s.db), lo, hi)
 	if err != nil {
 		return 0, err
 	}
 	return int(end.Sub(start) / time.Hour), nil
+}
+
+// warnUnitChanges logs each (hour, metric) of [lo, hi) whose minutes carry more than one unit, once per process.
+func (s *Store) warnUnitChanges(ctx context.Context, lo, hi string) error {
+	rows, err := s.conn.Query(ctx, fmt.Sprintf(
+		`SELECT feed, tenant, composition_id, metric, toStartOfHour(minute) AS h, arraySort(groupUniqArray(unit)) AS units
+		   FROM %s.usage_samples_1m FINAL WHERE minute >= toDateTime(?, 'UTC') AND minute < toDateTime(?, 'UTC')
+		  GROUP BY feed, tenant, composition_id, metric, h HAVING uniqExact(unit) > 1`, s.db), lo, hi)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var feed, tenant, comp, metric string
+		var h time.Time
+		var units []string
+		if err := rows.Scan(&feed, &tenant, &comp, &metric, &h, &units); err != nil {
+			return err
+		}
+		key := feed + "|" + tenant + "|" + metric + "|" + h.UTC().Format(time.RFC3339)
+		if _, seen := s.unitWarned.LoadOrStore(key, struct{}{}); !seen {
+			s.log.Warn("a metric changed its unit within an hour: only the minutes in the latest unit are rolled up", "feed", feed, "tenant", tenant,
+				"metric", metric, "hour", h.UTC().Format(time.RFC3339), "units", units)
+		}
+	}
+	return rows.Err()
 }
