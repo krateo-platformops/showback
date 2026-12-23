@@ -154,6 +154,22 @@ WHERE x.record_id = '' OR abs(x.stored - c.quantity) > 1e-9`, s.db, derivedColum
 	if err := s.conn.Exec(ctx, insert); err != nil {
 		return DeriveResult{}, fmt.Errorf("deriving ledger windows: %w", err)
 	}
+	// A revision sent again under another class has another record_id (the class is part of the id) for the same resource and hour. Where this
+	// pass has a candidate for that resource, metric, composition and hour under a DIFFERENT id, a stored row whose own id is no candidate is
+	// superseded: it is set to 0 (usage rows cannot be deleted). A real class change inside the hour keeps both ids, because both are
+	// candidates. Only hours with candidates are touched, so a tenant whose feed has not reached the hour, or a lifecycle hour that lost
+	// its price, keeps its rows.
+	supersede := fmt.Sprintf(`INSERT INTO %[1]s.usage_records (%[2]s)
+SELECT record_id, org, tenant, blueprint, resource_id, metric, 0, unit, window_start, window_end, tags, source, composition_id, blueprint_version, class
+FROM %[1]s.usage_records FINAL
+WHERE source = 'ledger' AND quantity > 0
+  AND window_start >= toDateTime64('%[4]s', 3, 'UTC') AND window_start < toDateTime64('%[5]s', 3, 'UTC')
+  AND record_id NOT IN (SELECT record_id FROM (%[3]s))
+  AND (org, tenant, blueprint, resource_id, composition_id, metric, window_start) IN
+      (SELECT org, tenant, blueprint, resource_id, composition_id, metric, window_start FROM (%[3]s))`, s.db, derivedColumns, cand, lo.Format(chTime), hi.Format(chTime))
+	if err := s.conn.Exec(ctx, supersede); err != nil {
+		return DeriveResult{}, fmt.Errorf("superseding ledger rows of an earlier class: %w", err)
+	}
 	if err := s.conn.QueryRow(ctx, count).Scan(&after); err != nil {
 		return DeriveResult{}, err
 	}
