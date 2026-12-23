@@ -300,7 +300,11 @@ func referenceCandidates(t *testing.T, s *Store, lo, hi time.Time, grace time.Du
 	if a < 0 || b < a || c < b {
 		t.Fatalf("deriveCandidates changed shape: update the reference in pricelookup_test.go\n%s", q)
 	}
-	return q[:a] + q[b:c] + fmt.Sprintf(oldDeriveFilter, s.db)
+	d := strings.Index(q, "\nGROUP BY org, tenant")
+	if d < c {
+		t.Fatalf("deriveCandidates changed shape (no per-record aggregation): update the reference in pricelookup_test.go\n%s", q)
+	}
+	return q[:a] + q[b:c] + fmt.Sprintf(oldDeriveFilter, s.db) + q[d:]
 }
 
 // The two lifecycle metrics (composition.active, composition.created) are derived only where a price period covers them. The windows
