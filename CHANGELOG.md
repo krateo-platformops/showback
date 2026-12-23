@@ -5,7 +5,7 @@
 ### Fixed (hourly samples lost minutes when a metric changed its unit inside an hour)
 
 - **Before you upgrade:** nothing.
-- **What.** The hourly roll-up grouped by `unit`, but the table's key has none: a metric posted in two units within one hour wrote two rows with one key and one of them (with its minutes) was lost (measured: 3 minutes in, 1 minute stored). The roll-up now groups without the unit and keeps the unit of the latest minute. Hours already rolled are rewritten by the next roll for the last two hours only; older hours keep what they have.
+- **What.** The hourly roll-up grouped by `unit`, but the table's key has none: a metric posted in two units within one hour wrote two rows with one key and one of them (with its minutes) was lost. Units are never added together: the roll-up now takes, per feed, tenant, composition, metric and hour, only the minutes in the LATEST unit of that hour; total, peak and `minutes` count those alone, so the missing minutes stay visible. There is no conversion and no refusal at ingest. The change is logged as a warning (metric, hour, both units), once per hour and metric and process. Hours already rolled are rewritten by the next roll for the last two hours only.
 
 ### Added (every text of the portal pages is translatable)
 
