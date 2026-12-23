@@ -21,6 +21,9 @@ Do NOT run the statement first and roll back afterwards: every start of 0.15.x d
 after the statement, a deleted 0.15.x pod came back in about 3 s and the dictionary was gone. A shorter window remains in the order
 above, from the statement until 0.13.3 has swapped the view (about 12 s in the measurement); step 3 keeps it short.
 
+After going back or forward, the daily figures (`showback_daily`, `showback_daily_by_tag`) are complete only after their next
+refresh: both are refreshable views (`REFRESH EVERY 5 MINUTE`), so allow up to 5 minutes before reading them.
+
 ## What the statement does and stores
 
 `price_dict.sql` is 0.13.3's own `ddl/004_price_dict.sql` with the database and the user filled in, followed by
