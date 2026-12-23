@@ -166,11 +166,11 @@ func (s *Store) RollupSamples(ctx context.Context, now time.Time) (int, error) {
 	}
 	err := s.conn.Exec(ctx, fmt.Sprintf(
 		`INSERT INTO %[1]s.usage_samples_1h (feed, tenant, composition_id, metric, unit, hour, minutes, total, peak, latest, latest_at)
-		 SELECT feed, tenant, composition_id, metric, unit, toStartOfHour(minute) AS h, toUInt32(count()), sum(quantity), max(quantity),
+		 SELECT feed, tenant, composition_id, metric, argMax(unit, minute) AS unit, toStartOfHour(minute) AS h, toUInt32(count()), sum(quantity), max(quantity),
 		        argMax(quantity, minute), max(minute)
 		   FROM %[1]s.usage_samples_1m FINAL
 		  WHERE minute >= toDateTime(?, 'UTC') AND minute < toDateTime(?, 'UTC')
-		  GROUP BY feed, tenant, composition_id, metric, unit, h`, s.db),
+		  GROUP BY feed, tenant, composition_id, metric, h`, s.db),
 		start.Format(sumTime), end.Format(sumTime))
 	if err != nil {
 		return 0, err

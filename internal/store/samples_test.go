@@ -249,3 +249,24 @@ func TestSamples_RetentionTTL(t *testing.T) {
 		t.Fatal("enabled with 0 days")
 	}
 }
+
+// The hourly table's key has no unit, so the roll-up must not group by it: with two units for one metric in an hour it wrote two rows with one
+// key and one of them (and its minutes) was lost. Now the hour is one row over all its minutes, with the unit of the latest minute.
+func TestSamples_HourlyRollupWithTwoUnitsInOneHour(t *testing.T) {
+	st := sampleStore(t, "rollunits", 30)
+	ctx := context.Background()
+	if err := st.InsertSamples(ctx, []Sample{
+		smp("compute", "acme", "", "compute.mem", "gib", 4, s0),
+		smp("compute", "acme", "", "compute.mem", "gib", 4, s0.Add(time.Minute)),
+		smp("compute", "acme", "", "compute.mem", "mib", 4096, s0.Add(2*time.Minute)),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RollupSamples(ctx, s0.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	got := scalar(t, st, fmt.Sprintf("SELECT concat(toString(count()), ' rows, minutes ', toString(sum(minutes)), ', unit ', any(unit)) FROM %s.usage_samples_1h FINAL", st.db))
+	if got != "1 rows, minutes 3, unit mib" {
+		t.Errorf("two units in one hour: %s", got)
+	}
+}

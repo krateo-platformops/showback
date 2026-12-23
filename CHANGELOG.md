@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed (hourly samples lost minutes when a metric changed its unit inside an hour)
+
+- **Before you upgrade:** nothing.
+- **What.** The hourly roll-up grouped by `unit`, but the table's key has none: a metric posted in two units within one hour wrote two rows with one key and one of them (with its minutes) was lost (measured: 3 minutes in, 1 minute stored). The roll-up now groups without the unit and keeps the unit of the latest minute. Hours already rolled are rewritten by the next roll for the last two hours only; older hours keep what they have.
+
 ### Added (every text of the portal pages is translatable)
 
 - Every text of every widget the chart renders (the Cost showback page for the platform and for a tenant, the tenant Costs page, the admin Showback page and its Add charge form) has its translation key beside it, with the English text kept as the fallback: `titleKey`, `subtitleKey`, `textKey`, `prefixKey`, `placeholderKey`, `suffixKey`, `labelKey`, `descriptionKey`, `subTitleKey`, table `columns[].titleKey`, and in a table cell `stringValueKey` (+ `stringValueParams`) for tags and for the words a cell shows. Keys are `app.showback.<area>.<what>`. A text with a value in it takes parameters (`{allowance}`, `{name}`, `{class}`, a plural `{count, plural, ...}`), written in jq beside the text, so the key and the English sentence always change together. Blueprint names and metric names stay as they are. The Add charge form's field texts moved from the schema's `description` to `fieldHelp` (with `textKey`), and its type values carry `optionLabels`.
