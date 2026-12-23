@@ -198,6 +198,10 @@ check(e_["title"] != "No usage recorded yet" and "can't be read" in e_["title"] 
 noprice = page(plat, ra_out(items=[], prices=[]), "no price list", shell + ["no-price", "no-priced-rows"])
 check(noprice["showback-no-price"]["title"] == "No price list is loaded yet" and noprice["showback-no-priced-rows"]["title"].startswith("No priced rows for "), "no-price state: the alert and the result")
 check(noprice["showback-no-priced-rows"]["titleKey"] == "app.showback.usage.no-priced-rows.title-month" and isinstance(noprice["showback-no-priced-rows"]["titleParams"]["month"], int) and empty["showback-empty"]["subTitleKey"] == "app.showback.usage.empty.subtitle-month" and isinstance(empty["showback-empty"]["subTitleParams"]["month"], int), "usage month sentences: -month keys take the month in ms, the fallback names it")
+for bad_m in ("", "abc", "2026-13"):
+    for lab, dat_, ids_ in (("no usage", ra_out(items=[]), shell + ["empty"]), ("read failed", errs, shell + ["empty"]), ("no price list", ra_out(items=[], prices=[]), shell + ["no-price", "no-priced-rows"])):
+        pg = page(plat, {**dat_, "month": bad_m}, f"{lab}, month {bad_m!r}", ids_)
+        check(all(isinstance(w_.get(k_, {}).get("month", 0), (int, str)) for w_ in pg.values() for k_ in ("titleParams", "subTitleParams")), f"{lab}, month {bad_m!r}: the page renders, the month reads as this month")
 
 tby = {d["metadata"]["name"]: d for d in ten}
 check(tby["showback-usage"]["spec"]["apiRef"] == {"name": "showback-tenant", "namespace": "acme"}, "tenant widgets are bound to showback-tenant in the tenant namespace")

@@ -146,5 +146,13 @@ _, missing = closure(ctl_root)
 index.update(saved)
 check(missing == [(L.GROUP, "alerts", "showback-no-price", "krateo-showback")], "PLANTED CONTROL: a reference to an object nobody renders is reported")
 
+# PLANTED CONTROL on the tenant Costs page: the Role without its alerts rule must be reported, and only the Alert the page uses
+costs_root = next(r for r in roots if r["metadata"]["name"] == "page-costs")
+costs_role = copy.deepcopy(reader_roles(costs_root)[0])
+costs_role["rules"] = [r for r in costs_role["rules"] if "alerts" not in r["resources"]]
+costs_seen, _ = closure(costs_root)
+check([ref[2] for ref in costs_seen if costs_seen[ref] is not None and not allowed(costs_role["rules"], ref)] == ["costs-error-notice"],
+      "PLANTED CONTROL: the tenant Costs Role without its alerts rule is reported, and only costs-error-notice")
+
 print(f"\n{len(fails)} failure(s)")
 sys.exit(1 if fails else 0)

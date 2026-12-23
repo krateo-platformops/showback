@@ -237,6 +237,11 @@ check(wd["value"] == "23.50" and wd["title"] == "Month to date" and wd["suffix"]
 wd, _ = resolve(tw, "costs-total", {**out, "month": "2026-01"})
 check(wd["title"] == "Total for January 2026", f"tile: another month is named ({wd['title']})")
 check(wd["titleKey"] == "app.showback.tenant.total-for-month" and wd["titleParams"]["month"] == 1768478400000 and "1768478400000" not in wd["title"], "tile: the month key takes ms of the 15th 12:00 UTC; the fallback title reads the month name, never the number")
+# a read that failed, ?month=abc, ?month= : no widget breaks on the month (it reads as this month, as the filter does)
+for bad_m in ("", "abc", "2026-13", "2026-1", None, 5):
+    for wname, extra in (("costs-total", {}), ("costs-total", {"error": "boom"}), ("costs-empty", {"error": "boom"}), ("costs-empty", {}), ("costs-detail-header", {"name": "shop", "blueprint": "web-app", "total": 1})):
+        wd, _ = resolve(tw, wname, {**out, **extra, "month": bad_m})
+        check(all(isinstance(wd.get(k2, {}).get("month", 0), (int, float)) for k2 in ("titleParams", "subTitleParams", "subtitleParams")), f"{wname} {extra} with month {bad_m!r}: the month parameter is a number")
 wd, _ = resolve(tw, "costs-ai", out)
 check(wd["value"] == "2.50" and wd["suffix"] == "USD of 5.00 USD" and wd["suffixParams"]["allowance"] == 5, f"AI credit: used of the allowance ({wd['value']} {wd['suffix']})")
 wd, _ = resolve(tw, "costs-ai-progress", out)
@@ -429,11 +434,11 @@ check(jqf(UF, {**UT, "range": "zzz"})["range"] == "1d" and jqf(UF, {**UT, "utili
 check(jqf(UF, {**UT, "utilizationError": "boom"})["error"] == "boom", "a failed read is carried as an error")
 wd, _ = resolve(tw, "costs-utilization", uo)
 ur = [cells(x) for x in wd["dataSource"]]
-check(len(ur) == 1 and [ur[0][k]["stringValue"] for k in ("metric", "unit", "avg", "peak", "latest", "windows")] == ["compute.cpu", "core", "6.2", "12", "9", "15"], "tenant utilization table: metric, unit, average, peak, latest, windows")
+check(len(ur) == 1 and [ur[0][k]["stringValue"] for k in ("metric", "unit", "windows")] == ["compute.cpu", "core", "15"] and [(ur[0][k]["type"], ur[0][k]["decimalValue"]) for k in ("avg", "peak", "latest")] == [("decimal", "6.20"), ("decimal", "12.00"), ("decimal", "9.00")], "tenant utilization table: the measures are decimal cells (the portal formats them in the person's language, as the costs), the rest text")
 check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-utilization")["spec"]["widgetData"]["columns"]) == sorted(ur[0]), "tenant utilization: every column has its cell")
 wd, _ = resolve(tw, "costs-utilization-compositions", uo)
 ucr = [cells(x) for x in wd["dataSource"]]
-check([c["name"]["stringValue"] for c in ucr] == ["shop", "c2"] and ucr[0]["peak"]["stringValue"] == "6", "composition utilization table")
+check([c["name"]["stringValue"] for c in ucr] == ["shop", "c2"] and ucr[0]["peak"]["decimalValue"] == "6.00", "composition utilization table")
 check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-utilization-compositions")["spec"]["widgetData"]["columns"]) == sorted(ucr[0]), "composition utilization: every column has its cell")
 for n in ("costs-range", "costs-heading-utilization", "costs-heading-utilization-compositions"):
     resolve(tw, n, uo)

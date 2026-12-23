@@ -7,11 +7,13 @@ Call: include "showback.costs.widgets" (dict "ns" <namespace> "root" $)
 {{/* The jq definitions the widgets use (a trimmed set of showback.portal.defs: every widget carries its own copy, and the generated policy carries them all). */}}
 {{- define "showback.costs.defs" -}}
 def mname: ["January","February","March","April","May","June","July","August","September","October","November","December"];
-def mlabel($m): mname[($m[5:7] | tonumber) - 1] + " " + $m[0:4];
-def mms($m): (($m + "-01T00:00:00Z" | fromdateiso8601) + 14 * 86400 + 43200) * 1000;
+def mm($m): if ($m | type) == "string" and ($m | test("^[0-9]{4}-(0[1-9]|1[0-2])$")) then $m else (now | strftime("%Y-%m")) end;
+def mlabel($m): mm($m) as $x | mname[($x[5:7] | tonumber) - 1] + " " + $x[0:4];
+def mms($m): ((mm($m) + "-01T00:00:00Z" | fromdateiso8601) + 14 * 86400 + 43200) * 1000;
 def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
 def money: ((. * 10000 | round) / 10000);
 def fix2: (. * 100 | round) as $c | (($c / 100 | floor) | tostring) + "." + (($c % 100) | tostring | if length < 2 then "0" + . else . end);
+def dec(k; v): { valueKey: k, kind: "jsonSchemaType", type: "decimal", decimalValue: ((v // 0) | fix2) };
 {{- end }}
 
 {{- define "showback.costs.plan" -}}
@@ -794,9 +796,9 @@ spec:
         ${ {{ $defs }} [ (.metrics // [])[] | [
              cell("metric"; .metric),
              cell("unit"; .unit),
-             cell("avg"; .avg),
-             cell("peak"; .peak),
-             cell("latest"; .latest),
+             dec("avg"; .avg),
+             dec("peak"; .peak),
+             dec("latest"; .latest),
              cell("windows"; .windows)
            ] ] }
   resourcesRefs:
@@ -848,9 +850,9 @@ spec:
              cell("name"; .name),
              cell("metric"; .metric),
              cell("unit"; .unit),
-             cell("avg"; .avg),
-             cell("peak"; .peak),
-             cell("latest"; .latest),
+             dec("avg"; .avg),
+             dec("peak"; .peak),
+             dec("latest"; .latest),
              cell("windows"; .windows)
            ] ] }
   resourcesRefs:

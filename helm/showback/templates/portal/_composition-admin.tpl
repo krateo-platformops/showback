@@ -754,9 +754,9 @@ spec:
              cell("tenant"; .tenant),
              cell("metric"; .metric),
              cell("unit"; .unit),
-             cell("avg"; .avg),
-             cell("peak"; .peak),
-             cell("latest"; .latest),
+             dec("avg"; .avg),
+             dec("peak"; .peak),
+             dec("latest"; .latest),
              cell("windows"; .windows)
            ] ] }
   resourcesRefs:
@@ -808,9 +808,9 @@ spec:
              cell("composition"; .composition),
              cell("metric"; .metric),
              cell("unit"; .unit),
-             cell("avg"; .avg),
-             cell("peak"; .peak),
-             cell("latest"; .latest),
+             dec("avg"; .avg),
+             dec("peak"; .peak),
+             dec("latest"; .latest),
              cell("windows"; .windows)
            ] ] }
   resourcesRefs:
