@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed (frontend floor 1.8.242)
+
+- **Before you upgrade:** the frontend and frontend-crds floor of the chart (`krateo.io/requires-frontend`, `requires-frontend-crd`) goes from 1.8.236 to **1.8.242**, the first frontend whose translation files carry the texts of the Costs tab (`app.showback.costs.*`, Italian and English, with the translated "Untagged" cell). Below it the tab still works and shows its English texts. The installer refuses a pin below the floor.
+
 ### Fixed (the Costs tab: one number format, no empty Tag column)
 
 - The totals table at the top wrote its cost as text ("46.0859" with a dot in every language) while the table below it is a decimal column that the portal formats in the person's language ("20,0000" in Italian): the totals are now decimal cells too.
