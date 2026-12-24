@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added (`GET /v1/capabilities` announces `resourceTags`)
+
+- **What.** The capabilities document now also says `"resourceTags": true`: this showback stores the `tags` of a ledger revision (`POST /v1/resources`), returns them in `GET /v1/resources?open=true`, and derives the usage rows of the ledger with them. A writer that sends tags on its revisions (the usage collector's child reader with `tagResources`) waits for this entry before it starts.
+- **Before you upgrade:** nothing changes for existing callers; an older showback does not list the entry, and such a writer stays not ready until it is upgraded.
+
 ### Changed
 
 - **Error messages are reworded.**
