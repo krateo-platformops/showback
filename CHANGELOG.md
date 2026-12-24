@@ -7,7 +7,7 @@
 - **Why.** Response times are measured for the platform's services; showback recorded no timing of its calls.
 - **What.** With `otel.endpoint` set (default empty = off), one span per call with the route pattern, method and status code, service name `showback`;
   never a tenant, a query string or a person. `/healthz` and `/readyz` are not traced. New dependencies: the OpenTelemetry SDK and OTLP/HTTP trace exporter.
-- **Fixed in the same change:** on a normal stop (SIGTERM) the process could end before the HTTP drain and the flush of the last spans had finished; it now waits for both.
+- **Fixed in the same change:** requests in flight are finished and spans are sent before the process ends (on a stop it waits for both, at most 10 seconds, below the 30 seconds Kubernetes gives a pod by default).
 - **Before you upgrade:** nothing changes unless `otel.endpoint` is set.
 
 ### Changed (frontend floor 1.8.242)

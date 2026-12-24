@@ -24,8 +24,11 @@ chk "the program started and listens (no ClickHouse)" "grep -q 'showback listeni
 chk "the log says tracing on" "grep -q 'tracing on' $W/log"
 code=$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:18080/v1/showback?from=2026-01-01&tenant=REALPROGRAMTENANT'); chk "/v1/showback answers 503 while the database is away (got $code)" "[ '$code' = 503 ]"
 code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18080/healthz); chk "/healthz answers 200 (got $code)" "[ '$code' = 200 ]"
-kill -TERM "$PID"; for i in $(seq 1 20); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done
-chk "a normal stop (SIGTERM) ends the program" "! kill -0 $PID 2>/dev/null"; PID=""
+stop_and_time() { # sets took (seconds) and rc (exit code); the program must be gone within 25 s
+  local t=$SECONDS; kill -TERM "$PID"; for i in $(seq 1 25); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done
+  took=$((SECONDS - t)); if kill -0 "$PID" 2>/dev/null; then kill -9 "$PID"; rc=137; else wait "$PID"; rc=$?; fi; }
+stop_and_time; PID=""
+chk "a normal stop (SIGTERM) ends the program, with exit code 0 (took ${took}s, rc $rc)" "[ '$rc' = 0 ] && [ '$took' -le 12 ]"
 sleep 3; F=$W/traces.json
 chk "the collector wrote spans (file not empty)" "[ -s $F ]"
 python3 - "$F" <<'P'
@@ -55,4 +58,23 @@ chk "service.name is showback" "[[ '$info' == *service=showback ]]"
 chk "CONTROL: /healthz left no span" "! grep -qi healthz /tmp/real-program-spans"
 chk "CONTROL: the tenant name is nowhere in the file" "! grep -q REALPROGRAMTENANT $F"
 [ "$fails" = 0 ] || { echo "--- the program log ---"; cat "$W/log"; }
+# PLANTED CASE: the collector's address swallows connections (accepts, never answers). The stop must still end within the limit (10 s, below the
+# 30 s a pod gets by default), with exit code 0, and the way out while the start-up is still waiting for the database is the same stop.
+python3 -c "
+import socket, time
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('127.0.0.1', 4320)); s.listen(50)
+c = []
+while True:
+    c.append(s.accept()[0])
+" &
+SINK=$!
+sleep 1
+AUTH_MODE=off OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4320 CLICKHOUSE_ADDR=127.0.0.1:1 PORT=18081 "$W/showback" > "$W/log2" 2>&1 &
+PID=$!
+for i in $(seq 1 30); do grep -q "showback listening" "$W/log2" && break; sleep 1; done
+curl -s -o /dev/null --max-time 5 'http://127.0.0.1:18081/v1/showback?from=2026-01-01'
+stop_and_time; PID=""
+kill "$SINK" 2>/dev/null
+chk "PLANTED: a collector that swallows connections does not hold the stop: ended in ${took}s (limit 10 s), exit code $rc" "[ '$rc' = 0 ] && [ '$took' -le 12 ]"
+[ "$fails" = 0 ] || { echo "--- the second program log ---"; cat "$W/log2"; }
 echo "$fails failure(s)"; exit $fails
