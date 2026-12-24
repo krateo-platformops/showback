@@ -25,7 +25,7 @@ tests:
         template: templates/tenant-view-guard-policy.yaml
       - lengthEqual: {path: spec.variables, count: 4}
         template: templates/tenant-view-guard-policy.yaml
-      - notMatchRegex: {path: 'spec.validations[3].messageExpression', pattern: 'showback-tenant-costs'}
+      - notMatchRegex: {path: 'spec.validations[3].message', pattern: 'showback-tenant-costs'}
         template: templates/tenant-view-guard-policy.yaml
       - lengthEqual: {path: rules, count: 3}
         template: templates/kyverno-rbac.yaml
@@ -264,7 +264,7 @@ tests:
       - matchRegex: {path: 'spec.variables[5].expression', pattern: '\(\.from // ""\) \| tostring\) as \$wf'}
       - matchRegex: {path: 'spec.variables[5].expression', pattern: '"from=" \+ \(\$wf \| @uri\) \+ "&to=" \+ \(\$wt \| @uri\)'}
       - notMatchRegex: {path: 'spec.variables[5].expression', pattern: "/v1/feeds|/v1/credit"}
-      - matchRegex: {path: 'spec.validations[3].messageExpression', pattern: 'showback-tenant-composition and showback-tenant-utilization'}
+      - matchRegex: {path: 'spec.validations[3].message', pattern: 'showback-tenant-composition and showback-tenant-utilization'}
   - it: the guard keeps its other rules with the pages on (showback namespace read-only, literal endpoint name)
     set: *on
     template: templates/tenant-view-guard-policy.yaml
