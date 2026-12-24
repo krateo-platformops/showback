@@ -15,7 +15,7 @@ Y
 sudo docker run -d --name otelp -p 4319:4318 -v "$W/c.yaml:/etc/c.yaml:ro" -v "$W:/out" mirror.gcr.io/otel/opentelemetry-collector-contrib:0.158.0@sha256:c5918f78992ee73b0d6f0e599423ac5ec52dd5d9726733114d6eca53d5a32ed5 --config=/etc/c.yaml >/dev/null || exit 2
 for i in $(seq 1 30); do sudo docker logs otelp 2>&1 | grep -q "Everything is ready" && break; sleep 1; done
 ( cd "$ROOT" && go build -o "$W/showback" . ) || { echo "FAIL build"; exit 1; }
-OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4319 CLICKHOUSE_ADDR=127.0.0.1:1 PORT=18080 "$W/showback" > "$W/log" 2>&1 &
+AUTH_MODE=off OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4319 CLICKHOUSE_ADDR=127.0.0.1:1 PORT=18080 "$W/showback" > "$W/log" 2>&1 &
 PID=$!
 for i in $(seq 1 30); do grep -q "showback listening" "$W/log" && break; sleep 1; done
 fails=0
@@ -53,4 +53,5 @@ chk "its status code is 503" "[[ '$info' == *status=503* ]]"
 chk "service.name is showback" "[[ '$info' == *service=showback ]]"
 chk "CONTROL: /healthz left no span" "! grep -qi healthz /tmp/real-program-spans"
 chk "CONTROL: the tenant name is nowhere in the file" "! grep -q REALPROGRAMTENANT $F"
+[ "$fails" = 0 ] || { echo "--- the program log ---"; cat "$W/log"; }
 echo "$fails failure(s)"; exit $fails
