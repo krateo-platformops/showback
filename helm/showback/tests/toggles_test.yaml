@@ -139,6 +139,17 @@ tests:
           path: 'spec.variables[?(@.name=="path")].expression'
           pattern: '^''[$][{] def nxt.*[$]in[.]month.*tenant='' [+] variables[.]tenant [+] ''" [+] "&granularity=.*&tagValue=.* [}]''$'
         template: templates/tenant-view-guard-policy.yaml
+  - it: the guard's refusals are fixed sentences, none carries the tenant's name
+    set: {tenantView.enabled: true}
+    capabilities: *kyverno
+    template: templates/tenant-view-guard-policy.yaml
+    asserts:
+      - notExists: {path: 'spec.validations[0].messageExpression'}
+      - notExists: {path: 'spec.validations[1].messageExpression'}
+      - notExists: {path: 'spec.validations[2].messageExpression'}
+      - notExists: {path: 'spec.validations[3].messageExpression'}
+      - notExists: {path: 'spec.validations[4].messageExpression'}
+      - matchRegex: {path: 'spec.validations[3].message', pattern: 'pinned to the tenant of that namespace[.]'}
   - it: uses the configured namespace everywhere and can leave it uncreated
     set: {tenantView.enabled: true, tenantView.namespace: costs, tenantView.createNamespace: false}
     capabilities: *kyverno

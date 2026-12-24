@@ -87,13 +87,13 @@ spec:
         || (object.metadata.name == "showback-tenant-utilization"
             && variables.stages.all(s, s.?path.orValue("") in variables.utilizationPaths))
 {{- end }}
-      messageExpression: >-
+      message: >-
 {{- if include "showback.costs.on" . }}
-        "In a tenant namespace only the RESTActions showback-tenant, showback-tenant-costs, showback-tenant-composition and showback-tenant-utilization may use the "
-        + "showback endpoint, each with its query pinned to tenant " + variables.tenant + "."
+        In a tenant namespace only the RESTActions showback-tenant, showback-tenant-costs, showback-tenant-composition and showback-tenant-utilization may use the
+        showback endpoint, each with its query pinned to the tenant of that namespace.
 {{- else }}
-        "In a tenant namespace only the RESTAction showback-tenant may use the showback "
-        + "endpoint, with the query pinned to tenant " + variables.tenant + "."
+        In a tenant namespace only the RESTAction showback-tenant may use the showback
+        endpoint, with the query pinned to the tenant of that namespace.
 {{- end }}
     - expression: >-
         object.metadata.namespace == "{{ .Values.tenantView.namespace }}"
