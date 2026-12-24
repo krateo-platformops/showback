@@ -99,7 +99,7 @@ spec:
 {{- end }}
       message: >-
 {{- if include "showback.costs.on" . }}
-        In a tenant namespace only the RESTActions showback-tenant, showback-tenant-costs, showback-tenant-composition, showback-tenant-utilization{{ if .Values.compositionShowback.budgets.enabled }} and showback-tenant-budgets{{ end }} may use the
+        In a tenant namespace only the RESTActions showback-tenant, showback-tenant-costs, showback-tenant-composition and showback-tenant-utilization{{ if .Values.compositionShowback.budgets.enabled }} (and showback-tenant-budgets){{ end }} may use the
         showback endpoint, each with its query pinned to the tenant of that namespace.
 {{- else }}
         In a tenant namespace only the RESTAction showback-tenant may use the showback
