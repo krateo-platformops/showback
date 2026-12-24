@@ -25,7 +25,7 @@ spec:
       containers:
         - name: clickhouse
           # The ClickHouse Docker Official Image, the 26.8 line the CMP runs.
-          image: clickhouse:26.8.36.3
+          image: mirror.gcr.io/library/clickhouse:26.8.36.3@sha256:1ad7ba610a785a7af49d1f0e9cbe0dba22a7e86dfe3a893493f52e1492b27799
           env: [{name: CLICKHOUSE_SKIP_USER_SETUP, value: "1"}]
           ports: [{containerPort: 8123}, {containerPort: 9000}]
           readinessProbe: {httpGet: {path: /ping, port: 8123}, periodSeconds: 5}
@@ -68,7 +68,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: mongo
-          image: mongo:7.0
+          image: mirror.gcr.io/library/mongo:7.0@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
           ports: [{containerPort: 27017}]
           readinessProbe: {tcpSocket: {port: 27017}, periodSeconds: 5}
           securityContext:
@@ -163,7 +163,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: collector
-          image: otel/opentelemetry-collector-contrib:0.158.0
+          image: mirror.gcr.io/otel/opentelemetry-collector-contrib:0.158.0@sha256:c5918f78992ee73b0d6f0e599423ac5ec52dd5d9726733114d6eca53d5a32ed5
           args: ["--config=/conf/config.yaml"]
           ports: [{containerPort: 4318}]
           securityContext:
