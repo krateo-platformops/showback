@@ -140,3 +140,15 @@ func TestBudgetsReadFailureLeaksNothing(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }
+
+type nilSource struct{}
+
+func (nilSource) TenantBudgets(context.Context, string) ([]budget.View, error) { return nil, nil }
+
+// A source that returns no slice at all must still answer an empty list, never null (the page iterates over items).
+func TestNilFromTheSourceIsAnEmptyList(t *testing.T) {
+	rec := do(budgetsServer(t, nilSource{}), "GET", "/v1/budgets?tenant=acme", "", "")
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"items":[]}` {
+		t.Errorf("%d %q", rec.Code, rec.Body)
+	}
+}
