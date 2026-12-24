@@ -53,8 +53,8 @@ check(not [d for d in off if d["metadata"]["name"].startswith(("costs-", "sba-")
 check(all(gates.values()), f"portal.composition.enabled is refused without portal, tenantView or compositionShowback ({gates})")
 
 # 2. widgets
-admin = [d for d in on if d["apiVersion"].startswith(L.GROUP) and d["metadata"]["namespace"] == NS and (d["metadata"]["name"].startswith("sba-") or d["metadata"]["name"] == "page-showback-admin")]
-check(len(admin) == 24, f"admin page: 24 widgets (the error notice included), the utilization tab and its date picker included ({len(admin)})")
+admin = [d for d in on if d["apiVersion"].startswith(L.GROUP) and d["metadata"]["namespace"] == NS and (d["metadata"]["name"].startswith(("sba-", "sbc-")) or d["metadata"]["name"] == "page-showback-admin")]
+check(len(admin) == 34, f"admin page: 34 widgets (the error notice included, the utilization tab and its date picker, the 10 of the Costs tab) ({len(admin)})")
 def carried(name):
     """The JSON document a generating policy carries, with its placeholders substituted as the policy does."""
     pol = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
@@ -384,7 +384,7 @@ ov2 = {p["name"]: L.jq(p["value"], {"json": {**FORM, "type": "OneOff", "validTo"
 check("per" not in ov2["spec"] and ov2["spec"]["validTo"] == "2026-12-31" and ov2["spec"]["currency"] == "EUR", "Add charge: a one-off has no period; validTo and currency are carried")
 check("showback.krateo.io/created-by" not in json.dumps(ov), "Add charge: the creator is never typed or sent (the Kyverno policy stamps it)")
 wd, _ = resolve(admin, "sba-tabs", aout)
-check([i["label"] for i in wd["items"]] == ["Tenants", "Price list", "Meter catalog", "Charges", "Utilization"], "the tabs")
+check([i["label"] for i in wd["items"]] == ["Tenants", "Costs", "Price list", "Meter catalog", "Charges", "Utilization"], "the tabs")
 for n in ("sba-header", "sba-filters", "sba-month", "sba-tab-tenants", "sba-tab-prices", "sba-tab-meters", "sba-tab-charges", "sba-heading-add-charge", "page-showback-admin", "sba-tab-utilization", "sba-util-filters"):
     resolve(admin, n, aout)
 tabs_refs = {x["id"]: x["name"] for x in next(d for d in admin if d["metadata"]["name"] == "sba-tabs")["spec"]["resourcesRefs"]["items"]}
