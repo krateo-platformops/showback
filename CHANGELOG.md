@@ -7,6 +7,11 @@
 - **What.** The capabilities document now also says `"resourceTags": true`: this showback stores the `tags` of a ledger revision (`POST /v1/resources`), returns them in `GET /v1/resources?open=true`, and derives the usage rows of the ledger with them. A writer that sends tags on its revisions (the usage collector's child reader with `tagResources`) waits for this entry before it starts.
 - **Before you upgrade:** nothing changes for existing callers; an older showback does not list the entry, and such a writer stays not ready until it is upgraded.
 
+### Added (the admin Costs page has a "By tag" tab)
+
+- **What.** A sixth tab on the admin Costs page: pick a tag key from the catalogue (`GET /v1/tags`) and see the cost of each value for the selected months, with the untagged remainder as "No tag". It reads `GET /v1/showback?tagKey=<key>` with the signed-in person's own token, like the other tabs. The tenant pages never reach `/v1/tags` or a tag key other than `composition_id`.
+- **Before you upgrade:** nothing changes unless the usage collector posts tags; the tab then shows the catalogue as empty.
+
 ### Changed
 
 - **Error messages are reworded.**

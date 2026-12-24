@@ -152,6 +152,61 @@ spec:
     {{ include "showback.costs.adminUtilFilter" . | replace "\n" " " }}
 {{- end }}
 
+{{/*
+The tag tab: what each value of one tag key costs in the month (the key is the page's `tag` filter), and the remainder no value of that key
+explains, as the row "No tag" (showback returns it as a row of the key with `untagged` set: total minus the sum over the values, so the rows
+add up to the total). The keys offered come from /v1/tags (the tags found in the month; the platform's own keys are not in it). Both stages
+are `exportJwt: true`: a read across tenants is the admin's, answered only for a token in an admin group. Tag values can be a person's name,
+so this is admin-only: no tenant RESTAction may reach /v1/tags or a tagKey other than composition_id.
+*/}}
+{{- define "showback.costs.adminTagsFilter" -}}
+{{ include "showback.costs.filterDefs" . }}
+pick(.month // "") as $m | ((.tag // "") | tostring) as $k
+| [ (.byTag.items // [])[] | select((.currency // "") == "USD") ] as $rows
+| [ ($rows | map(select((.untagged // false) | not)) | group_by(.tagValue // "")[] | { value: (.[0].tagValue // ""), untagged: false, cost: (map(.cost // 0) | add // 0 | r4) }),
+    ($rows | map(select(.untagged // false)) | if length == 0 then empty else { value: "", untagged: true, cost: (map(.cost // 0) | add // 0 | r4) } end) ] as $groups
+| ($groups | map(.cost) | add // 0) as $sum
+| { month: $m, tag: $k,
+    keys: [ (.catalogue.items // [])[] | .key ],
+    rows: [ $groups[] | . + { share: (if $sum > 0 then ((.cost / $sum * 10000 | round) / 100) else 0 end) } ],
+    errors: [ .catalogueError, .byTagError ] | map(select(. != null)) }
+{{- end }}
+
+{{- define "showback.costs.adminTagsRESTAction" -}}
+{{- $ns := .Values.tenantView.namespace -}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: showback-tags-platform
+  namespace: {{ $ns }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+spec:
+  api:
+    - name: catalogue
+      verb: GET
+      continueOnError: true
+      errorKey: catalogueError
+      exportJwt: true
+      endpointRef:
+        name: showback-endpoint
+        namespace: {{ $ns }}
+      path: >-
+        ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/tags?from=" + $r[0] + "&to=" + $r[1] }
+    - name: byTag
+      verb: GET
+      continueOnError: true
+      errorKey: byTagError
+      exportJwt: true
+      endpointRef:
+        name: showback-endpoint
+        namespace: {{ $ns }}
+      path: >-
+        ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} ((.tag // "") | tostring) as $k | "/v1/showback?granularity=monthly&from=" + $r[0] + "&to=" + $r[1] + (if $k != "" then "&tagKey=" + ($k | @uri) else "" end) }
+  filter: >-
+    {{ include "showback.costs.adminTagsFilter" . | replace "\n" " " }}
+{{- end }}
+
 {{- define "showback.costs.admin" -}}
 {{- $root := . -}}
 {{- $ns := .Values.tenantView.namespace -}}
@@ -159,10 +214,13 @@ spec:
 {{- $ke := "[month]" -}}
 {{- $keR := "[month, range, from, to, tenant]" -}}
 {{- $keU := "[range, from, to, tenant]" -}}
+{{- $keT := "[month, tag]" -}}
 {{- $defs := include "showback.costs.defs" . | replace "\n" " " -}}
 {{ include "showback.costs.adminRESTAction" . }}
 ---
 {{ include "showback.costs.adminUtilRESTAction" . }}
+---
+{{ include "showback.costs.adminTagsRESTAction" . }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
@@ -177,7 +235,7 @@ metadata:
     krateo.io/nav-label-key: app.showback.nav.showback
     krateo.io/nav-icon: {{ $nav.icon | quote }}
     krateo.io/nav-order: {{ $nav.order | quote }}
-    krateo.io/filter-keys: "month,range,from,to,tenant"
+    krateo.io/filter-keys: "month,range,from,to,tenant,tag"
     krateo.io/verbose: "true"
 spec:
   keyExtras: {{ $keR }}
@@ -290,6 +348,7 @@ spec:
       - {label: Meter catalog, labelKey: app.showback.admin.tab.meters, resourceRefId: meters}
       - {label: Charges, labelKey: app.showback.common.charges, resourceRefId: charges}
       - {label: Utilization, labelKey: app.showback.common.utilization, resourceRefId: utilization}
+      - {label: By tag, labelKey: app.showback.admin.tab.tags, resourceRefId: tags}
   resourcesRefs:
     items:
       - {id: tenants, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-tenants, namespace: {{ $ns }}}
@@ -297,6 +356,7 @@ spec:
       - {id: meters, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-meters, namespace: {{ $ns }}}
       - {id: charges, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-charges, namespace: {{ $ns }}}
       - {id: utilization, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-utilization, namespace: {{ $ns }}}
+      - {id: tags, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-tags, namespace: {{ $ns }}}
 {{- range $t := list (dict "n" "tenants" "w" "tables" "r" "sba-tenants") (dict "n" "prices" "w" "tables" "r" "sba-prices") (dict "n" "meters" "w" "tables" "r" "sba-meters") }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -349,6 +409,110 @@ spec:
       - {id: heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sba-heading-add-charge, namespace: {{ $ns }}}
       - {id: form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: sba-add-charge, namespace: {{ $ns }}}
       - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: sba-error-notice, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: sba-tab-tags
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keT }}
+  apiRef:
+    name: showback-tags-platform
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: [selects, tables, paragraphs, alerts]
+    vertical: true
+    gap: middle
+    items: []
+  widgetDataTemplate:
+    # a failed read: the notice instead of the table (which would say "no rows" for data that was not read); no key picked: only the picker and a hint
+    - forPath: items
+      expression: '${ [ { resourceRefId: "pick" } ] + (if ((.errors // []) | length) > 0 then [ { resourceRefId: "errors" } ] elif (.tag // "") == "" then [ { resourceRefId: "hint" } ] else [ { resourceRefId: "table" } ] end) }'
+  resourcesRefs:
+    items:
+      - {id: pick, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sba-tag, namespace: {{ $ns }}}
+      - {id: hint, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sba-heading-tags, namespace: {{ $ns }}}
+      - {id: table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: sba-tags, namespace: {{ $ns }}}
+      - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: sba-error-notice, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Select
+metadata:
+  name: sba-tag
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keT }}
+  apiRef:
+    name: showback-tags-platform
+    namespace: {{ $ns }}
+  widgetData:
+    name: tag
+    prefix: Tag
+    prefixKey: app.showback.admin.tags.key
+    placeholder: Pick a tag key
+    placeholderKey: app.showback.admin.tags.pick
+    queryParam: tag
+    allowClear: true
+    size: middle
+    options: []
+  widgetDataTemplate:
+    - forPath: options
+      expression: '${ [ (.keys // [])[] | { label: ., value: . } ] }'
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: sba-heading-tags
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keT }}
+  widgetData:
+    text: Pick a tag key to see what each of its values costs this month. The row "No tag" is what no value of that key explains.
+    textKey: app.showback.admin.tags.hint
+    level: 5
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: sba-tags
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keT }}
+  apiRef:
+    name: showback-tags-platform
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    pagination:
+      defaultPageSize: 10
+      hideOnSinglePage: true
+    columns:
+      - valueKey: value
+        title: Value
+        titleKey: app.showback.admin.tags.value
+      - valueKey: cost
+        title: Cost (USD)
+        titleKey: app.showback.common.cost
+      - valueKey: share
+        title: Share (%)
+        titleKey: app.showback.admin.tags.share
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${ {{ $defs }} [ (.rows // [])[] | [
+             cell("value"; (if .untagged then "No tag" else .value end)),
+             dec("cost"; .cost),
+             dec("share"; .share)
+           ] ] }
+  resourcesRefs:
+    items: []
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Paragraph

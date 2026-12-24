@@ -119,7 +119,7 @@ tests:
       - equal: {path: metadata.namespace, value: krateo-showback}
       - contains:
           path: rules
-          content: {apiGroups: [templates.krateo.io], resources: [restactions], resourceNames: [showback-composition-platform, showback-utilization-platform], verbs: [get]}
+          content: {apiGroups: [templates.krateo.io], resources: [restactions], resourceNames: [showback-composition-platform, showback-utilization-platform, showback-tags-platform], verbs: [get]}
       - contains:
           path: rules
           content: {apiGroups: [widgets.templates.krateo.io], resources: [forms], resourceNames: [sba-add-charge], verbs: [get]}
@@ -338,6 +338,42 @@ tests:
       - matchRegex: {path: 'spec.api[1].path', pattern: '/v1/utilization\?series=false&"\s+\+ \$win'}
       - matchRegex: {path: 'spec.api[0].path', pattern: '"from=" \+ \(\$wf \| @uri\) \+ "&to=" \+ \(\$wt \| @uri\)'}
       - notMatchRegex: {path: 'spec.api[0].path', pattern: 'tenant=__TENANT__'}
+  - it: the admin page has a By tag tab, read through its own RESTAction that forwards the requester's JWT and reads the tag catalogue and one key's breakdown
+    set: *on
+    template: templates/portal/costs-platform.yaml
+    documentSelector: {path: metadata.name, value: showback-tags-platform}
+    asserts:
+      - isKind: {of: RESTAction}
+      - equal: {path: metadata.namespace, value: krateo-showback}
+      - lengthEqual: {path: spec.api, count: 2}
+      - equal: {path: 'spec.api[0].exportJwt', value: true}
+      - equal: {path: 'spec.api[1].exportJwt', value: true}
+      - equal: {path: 'spec.api[0].verb', value: GET}
+      - equal: {path: 'spec.api[1].verb', value: GET}
+      - equal: {path: 'spec.api[0].endpointRef', value: {name: showback-endpoint, namespace: krateo-showback}}
+      - equal: {path: 'spec.api[1].endpointRef', value: {name: showback-endpoint, namespace: krateo-showback}}
+      - matchRegex: {path: 'spec.api[0].path', pattern: '"/v1/tags\?from="'}
+      - matchRegex: {path: 'spec.api[1].path', pattern: '"&tagKey=" \+ \(\$k \| @uri\)'}
+      - notMatchRegex: {path: 'spec.api[1].path', pattern: 'tenant='}
+      # the remainder row and the picked key come out of the filter
+      - matchRegex: {path: spec.filter, pattern: 'untagged: true'}
+      - matchRegex: {path: spec.filter, pattern: 'keys: \[ \(\.catalogue\.items // \[\]\)\[\] \| \.key \]'}
+  - it: the By tag tab, its key Select, hint and table exist, and the tab is the sixth
+    set: *on
+    template: templates/portal/costs-platform.yaml
+    asserts:
+      - equal: {path: "spec.widgetData.items[5].label", value: By tag}
+        documentSelector: {path: metadata.name, value: sba-tabs}
+      - equal: {path: "spec.widgetData.items[5].resourceRefId", value: tags}
+        documentSelector: {path: metadata.name, value: sba-tabs}
+      - equal: {path: spec.widgetData.queryParam, value: tag}
+        documentSelector: {path: metadata.name, value: sba-tag}
+      - equal: {path: spec.apiRef.name, value: showback-tags-platform}
+        documentSelector: {path: metadata.name, value: sba-tags}
+      - matchRegex: {path: 'spec.widgetDataTemplate[0].expression', pattern: 'No tag'}
+        documentSelector: {path: metadata.name, value: sba-tags}
+      - matchRegex: {path: 'metadata.annotations["krateo.io/filter-keys"]', pattern: ',tag$'}
+        documentSelector: {path: metadata.name, value: page-showback-admin}
   - it: the admin Utilization tab widgets exist
     set: *on
     template: templates/portal/costs-platform.yaml
