@@ -411,7 +411,31 @@ spec:
 - **Where it runs.** On the platform whose showback holds the cost, which is the main platform. A customer platform (a child) runs no
   showback of its own: its cost is read into the main platform's showback by a read-only identity, so its budgets are budgets of the main
   platform (scope tenant, or a tag). Nothing is evaluated inside a child.
-- **Not in this release.** Notices (Events and Alerts), the portal pages and mail. The status is the record.
+- **Notices.** A crossed threshold is written down first as one Kubernetes Event in the platform namespace (reason
+  `BudgetThresholdCrossed`; annotations `showback.krateo.io/threshold` and `showback.krateo.io/period`; the involved object is the Budget),
+  then recorded in the status. The Event's name is a function of the Budget's UID, the period, the threshold and the notice number, so a
+  repeat after a crash is the same Event and a threshold noticed again after it was armed again is a new one. The text names the budget,
+  the threshold and the period, never an amount. The platform's log shipper carries Events into the log store.
+- **Alerts (`compositionShowback.budgets.alerts.enabled`, off by default).** A Kyverno `GeneratingPolicy` creates, for each threshold of
+  each Budget, one alert-provider `Alert` in the platform namespace, owned by the Budget (it goes with it). Its query holds the Budget's
+  UID and the threshold number and nothing a person typed; its texts name no budget and no amount (the budget is in the annotation
+  `showback.krateo.io/budget`). It sums a constant over the Events of that Budget and threshold in its window (`alerts.interval`, 5m by default; HyperDX evaluates each completed window, so a firing comes up to one window after the Event, plus a few minutes for the alerting stack to pick the Alert up), severity `Low`
+  (configurable), `maintenancePolicy: Ignore`; it opens no Incident. There is one Alert per threshold, so a second threshold crossed the
+  same day is a firing of its own and never waits for the first to clear (an Alert over log rows cannot be grouped: `groupBy` belongs to
+  metric Alerts). The Alert goes back to OK when the Event leaves its window, and log rows live seven days: whether a budget IS over a
+  threshold is always the Budget's own status, and the pages read that. Needs Kyverno, the alert-provider CRDs, a log shipper that
+  carries Events, and the rights the chart grants (`rbac.aggregateToKyverno`).
+- **A threshold taken out of a budget.** Kyverno's generate rule only knows the current list, so it never removes the Alert of a threshold
+  that is no longer there. showback does: each pass, for each budget, it deletes the Alerts that carry the budget's UID in the label
+  `showback.krateo.io/budget-uid` and a `showback.krateo.io/threshold` label that is not in the spec. It touches no other Alert, needs only
+  `list` and `delete` on Alerts in the platform namespace (a Role, with the Alerts on), and does nothing without the Alert CRD. A failed
+  delete is logged and tried again on the next pass; it never stops the budget's evaluation. An Alert Kyverno created before this version has no labels
+  and stays until its budget is deleted (it goes with it).
+- **Where a firing goes.** The portal and the API (the Alert's state, the Budget's status and the Events). There is no mail path in the
+  platform and none is added here: where HyperDX sends a firing is the alerting stack's setting.
+- **A limit.** One Alert per threshold means up to five Alerts per budget. Above about 100 budgets (500 Alerts) the cost of the Alert side
+  has not been measured: measure before going there.
+- **Not in this release.** The portal pages and mail. The status is the record.
 
 ### In-child telemetry is showback only (`source = 'otel'`)
 

@@ -1,0 +1,120 @@
+{{- if and .Values.compositionShowback.enabled .Values.compositionShowback.budgets.enabled .Values.compositionShowback.budgets.alerts.enabled }}
+{{- if not (.Capabilities.APIVersions.Has "policies.kyverno.io/v1/GeneratingPolicy") }}
+{{- fail "compositionShowback.budgets.alerts.enabled needs Kyverno serving policies.kyverno.io/v1 GeneratingPolicy: install Kyverno first, or with helm template pass --api-versions policies.kyverno.io/v1/GeneratingPolicy" }}
+{{- end }}
+{{- if not (.Capabilities.APIVersions.Has "observability.krateo.io/v1alpha1/Alert") }}
+{{- fail "compositionShowback.budgets.alerts.enabled needs the alert-provider CRDs (observability.krateo.io/v1alpha1 Alert): install them first, or with helm template pass --api-versions observability.krateo.io/v1alpha1/Alert" }}
+{{- end }}
+{{- /*
+One Alert per threshold of each Budget. showback writes one Event per budget, period and threshold when a threshold is crossed (reason
+BudgetThresholdCrossed, annotation showback.krateo.io/threshold, involvedObject the Budget); the platform's log shipper carries Events into
+the log store (telemetry.source k8s-events). Each Alert counts the Events of ONE Budget (by its UID, which the apiserver sets) and ONE
+threshold, so a second threshold crossed on the same day is a firing of its own and never waits for the first to clear. Nothing a person
+typed reaches the Alert's query or its texts: the UID and the threshold number are the only values in the query, and the texts name no budget and no amount (the budget is in an annotation).
+
+An aggregated-value Alert (sum of a constant) opens no Incident. It is a notice, not a fault. interval (a value, 5m by default): HyperDX evaluates each COMPLETED window, so a firing comes up to one interval after the Event and the Alert goes back to OK
+when the Event leaves its window (the Event rows live seven days); "over the threshold" is always the Budget's own status, which the pages read. maintenancePolicy Ignore: a maintenance window does not silence money. The Alerts are
+owned by the Budget (ownerReferences): they go with it, by the cluster's own garbage collection.
+*/}}
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: showback-budget-alerts
+  annotations:
+    policies.kyverno.io/title: One Alert per threshold of a Budget
+    policies.kyverno.io/description: >-
+      Creates, for each threshold of each Budget in the platform namespace, an Alert that fires on the Event written when that
+      budget crossed that threshold.
+spec:
+  evaluation:
+    skipBackgroundRequests: false
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [showback.krateo.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [budgets]
+  matchConditions:
+    - name: platform-namespace
+      expression: object.metadata.namespace == {{ .Release.Namespace | toJson }}
+    - name: has-thresholds
+      expression: has(object.spec.thresholds) && object.spec.thresholds.size() > 0
+  variables:
+    - name: base
+      expression: >-
+        "ResourceAttributes['telemetry.source'] = 'k8s-events' AND JSONExtractString(Body, 'type') != 'DELETED' AND JSONExtractString(Body, 'object', 'reason') = 'BudgetThresholdCrossed' AND JSONExtractString(Body, 'object', 'involvedObject', 'uid') = '" + string(object.metadata.uid) + "' AND JSONExtractString(Body, 'object', 'metadata', 'annotations', 'showback.krateo.io/threshold') = '"
+    - name: alerts
+      expression: >-
+        object.spec.thresholds.map(t, {
+          "apiVersion": dyn("observability.krateo.io/v1alpha1"),
+          "kind": dyn("Alert"),
+          "metadata": dyn({
+            "name": dyn("budget-" + string(object.metadata.name) + "-t" + string(t)),
+            "namespace": dyn(string(object.metadata.namespace)),
+            "ownerReferences": dyn([{
+              "apiVersion": dyn("showback.krateo.io/v1alpha1"),
+              "kind": dyn("Budget"),
+              "name": dyn(string(object.metadata.name)),
+              "uid": dyn(string(object.metadata.uid))
+            }]),
+            "labels": dyn({
+              "showback.krateo.io/budget-uid": dyn(string(object.metadata.uid)),
+              "showback.krateo.io/threshold": dyn(string(t))
+            }),
+            "annotations": dyn({
+              "showback.krateo.io/budget": dyn(string(object.metadata.name)),
+              "showback.krateo.io/threshold": dyn(string(t))
+            })
+          }),
+          "spec": dyn({
+            "displayName": dyn("A budget reached " + string(t) + " percent of its limit"),
+            "description": dyn("A budget reached a threshold of its limit in the current period. The budget named in this Alert's annotation showback.krateo.io/budget holds the spend, the thresholds reached and any price gap in its status; this is a notice and nothing is blocked."),
+            "where": dyn(variables.base + string(t) + "'"),
+            "value": dyn("toFloat64(1)"),
+            "aggregation": dyn("sum"),
+            "interval": dyn({{ .Values.compositionShowback.budgets.alerts.interval | toJson }}),
+            "threshold": dyn(1),
+            "thresholdType": dyn("above"),
+            "severity": dyn({{ .Values.compositionShowback.budgets.alerts.severity | toJson }}),
+            "maintenancePolicy": dyn("Ignore")
+          })
+        })
+  generate:
+    - expression: generator.Apply(string(object.metadata.namespace), variables.alerts)
+---
+{{- if .Values.rbac.aggregateToKyverno }}
+{{- /* Kyverno's background controller writes the Alerts; it checks the right when the policy is created. Never bound to a person or a tenant. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: showback-kyverno-budget-alerts
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [observability.krateo.io]
+    resources: [alerts]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # the trigger: the Budgets the policy generates from (the background controller reads them; the reports controller's read is in budgets-policies.yaml
+  # and, with the admin policy off, below)
+  - apiGroups: [showback.krateo.io]
+    resources: [budgets]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: showback-kyverno-budget-alerts-reports
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [showback.krateo.io]
+    resources: [budgets]
+    verbs: [get, list, watch]
+{{- end }}
+{{- end }}

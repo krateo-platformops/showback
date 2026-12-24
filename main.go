@@ -249,7 +249,11 @@ func main() {
 			log.Error("budgets: dynamic client", slog.Any("err", err))
 			os.Exit(1)
 		}
-		go budget.New(dyn, st, nil, budget.Config{Namespace: ns, Interval: interval, Fresh: cc, Log: log}).Run(ctx)
+		bcfg := budget.Config{Namespace: ns, Interval: interval, Fresh: cc, Log: log}
+		if envBool("BUDGET_ALERTS_ENABLED", false) { // the chart's Alerts per threshold exist: remove those of a threshold taken out of a budget
+			bcfg.Pruner = budget.NewAlertPruner(dyn)
+		}
+		go budget.New(dyn, st, budget.NewEventNotifier(dyn), bcfg).Run(ctx)
 	}
 
 	// Composition-level showback loops: the derivation of ledger windows into usage rows, and the checker that logs the markers the chart's
