@@ -65,6 +65,23 @@ spec:
                   name: {{ $secret }}
                   key: {{ .Values.clickhouse.existingSecretKey }}
             {{- end }}
+            {{- with .Values.clickhouse.tls }}
+            {{- if and (not .enabled) (or .serverName (dig "caBundle" "configMap" "" .)) }}
+            {{- fail "clickhouse.tls: serverName or caBundle is set while clickhouse.tls.enabled is false; the connection would stay plain. Set enabled: true or clear them" }}
+            {{- end }}
+            {{- if .enabled }}
+            - name: CLICKHOUSE_TLS
+              value: "true"
+            {{- if .serverName }}
+            - name: CLICKHOUSE_TLS_SERVER_NAME
+              value: {{ .serverName | quote }}
+            {{- end }}
+            {{- if dig "caBundle" "configMap" "" . }}
+            - name: CLICKHOUSE_TLS_CA_FILE
+              value: {{ printf "/etc/showback/clickhouse-ca/%s" (required "clickhouse.tls.caBundle.key must not be empty" .caBundle.key) | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             - name: MIGRATE
               value: {{ .Values.migrate | quote }}
             - name: RAW_RETENTION_MONTHS
@@ -187,6 +204,24 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- $tlsv := .Values.clickhouse.tls | default dict }}
+          {{- $caCM := dig "caBundle" "configMap" "" $tlsv }}
+          {{- $caKey := dig "caBundle" "key" "ca.crt" $tlsv }}
+          {{- if and $tlsv.enabled $caCM }}
+          volumeMounts:
+            - name: clickhouse-ca
+              mountPath: /etc/showback/clickhouse-ca
+              readOnly: true
+          {{- end }}
+      {{- if and $tlsv.enabled $caCM }}
+      volumes:
+        - name: clickhouse-ca
+          configMap:
+            name: {{ $caCM | quote }}
+            items:
+              - key: {{ $caKey | quote }}
+                path: {{ $caKey | quote }}
+      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

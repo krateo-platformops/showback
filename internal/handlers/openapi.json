@@ -1,0 +1,2262 @@
+{
+ "openapi": "3.1.0",
+ "info": {
+  "title": "showback",
+  "version": "1",
+  "description": "The HTTP API of the Krateo showback service: cost and usage ingest, price lists, rollups and the page reads. The version field is the version of this description, not of the service. Every operation names who may call it in x-access (the words are defined in internal/handlers/routes.go and checked against the code by its tests). Errors are {\"error\": \"<message>\"}. While the service waits for ClickHouse every route except /healthz and /readyz answers 503. A read across tenants (no tenant given) is the signed-in admin's alone; a tenant's own data is reached only through the RESTAction the guard policy pins to that tenant."
+ },
+ "servers": [
+  {
+   "url": "/"
+  }
+ ],
+ "paths": {
+  "/healthz": {
+   "get": {
+    "summary": "Liveness",
+    "description": "Access: No credential. Nothing about any tenant is answered.",
+    "x-access": "public",
+    "responses": {
+     "200": {
+      "description": "The process serves (also while it waits for ClickHouse)."
+     }
+    }
+   }
+  },
+  "/readyz": {
+   "get": {
+    "summary": "Readiness",
+    "description": "Access: No credential. Nothing about any tenant is answered.",
+    "x-access": "public",
+    "responses": {
+     "200": {
+      "description": "ClickHouse answers and the schema is migrated."
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/openapi.json": {
+   "get": {
+    "summary": "This document",
+    "description": "Access: No credential. Nothing about any tenant is answered.",
+    "x-access": "public",
+    "responses": {
+     "200": {
+      "description": "The OpenAPI 3.1 description of every route of this service.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/capabilities": {
+   "get": {
+    "summary": "What this showback accepts",
+    "description": "Access: No credential. Nothing about any tenant is answered.",
+    "x-access": "public",
+    "responses": {
+     "200": {
+      "description": "Booleans: usagePieces, usagePieceEpoch, usageSamples, resourceTags.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "usagePieces": {
+           "type": "boolean"
+          },
+          "usagePieceEpoch": {
+           "type": "boolean"
+          },
+          "usageSamples": {
+           "type": "boolean"
+          },
+          "resourceTags": {
+           "type": "boolean"
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/usage": {
+   "post": {
+    "summary": "Ingest usage records",
+    "description": "Access: A ServiceAccount token of an auth.writers entry whose sources include the source of every record in the request.",
+    "x-access": "writer",
+    "requestBody": {
+     "required": true,
+     "description": "One UsageRecord or an array of them. Idempotent by recordId.",
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/UsageRecord"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted: {\"ingested\": n}."
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/pricelists": {
+   "post": {
+    "summary": "Upsert price periods",
+    "description": "Access: A ServiceAccount token of an auth.writers entry with admin: true.",
+    "x-access": "admin-writer",
+    "requestBody": {
+     "required": true,
+     "description": "One price entry or an array. Closes overlapping open periods.",
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/PriceEntry"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted: {\"upserted\": n}."
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "summary": "List price periods",
+    "description": "Access: Always a read across tenants: the signed-in person's JWT with a group in auth.adminGroups.",
+    "x-access": "admin-token",
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/PriceEntry"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/showback": {
+   "get": {
+    "summary": "Cost rollups",
+    "description": "Rows of the daily or monthly rollup, deduplicated and rated. Access: A request that names exactly one tenant (tenant given once) needs no token: the guard policy pins a tenant page's RESTAction to its tenant and the network policy restricts who can connect. A request that names no tenant reads every tenant and needs the signed-in person's JWT (Authorization: Bearer) with a group in auth.adminGroups; a ServiceAccount token, a token with an act claim and a token whose principal is not the required one are refused with 403.",
+    "x-access": "tenant-or-admin-token",
+    "parameters": [
+     {
+      "name": "org",
+      "in": "query",
+      "required": false,
+      "description": "Only this organization.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": false,
+      "description": "Exactly one tenant, given once. Absent: every tenant (admin token).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "blueprint",
+      "in": "query",
+      "required": false,
+      "description": "Only this blueprint (service). The old name service is refused with 400.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "metric",
+      "in": "query",
+      "required": false,
+      "description": "Only this metric.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "Start of the range (inclusive).",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "End of the range (exclusive).",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "granularity",
+      "in": "query",
+      "required": false,
+      "description": "daily or monthly.",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "daily",
+        "monthly"
+       ],
+       "default": "daily"
+      }
+     },
+     {
+      "name": "tagKey",
+      "in": "query",
+      "required": false,
+      "description": "Group by this tag key (repeatable); * = every key, untagged = the rows with no tag. One key also returns the remainder row.",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "explode": true
+     },
+     {
+      "name": "tagValue",
+      "in": "query",
+      "required": false,
+      "description": "With one tagKey: only this value.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "tag",
+      "in": "query",
+      "required": false,
+      "description": "key:value, repeatable, ANDed: select by tags (reads the per-tag-set rollup).",
+      "schema": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       }
+      },
+      "explode": true
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "$ref": "#/components/schemas/ShowbackRow"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/tags": {
+   "get": {
+    "summary": "Tag keys and values found in a range",
+    "description": "Access: A request that names exactly one tenant (tenant given once) needs no token: the guard policy pins a tenant page's RESTAction to its tenant and the network policy restricts who can connect. A request that names no tenant reads every tenant and needs the signed-in person's JWT (Authorization: Bearer) with a group in auth.adminGroups; a ServiceAccount token, a token with an act claim and a token whose principal is not the required one are refused with 403.",
+    "x-access": "tenant-or-admin-token",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": false,
+      "description": "Exactly one tenant, once; absent: every tenant (admin token).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "org",
+      "in": "query",
+      "required": false,
+      "description": "Only this organization.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "blueprint",
+      "in": "query",
+      "required": false,
+      "description": "Only this blueprint.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "metric",
+      "in": "query",
+      "required": false,
+      "description": "Only this metric.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "Start (inclusive).",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "End (exclusive).",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/rerate": {
+   "post": {
+    "summary": "Re-rate a window",
+    "description": "Access: A ServiceAccount token of an auth.writers entry with admin: true.",
+    "x-access": "admin-writer",
+    "parameters": [
+     {
+      "name": "from",
+      "in": "query",
+      "required": true,
+      "description": "Start (required).",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": true,
+      "description": "End (required).",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Accepted: {\"rerated\": {from, to}}."
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/admin/remeter": {
+   "post": {
+    "summary": "Re-derive the ledger windows of a range, then re-rate it",
+    "description": "Access: A ServiceAccount token of an auth.writers entry with admin: true.",
+    "x-access": "admin-writer",
+    "parameters": [
+     {
+      "name": "from",
+      "in": "query",
+      "required": true,
+      "description": "Start (required).",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": true,
+      "description": "End (required).",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     }
+    ],
+    "responses": {
+     "202": {
+      "description": "Accepted: {\"remetered\": {...}}."
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/usage/sum": {
+   "get": {
+    "summary": "Exact total of the stored usage of a metric in a range",
+    "description": "Access: A ServiceAccount token of an auth.readers entry, which also names the metric it may read.",
+    "x-access": "reader",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": true,
+      "description": "Required, once.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "metric",
+      "in": "query",
+      "required": true,
+      "description": "Required, once.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": true,
+      "description": "Required, RFC 3339.",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": true,
+      "description": "Required, RFC 3339.",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "source",
+      "in": "query",
+      "required": false,
+      "description": "Only usage of this source.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/observed/sum": {
+   "get": {
+    "summary": "Exact total of what a feed observed of a metric in a range",
+    "description": "Access: A ServiceAccount token of an auth.readers entry, which also names the metric it may read.",
+    "x-access": "reader",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": true,
+      "description": "Required, once.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "metric",
+      "in": "query",
+      "required": true,
+      "description": "Required, once.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": true,
+      "description": "Required, RFC 3339.",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": true,
+      "description": "Required, RFC 3339.",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "feed",
+      "in": "query",
+      "required": false,
+      "description": "compute, external or llm.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/resources": {
+   "post": {
+    "summary": "Post resource-ledger revisions",
+    "description": "Access: A ServiceAccount token of an auth.writers entry whose sources include ledger-reader.",
+    "x-access": "ledger-reader",
+    "requestBody": {
+     "required": true,
+     "description": "{\"revisions\": [...]}",
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted: {\"ingested\": n}."
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   },
+   "get": {
+    "summary": "Open ledger rows, or the resources of a composition",
+    "description": "Access: open=true is the ledger reader's alone (ServiceAccount token, source ledger-reader). The composition modes (composition_id, type=composition) need the tenant (once) and no token.",
+    "x-access": "tenant-or-ledger-reader",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": true,
+      "description": "Required, once.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "open",
+      "in": "query",
+      "required": false,
+      "description": "true: the open rows (ledger reader).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "composition_id",
+      "in": "query",
+      "required": false,
+      "description": "One composition's resources, current and ended.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "type",
+      "in": "query",
+      "required": false,
+      "description": "composition: the tenant's compositions.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/observed": {
+   "post": {
+    "summary": "Post observed denominators",
+    "description": "Access: A ServiceAccount token of an auth.writers entry whose sources include ledger-reader.",
+    "x-access": "ledger-reader",
+    "requestBody": {
+     "required": true,
+     "description": "{\"rows\": [...]}",
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted: {\"ingested\": n}."
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/samples": {
+   "post": {
+    "summary": "Post one-minute utilization samples",
+    "description": "Access: A ServiceAccount token of an auth.writers entry whose sources include the source of every record in the request.",
+    "x-access": "writer",
+    "requestBody": {
+     "required": true,
+     "description": "{\"rows\": [...]}",
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted: {\"ingested\": n}. 503 while samples are off."
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/heartbeat": {
+   "post": {
+    "summary": "Report a feed's state for a tenant",
+    "description": "Access: A ServiceAccount token of an auth.writers entry whose sources include ledger-reader.",
+    "x-access": "ledger-reader",
+    "requestBody": {
+     "required": true,
+     "description": "{feed, tenant, observed_at, status, detail?}",
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted: {feed, tenant, status}."
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/roster": {
+   "post": {
+    "summary": "Report the tenants a reader found alive",
+    "description": "Access: A ServiceAccount token of an auth.writers entry whose sources include ledger-reader.",
+    "x-access": "ledger-reader",
+    "requestBody": {
+     "required": true,
+     "description": "{tenants: [...]}",
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object"
+       }
+      }
+     }
+    },
+    "responses": {
+     "202": {
+      "description": "Accepted: {\"tenants\": n}."
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/feeds": {
+   "get": {
+    "summary": "Freshness of every feed of a tenant",
+    "description": "Access: A request that names exactly one tenant (tenant given once) needs no token: the guard policy pins a tenant page's RESTAction to its tenant and the network policy restricts who can connect. A request that names no tenant reads every tenant and needs the signed-in person's JWT (Authorization: Bearer) with a group in auth.adminGroups; a ServiceAccount token, a token with an act claim and a token whose principal is not the required one are refused with 403.",
+    "x-access": "tenant-or-admin-token",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": false,
+      "description": "Once; absent: every tenant (admin token).",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/unattributed": {
+   "get": {
+    "summary": "Usage observed but not attributed, over closed windows",
+    "description": "Access: A request that names exactly one tenant (tenant given once) needs no token: the guard policy pins a tenant page's RESTAction to its tenant and the network policy restricts who can connect. A request that names no tenant reads every tenant and needs the signed-in person's JWT (Authorization: Bearer) with a group in auth.adminGroups; a ServiceAccount token, a token with an act claim and a token whose principal is not the required one are refused with 403.",
+    "x-access": "tenant-or-admin-token",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": false,
+      "description": "Once; absent: every tenant (admin token).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "Required.",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "Required; at most 7 days after from.",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/composition-items": {
+   "get": {
+    "summary": "What one composition amounted to over a range",
+    "description": "Access: The tenant is required (once) and no token is read: a tenant page's RESTAction is pinned to its tenant by the guard policy.",
+    "x-access": "tenant",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": true,
+      "description": "Required, once.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "composition_id",
+      "in": "query",
+      "required": true,
+      "description": "Required, once.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "Start.",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "End; at most 400 days after from.",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object"
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/utilization": {
+   "get": {
+    "summary": "Utilization over a range",
+    "description": "Access: A request that names exactly one tenant (tenant given once) needs no token: the guard policy pins a tenant page's RESTAction to its tenant and the network policy restricts who can connect. A request that names no tenant reads every tenant and needs the signed-in person's JWT (Authorization: Bearer) with a group in auth.adminGroups; a ServiceAccount token, a token with an act claim and a token whose principal is not the required one are refused with 403.",
+    "x-access": "tenant-or-admin-token",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": false,
+      "description": "Once; absent: every tenant (admin token).",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "composition_id",
+      "in": "query",
+      "required": false,
+      "description": "One composition.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "by",
+      "in": "query",
+      "required": false,
+      "description": "composition: one series per composition.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "range",
+      "in": "query",
+      "required": false,
+      "description": "1h, 1d, 7d or 30d (or from and to).",
+      "schema": {
+       "type": "string",
+       "enum": [
+        "1h",
+        "1d",
+        "7d",
+        "30d"
+       ]
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": false,
+      "description": "Start, with to.",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": false,
+      "description": "End, with from.",
+      "schema": {
+       "type": "string",
+       "description": "RFC 3339, or a date YYYY-MM-DD (UTC midnight)"
+      }
+     },
+     {
+      "name": "bucket",
+      "in": "query",
+      "required": false,
+      "description": "1m, 5m, 1h or 1d.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "series",
+      "in": "query",
+      "required": false,
+      "description": "true or false.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "source",
+      "in": "query",
+      "required": false,
+      "description": "windows or samples.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/credit": {
+   "get": {
+    "summary": "The tenant's AI credit state",
+    "description": "Access: The tenant is required (once) and no token is read: a tenant page's RESTAction is pinned to its tenant by the guard policy.",
+    "x-access": "tenant",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": true,
+      "description": "Required, once.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "The credit state cannot be read or its entry is not valid.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/v1/budgets": {
+   "get": {
+    "summary": "The tenant's own budgets",
+    "description": "Access: The tenant is required (once) and no token is read: a tenant page's RESTAction is pinned to its tenant by the guard policy. Answers only the budgets whose scope is that tenant ({\"items\":[]} when it has none, the same whether other budgets exist or not); never a description, a tag or another tenant.",
+    "x-access": "tenant",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": true,
+      "description": "Required, once.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "description": "name, limit, currency, period, periodStart, periodEnd, spent, percentUsed (decimal strings), thresholds, crossed [{threshold, at}], priceGap, dataStale, otherCurrency, evaluated, evaluatedAt."
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "The budgets cannot be read.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "components": {
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer",
+    "description": "A ServiceAccount token (writers, readers) or the signed-in person's authn JWT (reads across tenants)."
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "properties": {
+     "error": {
+      "type": "string"
+     }
+    }
+   },
+   "UsageRecord": {
+    "type": "object",
+    "required": [
+     "tenant",
+     "blueprint",
+     "metric",
+     "quantity",
+     "windowStart",
+     "windowEnd"
+    ],
+    "properties": {
+     "recordId": {
+      "type": "string"
+     },
+     "org": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "blueprint": {
+      "type": "string"
+     },
+     "resourceId": {
+      "type": "string"
+     },
+     "metric": {
+      "type": "string"
+     },
+     "quantity": {
+      "type": "number"
+     },
+     "unit": {
+      "type": "string"
+     },
+     "windowStart": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "windowEnd": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "source": {
+      "type": "string"
+     },
+     "tags": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     }
+    },
+    "additionalProperties": true
+   },
+   "PriceEntry": {
+    "type": "object",
+    "required": [
+     "priceListId",
+     "blueprint",
+     "metric",
+     "unit",
+     "unitPrice",
+     "validFrom"
+    ],
+    "properties": {
+     "priceListId": {
+      "type": "string"
+     },
+     "blueprint": {
+      "type": "string"
+     },
+     "metric": {
+      "type": "string"
+     },
+     "class": {
+      "type": "string"
+     },
+     "unit": {
+      "type": "string"
+     },
+     "unitPrice": {
+      "type": "number"
+     },
+     "currency": {
+      "type": "string"
+     },
+     "validFrom": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "validTo": {
+      "type": "string",
+      "format": "date-time"
+     }
+    }
+   },
+   "ShowbackRow": {
+    "type": "object",
+    "properties": {
+     "period": {
+      "type": "string",
+      "format": "date-time"
+     },
+     "org": {
+      "type": "string"
+     },
+     "tenant": {
+      "type": "string"
+     },
+     "blueprint": {
+      "type": "string"
+     },
+     "metric": {
+      "type": "string"
+     },
+     "currency": {
+      "type": "string"
+     },
+     "tagKey": {
+      "type": "string"
+     },
+     "tagValue": {
+      "type": "string"
+     },
+     "untagged": {
+      "type": "boolean"
+     },
+     "tags": {
+      "type": "object",
+      "additionalProperties": {
+       "type": "string"
+      }
+     },
+     "untaggedKeys": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "quantity": {
+      "type": "number"
+     },
+     "cost": {
+      "type": "number"
+     }
+    }
+   }
+  }
+ }
+}

@@ -4,6 +4,8 @@ package startup
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +29,7 @@ const (
 	ClassNotReady    Class = "clickhouse-not-ready"
 	ClassAuth        Class = "auth"
 	ClassSQL         Class = "migration-sql"
+	ClassTLS         Class = "tls"
 	ClassUnknown     Class = "unknown"
 )
 
@@ -76,6 +79,16 @@ func Classify(err error) Class {
 			return ClassNotReady
 		}
 		return ClassSQL
+	}
+	var (
+		certErr *tls.CertificateVerificationError
+		unknown x509.UnknownAuthorityError
+		hostErr x509.HostnameError
+		invalid x509.CertificateInvalidError
+		rec     tls.RecordHeaderError // TLS is on but the address answered without TLS: most likely the plain port
+	)
+	if errors.As(err, &certErr) || errors.As(err, &unknown) || errors.As(err, &hostErr) || errors.As(err, &invalid) || errors.As(err, &rec) {
+		return ClassTLS
 	}
 	var dns *net.DNSError
 	if errors.As(err, &dns) {

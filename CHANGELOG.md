@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added (a Costs tab with a selection and an export, and an OpenAPI document of the whole API)
+
+- **Before you upgrade:** nothing is required. The chart's frontend floor (1.8.231) is unchanged; the export of the new tab is the Table widget's own Export control, which needs the portal frontend that ships it. Going back to the previous chart removes the tab and the route; nothing is stored.
+- **Costs tab (admin Showback page).** Organization, tenant and service Selects, rows per day or per month, and the period: the page's Month select or a range of days (which wins). Read with the admin's own JWT through the new RESTAction `showback-costs-platform`; the API is always asked at daily grain and a month is the daily rows added in the page, so any range is exact. The Role of the page names the new widgets and the RESTAction (read-only, namespaced). More than 2000 rows are not cut: the page asks to narrow the selection, so the table, its export and the totals always agree. Tests: `hack/portal/test-costs-view.py`.
+- **Export:** the rows table keeps the Table widget's Export control (CSV, JSON, PDF through snowplow's `POST /export`, with the selection, under the person's own rights and snowplow's formula guard); cost and quantity are numeric cells.
+- **`GET /openapi.json`**: the OpenAPI 3.1 description of every route (parameters, bodies, answers, and who may call it in `x-access`), embedded in the binary and served with no token (no data in it). The routes are one table; `routes_test.go` compares it with `internal/handlers/openapi.json` in both directions, refuses any registration outside the table, and carries planted controls. No route, rule or answer changed.
+
 ### Added (cost budgets: the `Budget` resource and its loop, part 1 of 3)
 
 - **Why.** An administrator must be able to say "this tenant, blueprint, tag or organization should not cost more than this in a month" and see
@@ -35,6 +42,13 @@
 
 - **What.** The capabilities document now also says `"resourceTags": true`: this showback stores the `tags` of a ledger revision (`POST /v1/resources`), returns them in `GET /v1/resources?open=true`, and derives the usage rows of the ledger with them. A writer that sends tags on its revisions (the usage collector's child reader with `tagResources`) waits for this entry before it starts.
 - **Before you upgrade:** nothing changes for existing callers; an older showback does not list the entry, and such a writer stays not ready until it is upgraded.
+
+### Added (optional encrypted connection to ClickHouse)
+
+- **What.** `CLICKHOUSE_TLS`, `CLICKHOUSE_TLS_CA_FILE` and `CLICKHOUSE_TLS_SERVER_NAME` (chart: `clickhouse.tls.enabled`, `serverName`, `caBundle {configMap, key}`) turn on TLS for the connection to ClickHouse. The server certificate is always verified, against the system roots and, in addition, the given CA; the lowest version is TLS 1.2; the CA file is read again for every new connection, so a renewed CA needs no restart.
+- **Off by default, and then nothing changes:** the chart renders byte for byte what it rendered before, and the program makes the connection it made before.
+- **A CA file that goes bad later:** the last good CA stays in use and the problem is logged once; the connection is never made without the check. The chart mounts the ConfigMap as a directory so an update shows up in the pod.
+- **Refused at start:** a CA file that is missing or holds no certificate, a CA file or server name with TLS off, and a `CLICKHOUSE_TLS` that is not `true` or `false`. A certificate that does not verify ends the start with the class `tls`.
 
 ### Changed
 

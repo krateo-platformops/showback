@@ -2,6 +2,8 @@ package startup
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -34,6 +36,10 @@ func TestClassify(t *testing.T) {
 		{"not ready", &clickhouse.Exception{Code: 210}, ClassNotReady},
 		{"our ddl is wrong", &clickhouse.Exception{Code: 62, Message: "Syntax error"}, ClassSQL},
 		{"unknown", errors.New("something else"), ClassUnknown},
+		{"tls: unknown authority", fmt.Errorf("x: %w", x509.UnknownAuthorityError{}), ClassTLS},
+		{"tls: wrong name", fmt.Errorf("x: %w", x509.HostnameError{Host: "h"}), ClassTLS},
+		{"tls: plain port answered", fmt.Errorf("x: %w", tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"}), ClassTLS},
+		{"tls: verification", fmt.Errorf("x: %w", &tls.CertificateVerificationError{Err: errors.New("e")}), ClassTLS},
 	}
 	for _, c := range cases {
 		got := Classify(c.err)
@@ -46,7 +52,7 @@ func TestClassify(t *testing.T) {
 			t.Errorf("%s must be transient", c)
 		}
 	}
-	for _, c := range []Class{ClassAuth, ClassSQL, ClassUnknown} {
+	for _, c := range []Class{ClassAuth, ClassSQL, ClassTLS, ClassUnknown} {
 		if c.Transient() {
 			t.Errorf("%s must be permanent", c)
 		}
