@@ -25,6 +25,13 @@
 - **What.** The capabilities document now also says `"resourceTags": true`: this showback stores the `tags` of a ledger revision (`POST /v1/resources`), returns them in `GET /v1/resources?open=true`, and derives the usage rows of the ledger with them. A writer that sends tags on its revisions (the usage collector's child reader with `tagResources`) waits for this entry before it starts.
 - **Before you upgrade:** nothing changes for existing callers; an older showback does not list the entry, and such a writer stays not ready until it is upgraded.
 
+### Added (optional encrypted connection to ClickHouse)
+
+- **What.** `CLICKHOUSE_TLS`, `CLICKHOUSE_TLS_CA_FILE` and `CLICKHOUSE_TLS_SERVER_NAME` (chart: `clickhouse.tls.enabled`, `serverName`, `caBundle {configMap, key}`) turn on TLS for the connection to ClickHouse. The server certificate is always verified, against the system roots and, in addition, the given CA; the lowest version is TLS 1.2; the CA file is read again for every new connection, so a renewed CA needs no restart.
+- **Off by default, and then nothing changes:** the chart renders byte for byte what it rendered before, and the program makes the connection it made before.
+- **A CA file that goes bad later:** the last good CA stays in use and the problem is logged once; the connection is never made without the check. The chart mounts the ConfigMap as a directory so an update shows up in the pod.
+- **Refused at start:** a CA file that is missing or holds no certificate, a CA file or server name with TLS off, and a `CLICKHOUSE_TLS` that is not `true` or `false`. A certificate that does not verify ends the start with the class `tls`.
+
 ### Changed
 
 - **Error messages are reworded.**

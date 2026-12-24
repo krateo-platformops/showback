@@ -1,0 +1,63 @@
+# clickhouse.tls: off renders nothing; on adds the switch, and a CA only when a ConfigMap is named.
+suite: clickhouse.tls
+release: {name: t, namespace: krateo-system}
+templates: [templates/deployment.yaml]
+values: [../ci/render-values.yaml]
+tests:
+  - it: renders nothing of it by default (no env, no volume, no mount)
+    asserts:
+      - notContains:
+          path: "spec.template.spec.containers[0].env"
+          content: {name: CLICKHOUSE_TLS, value: "true"}
+      - notExists: {path: spec.template.spec.volumes}
+      - notExists: {path: "spec.template.spec.containers[0].volumeMounts"}
+  - it: switches TLS on with the system roots only
+    set: {clickhouse.tls.enabled: true, clickhouse.address: "ch.example.test:9440"}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].env"
+          content: {name: CLICKHOUSE_TLS, value: "true"}
+      - notExists: {path: spec.template.spec.volumes}
+  - it: mounts the named ConfigMap and points the program at the file
+    set:
+      clickhouse.address: "ch.example.test:9440"
+      clickhouse.tls.enabled: true
+      clickhouse.tls.serverName: clickhouse.example.test
+      clickhouse.tls.caBundle.configMap: internal-ca
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].env"
+          content: {name: CLICKHOUSE_TLS_CA_FILE, value: /etc/showback/clickhouse-ca/ca.crt}
+      - contains:
+          path: "spec.template.spec.containers[0].env"
+          content: {name: CLICKHOUSE_TLS_SERVER_NAME, value: clickhouse.example.test}
+      - equal:
+          path: "spec.template.spec.containers[0].volumeMounts[0]"
+          value: {name: clickhouse-ca, mountPath: /etc/showback/clickhouse-ca, readOnly: true}
+      - equal:
+          path: "spec.template.spec.volumes[0].configMap.name"
+          value: internal-ca
+  - it: honours a different key
+    set:
+      clickhouse.tls.enabled: true
+      clickhouse.tls.caBundle: {configMap: internal-ca, key: root.pem}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].env"
+          content: {name: CLICKHOUSE_TLS_CA_FILE, value: /etc/showback/clickhouse-ca/root.pem}
+  - it: refuses a CA with TLS off (the connection would stay plain)
+    set: {clickhouse.tls.caBundle.configMap: internal-ca}
+    asserts:
+      - failedTemplate: {errorPattern: "clickhouse.tls"}
+  - it: refuses a server name with TLS off
+    set: {clickhouse.tls.serverName: x.example.test}
+    asserts:
+      - failedTemplate: {errorPattern: "clickhouse.tls"}
+  - it: renders with clickhouse.tls removed (an upgrade with --reuse-values carries old values without it)
+    values:
+      - ../ci/render-values.yaml
+      - values/null-tls.yaml
+    asserts:
+      - isKind: {of: Deployment}
+      - notExists: {path: spec.template.spec.volumes}
+      - notExists: {path: "spec.template.spec.containers[0].volumeMounts"}
