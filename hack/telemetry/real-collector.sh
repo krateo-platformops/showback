@@ -9,7 +9,7 @@ receivers: {otlp: {protocols: {http: {endpoint: 0.0.0.0:4318}}}}
 exporters: {file: {path: /out/traces.json}}
 service: {pipelines: {traces: {receivers: [otlp], exporters: [file]}}}
 Y
-sudo docker run -d --name otelc -p 4318:4318 -v "$W/c.yaml:/etc/c.yaml:ro" -v "$W:/out" otel/opentelemetry-collector-contrib:0.158.0 --config=/etc/c.yaml >/dev/null || exit 2
+sudo docker run -d --name otelc -p 4318:4318 -v "$W/c.yaml:/etc/c.yaml:ro" -v "$W:/out" mirror.gcr.io/otel/opentelemetry-collector-contrib:0.158.0@sha256:c5918f78992ee73b0d6f0e599423ac5ec52dd5d9726733114d6eca53d5a32ed5 --config=/etc/c.yaml >/dev/null || exit 2
 for i in $(seq 1 30); do sudo docker logs otelc 2>&1 | grep -q "Everything is ready" && break; sleep 1; done
 ( cd "$ROOT" && REAL_COLLECTOR_ENDPOINT=http://127.0.0.1:4318 go test -count=1 -tags e2e -run TestRealCollector ./internal/telemetry/ ) || { echo "FAIL the test"; exit 1; }
 sleep 3; F=$W/traces.json; fails=0
