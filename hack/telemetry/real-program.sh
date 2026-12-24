@@ -54,7 +54,7 @@ if sp: print('name=%s attrs=%s' % (sp[0][1], json.dumps(sp[0][2])))")
 echo "spans: $info"
 chk "exactly ONE span arrived" "[[ '$info' == n=1\ * ]]"
 chk "its status code is 503" "[[ '$info' == *status=503* ]]"
-chk "service.name is showback" "[[ '$info' == *service=showback ]]"
+chk "service.name is showback" "[[ '$info' == *service=showback* ]]"
 chk "CONTROL: /healthz left no span" "! grep -qi healthz /tmp/real-program-spans"
 chk "CONTROL: the tenant name is nowhere in the file" "! grep -q REALPROGRAMTENANT $F"
 [ "$fails" = 0 ] || { echo "--- the program log ---"; cat "$W/log"; }
