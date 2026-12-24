@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added (optional CA for the JWKS call)
+
+- **What.** `AUTH_JWT_CA_FILE` (chart: `auth.jwt.caBundle {configMap, key}`) names a PEM file with a CA that is trusted **in addition to** the system roots when the JWKS is fetched over `https://`. TLS 1.2 or higher, verification is never skipped. The file is read again for every key-set fetch (connections are not kept alive for it), so a renewed CA is trusted without a restart. An unreadable file or one with no certificate refuses to start, naming the file; a file that turns bad later keeps the last good CA and is logged once. The setting is refused with a JWKS URL that is not `https://`, with a PEM public key, and (in the chart) with an empty `jwksUrl`.
+- **Before you upgrade:** nothing changes unless `auth.jwt.caBundle.configMap` is set (default empty: the rendered Deployment is byte-identical to the previous chart, and plain `http://` to a cluster-local Service host works as before). Give the ConfigMap with the public CA certificate only, never the CA's Secret.
+
 ### Added (a Costs tab with a selection and an export, and an OpenAPI document of the whole API)
 
 - **Before you upgrade:** nothing is required. The chart's frontend floor (1.8.231) is unchanged; the export of the new tab is the Table widget's own Export control, which needs the portal frontend that ships it. Going back to the previous chart removes the tab and the route; nothing is stored.

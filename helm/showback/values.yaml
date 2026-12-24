@@ -91,6 +91,15 @@ auth:
     # jwksUrl must be https://, or http:// only for a cluster-local Service host (the hostname ends in .svc or .svc.cluster.local); the chart
     # and the service both refuse anything else.
     jwksUrl: ""
+    # A CA to trust IN ADDITION to the system roots for an https jwksUrl: a ConfigMap in the release namespace holding the PUBLIC CA
+    # certificate (for example the one a trust-manager Bundle publishes), never a Secret and never the CA's own Secret (that holds the
+    # private key). Same shape as identity-lifecycle's authn.caBundle. Empty configMap (the default): the system roots only, nothing
+    # is rendered. The render fails when a configMap is set with a jwksUrl that is not https://. The file is read again for every key
+    # fetch, so a renewed CA is trusted without a restart (a ConfigMap update reaches the pod within about a minute); an unreadable or
+    # empty file stops the service at start with a message naming it, and verification is never skipped (TLS 1.2 or higher).
+    caBundle:
+      configMap: ""
+      key: ca.crt
     publicKey: ""
     # The `iss` claim, exactly (authn's is "krateo.io": set it here, there is no default).
     issuer: ""
