@@ -383,3 +383,9 @@ compositionShowback:
     # policies.kyverno.io/v1 ValidatingPolicy, or the render fails. Leave it on: without it RBAC alone governs who writes a Budget.
     policies:
       enabled: true
+
+# What this installation calls its customers in the texts it shows: tenant (the default) or organization (a main platform, where each customer has a cluster
+# of its own). Only on-screen texts change: labels, object names, addresses, API fields and query parameters keep their names. Every text that says tenant has a
+# second catalog message for organization. An unknown word fails the render. Same name and default as the portal chart.
+tenancy:
+  word: tenant

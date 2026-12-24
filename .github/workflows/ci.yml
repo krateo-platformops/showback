@@ -134,10 +134,12 @@ jobs:
       - name: Every portal text has a translation key, and every object a page reads is readable by its Role
         # test-textkeys.py walks the widgets of every page (the showback namespace and a tenant namespace as the policies generate it) for a text
         # without its key; test-rbac.py walks everything each page can reach against the rules of the Role that opens it. Each has planted controls.
+        # test-tenancy-word.py renders both words of tenancy.word (the default must equal today's texts; with organization no visible tenant is left).
         run: |
           python -m pip install pyyaml
           python -I hack/portal/test-textkeys.py
           python -I hack/portal/test-rbac.py
+          python -I hack/portal/test-tenancy-word.py
       - name: Optional pieces refuse and rename as designed
         run: |
           set -euo pipefail
