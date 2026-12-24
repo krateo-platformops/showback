@@ -19,7 +19,8 @@ func OnDone(ctx context.Context, srv *http.Server, limit time.Duration, flush fu
 	go func() {
 		defer close(done)
 		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), limit)
+		// ctx has ended; the drain and the flush have a limit of their own, started from it.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 		_ = flush(sctx)
