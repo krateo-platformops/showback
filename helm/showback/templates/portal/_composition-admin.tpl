@@ -287,7 +287,7 @@ spec:
     allowedResources: [flexes]
     type: line
     items:
-      - {label: Tenants, labelKey: app.showback.admin.tab.tenants, resourceRefId: tenants}
+      - {label: {{ include "portal.tenancyText" (list $root "Tenants" "Organizations") }}, labelKey: {{ include "portal.tenancyKey" (list $root "app.showback.admin.tab.tenants") }}, resourceRefId: tenants}
       - {label: Costs, labelKey: app.showback.costs.tab, resourceRefId: costs}
       - {label: Price list, labelKey: app.showback.admin.tab.prices, resourceRefId: prices}
       - {label: Meter catalog, labelKey: app.showback.admin.tab.meters, resourceRefId: meters}
@@ -386,8 +386,8 @@ spec:
       hideOnSinglePage: true
     columns:
       - valueKey: tenant
-        title: Tenant
-        titleKey: app.showback.common.tenant
+        title: {{ include "portal.tenancyText" (list $root "Tenant" "Organization") }}
+        titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.common.tenant") }}
       - valueKey: cost
         title: Month total (USD)
         titleKey: app.showback.admin.tenants.col.cost
@@ -538,8 +538,8 @@ spec:
       hideOnSinglePage: true
     columns:
       - valueKey: tenant
-        title: Tenant namespace
-        titleKey: app.showback.admin.charges.col.tenant
+        title: {{ include "portal.tenancyText" (list $root "Tenant namespace" "Organization") }}
+        titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.admin.charges.col.tenant") }}
       - valueKey: composition
         title: Composition
         titleKey: app.showback.common.composition
@@ -570,7 +570,7 @@ spec:
       expression: >-
         ${ {{ $defs }} [ (.charges // [])[] | [
              cell("tenant"; .namespace),
-             (if .composition == "" then cell("composition"; "whole tenant") + { stringValueKey: "app.showback.admin.charges.whole-tenant" } else cell("composition"; .composition) end),
+             (if .composition == "" then cell("composition"; "{{ include "portal.tenancyText" (list $root "whole tenant" "whole organization") }}") + { stringValueKey: "{{ include "portal.tenancyKey" (list $root "app.showback.admin.charges.whole-tenant") }}" } else cell("composition"; .composition) end),
              cell("description"; .description),
              cell("type"; .type),
              cell("amount"; (.amount + " " + .currency)),
@@ -684,10 +684,10 @@ spec:
     namespace: {{ $ns }}
   widgetData:
     name: tenant
-    prefix: Tenant
-    prefixKey: app.showback.filter.tenant
-    placeholder: All tenants
-    placeholderKey: app.showback.usage.all-tenants
+    prefix: {{ include "portal.tenancyText" (list $root "Tenant" "Organization") }}
+    prefixKey: {{ include "portal.tenancyKey" (list $root "app.showback.filter.tenant") }}
+    placeholder: {{ include "portal.tenancyText" (list $root "All tenants" "All organizations") }}
+    placeholderKey: {{ include "portal.tenancyKey" (list $root "app.showback.usage.all-tenants") }}
     queryParam: tenant
     allowClear: true
     size: middle
@@ -706,8 +706,8 @@ metadata:
 spec:
   keyExtras: {{ $keU }}
   widgetData:
-    text: By composition (pick a tenant)
-    textKey: app.showback.admin.heading.util-compositions
+    text: {{ include "portal.tenancyText" (list $root "By composition (pick a tenant)" "By composition (pick an organization)") }}
+    textKey: {{ include "portal.tenancyKey" (list $root "app.showback.admin.heading.util-compositions") }}
     level: 4
   resourcesRefs:
     items: []
@@ -730,8 +730,8 @@ spec:
       hideOnSinglePage: true
     columns:
       - valueKey: tenant
-        title: Tenant
-        titleKey: app.showback.common.tenant
+        title: {{ include "portal.tenancyText" (list $root "Tenant" "Organization") }}
+        titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.common.tenant") }}
       - valueKey: metric
         title: Metric
         titleKey: app.showback.common.metric
@@ -842,17 +842,17 @@ spec:
       properties:
         tenant:
           type: string
-          title: Tenant
-          titleKey: app.showback.common.tenant
-          description: Tenant namespace
-          descriptionKey: app.showback.admin.form.help.tenant
+          title: {{ include "portal.tenancyText" (list $root "Tenant" "Organization") }}
+          titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.common.tenant") }}
+          description: {{ include "portal.tenancyText" (list $root "Tenant namespace" "The organization, by its namespace") }}
+          descriptionKey: {{ include "portal.tenancyKey" (list $root "app.showback.admin.form.help.tenant") }}
           enum: []
         composition:
           type: string
           title: Composition
           titleKey: app.showback.common.composition
-          description: Composition name in the tenant's cluster (empty charges the whole tenant)
-          descriptionKey: app.showback.admin.form.help.composition
+          description: {{ include "portal.tenancyText" (list $root "Composition name in the tenant's cluster (empty charges the whole tenant)" "Composition name in the organization's cluster (empty charges the whole organization)") }}
+          descriptionKey: {{ include "portal.tenancyKey" (list $root "app.showback.admin.form.help.composition") }}
         description:
           type: string
           title: Description

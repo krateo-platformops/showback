@@ -54,7 +54,7 @@ check(all(gates.values()), f"portal.composition.enabled is refused without porta
 
 # 2. widgets
 admin = [d for d in on if d["apiVersion"].startswith(L.GROUP) and d["metadata"]["namespace"] == NS and (d["metadata"]["name"].startswith(("sba-", "sbc-")) or d["metadata"]["name"] == "page-showback-admin")]
-check(len(admin) == 34, f"admin page: 34 widgets (the error notice included, the utilization tab and its date picker, the 10 of the Costs tab) ({len(admin)})")
+check(len(admin) == 38, f"admin page: 38 widgets (the error notice included, the utilization tab and its date picker, the 14 of the Costs tab) ({len(admin)})")
 def carried(name):
     """The JSON document a generating policy carries, with its placeholders substituted as the policy does."""
     pol = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)

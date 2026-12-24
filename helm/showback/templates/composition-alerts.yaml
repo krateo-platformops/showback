@@ -30,7 +30,7 @@ spec:
   {{- with $a.unattributed.severity }}
   severity: {{ . }}
   {{- end }}
-  message: {{ printf "In a closed window a feed observed more usage than was attributed to compositions (compute: pods with no composition; external: objects with no known composition; llm: traffic with no known key owner). The log lines marked showback.unattributed.nonzero name the feed, tenant, metric and window, with the observed, attributed and unattributed amounts; there is at least one line within %s." $a.unattributed.interval | quote }}
+  message: {{ printf "In a closed window a feed observed more usage than was attributed to compositions (compute: pods with no composition; external: objects with no known composition; llm: traffic with no known key owner). The log lines marked showback.unattributed.nonzero name the feed, %s, metric and window, with the observed, attributed and unattributed amounts; there is at least one line within %s." (include "portal.tenancyText" (list $ "tenant" "organization")) $a.unattributed.interval | quote }}
 ---
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert
@@ -50,5 +50,5 @@ spec:
   {{- with $a.stale.severity }}
   severity: {{ . }}
   {{- end }}
-  message: {{ printf "A tenant's feed (compute, external or llm) has not completed a snapshot within its limit, or never started. The checker logs showback.feed.stale once a minute while it lasts, with the failure class the reader last reported (unreachable, unauthorized, forbidden_kind, no_credential, never_observed, or silent). Derivation is gated on the same watermark, so a stale feed is never billed as zero: its windows are derived when it resumes (within the lookback). There were at least %d such lines within %s." $s $a.stale.interval | quote }}
+  message: {{ printf "%s feed (compute, external or llm) has not completed a snapshot within its limit, or never started. The checker logs showback.feed.stale once a minute while it lasts, with the failure class the reader last reported (unreachable, unauthorized, forbidden_kind, no_credential, never_observed, or silent). Derivation is gated on the same watermark, so a stale feed is never billed as zero: its windows are derived when it resumes (within the lookback). There were at least %d such lines within %s." (include "portal.tenancyText" (list $ "A tenant's" "An organization's")) $s $a.stale.interval | quote }}
 {{- end }}

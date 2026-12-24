@@ -180,7 +180,10 @@
           "type": "string"
         },
         "tls": {
-          "type": ["object", "null"],
+          "type": [
+            "object",
+            "null"
+          ],
           "additionalProperties": false,
           "description": "Encrypt the connection to ClickHouse. Off by default; when on the server certificate is always verified.",
           "properties": {
@@ -858,6 +861,17 @@
           "type": "integer",
           "minimum": 1,
           "description": "Days the raw one-minute samples are kept. The hourly rollup is kept without a limit."
+        }
+      }
+    },
+    "tenancy": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What this installation calls its customers in the texts it shows: tenant (the default) or organization. Only on-screen texts change; labels, object names, API fields and query parameters keep their names. An unknown word fails the render. No schema default: unset means tenant.",
+      "properties": {
+        "word": {
+          "type": "string",
+          "description": "tenant or organization"
         }
       }
     }
