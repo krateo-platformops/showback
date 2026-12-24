@@ -113,8 +113,8 @@ spec:
     {{- if eq $nav.label "Cost showback" }}
     titleKey: app.showback.nav.cost-showback
     {{- end }}
-    subtitle: What each tenant and blueprint used and what it cost, by month.
-    subtitleKey: app.showback.usage.subtitle
+    subtitle: {{ include "portal.tenancyText" (list $root "What each tenant and blueprint used and what it cost, by month." "What each organization and blueprint used and what it cost, by month.") }}
+    subtitleKey: {{ include "portal.tenancyKey" (list $root "app.showback.usage.subtitle") }}
   resourcesRefs:
     items: []
 ---
@@ -182,11 +182,11 @@ spec:
     namespace: {{ $ns }}
   widgetData:
     name: tenant
-    prefix: Tenant
-    prefixKey: app.showback.filter.tenant
+    prefix: {{ include "portal.tenancyText" (list $root "Tenant" "Organization") }}
+    prefixKey: {{ include "portal.tenancyKey" (list $root "app.showback.filter.tenant") }}
     queryParam: tenant
-    placeholder: All tenants
-    placeholderKey: app.showback.usage.all-tenants
+    placeholder: {{ include "portal.tenancyText" (list $root "All tenants" "All organizations") }}
+    placeholderKey: {{ include "portal.tenancyKey" (list $root "app.showback.usage.all-tenants") }}
     allowClear: true
     size: middle
     options: []
@@ -386,8 +386,8 @@ spec:
     columns:
       {{- if eq $mode "platform" }}
       - valueKey: tenant
-        title: Tenant
-        titleKey: app.showback.common.tenant
+        title: {{ include "portal.tenancyText" (list $root "Tenant" "Organization") }}
+        titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.common.tenant") }}
       {{- end }}
       - valueKey: blueprint
         title: Blueprint

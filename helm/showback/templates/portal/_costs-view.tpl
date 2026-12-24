@@ -198,8 +198,8 @@ spec:
       - {id: tagonly, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sbc-tagonly, namespace: {{ $ns }}}
       - {id: grain, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sbc-grain, namespace: {{ $ns }}}
       - {id: dates, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rangepickers, verb: GET, name: sba-dates, namespace: {{ $ns }}}
-{{- range $s := list (dict "n" "org" "param" "org" "prefix" "Organization" "pk" "app.showback.costs.org" "ph" "All organizations" "phk" "app.showback.costs.all-orgs" "list" "orgs")
-                      (dict "n" "tenant" "param" "tenant" "prefix" "Tenant" "pk" "app.showback.filter.tenant" "ph" "All tenants" "phk" "app.showback.usage.all-tenants" "list" "tenants")
+{{- range $s := list (dict "n" "org" "param" "org" "prefix" (include "portal.tenancyText" (list $ "Organization" "Platform")) "pk" (include "portal.tenancyKey" (list $ "app.showback.costs.org")) "ph" (include "portal.tenancyText" (list $ "All organizations" "All platforms")) "phk" (include "portal.tenancyKey" (list $ "app.showback.costs.all-orgs")) "list" "orgs")
+                      (dict "n" "tenant" "param" "tenant" "prefix" (include "portal.tenancyText" (list $ "Tenant" "Organization")) "pk" (include "portal.tenancyKey" (list $ "app.showback.filter.tenant")) "ph" (include "portal.tenancyText" (list $ "All tenants" "All organizations")) "phk" (include "portal.tenancyKey" (list $ "app.showback.usage.all-tenants")) "list" "tenants")
                       (dict "n" "service" "param" "blueprint" "prefix" "Service" "pk" "app.showback.costs.service" "ph" "All services" "phk" "app.showback.costs.all-services" "list" "services")
                       (dict "n" "tagkey" "param" "tagKey" "prefix" "Group by tag" "pk" "app.showback.costs.tag" "ph" "No grouping" "phk" "app.showback.costs.no-tag" "list" "tagKeys" "multiple" true)
                       (dict "n" "tagonly" "param" "tag" "prefix" "Only this tag" "pk" "app.showback.costs.only-tag" "ph" "All rows" "phk" "app.showback.costs.all-tags" "list" "tagPairs" "multiple" true) }}
@@ -281,8 +281,8 @@ spec:
     showIcon: true
     title: Too many rows to show or export
     titleKey: app.showback.costs.narrow.title
-    description: "A cut list would not add up to the real total, so none is shown. Narrow the selection: one organization, tenant or service, a shorter range, or one row per month."
-    descriptionKey: app.showback.costs.narrow.description
+    description: "{{ include "portal.tenancyText" (list $ "A cut list would not add up to the real total, so none is shown. Narrow the selection: one organization, tenant or service, a shorter range, or one row per month." "A cut list would not add up to the real total, so none is shown. Narrow the selection: one organization or service, a shorter range, or one row per month.") }}"
+    descriptionKey: {{ include "portal.tenancyKey" (list $ "app.showback.costs.narrow.description") }}
   resourcesRefs:
     items: []
 ---
@@ -370,11 +370,11 @@ spec:
         title: Period
         titleKey: app.showback.costs.col.period
       - valueKey: organization
-        title: Organization
-        titleKey: app.showback.costs.org
+        title: {{ include "portal.tenancyText" (list $ "Organization" "Platform") }}
+        titleKey: {{ include "portal.tenancyKey" (list $ "app.showback.costs.org") }}
       - valueKey: tenant
-        title: Tenant
-        titleKey: app.showback.common.tenant
+        title: {{ include "portal.tenancyText" (list $ "Tenant" "Organization") }}
+        titleKey: {{ include "portal.tenancyKey" (list $ "app.showback.common.tenant") }}
       - valueKey: service
         title: Service
         titleKey: app.showback.costs.service
