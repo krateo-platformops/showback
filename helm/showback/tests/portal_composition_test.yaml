@@ -73,16 +73,17 @@ tests:
       - equal: {path: 'metadata.annotations["krateo.io/nav-label-key"]', value: app.showback.nav.showback}
       - equal: {path: 'metadata.annotations["krateo.io/nav-group-key"]', value: app.portal.nav-group.administration}
       - equal: {path: 'metadata.annotations["krateo.io/nav-order"]', value: "37"}
-  - it: the admin tabs are the four the page promises
+  - it: the admin tabs are the page's promises, the Costs tab second
     set: *on
     template: templates/portal/costs-platform.yaml
     documentSelector: {path: metadata.name, value: sba-tabs}
     asserts:
       - isKind: {of: Tabs}
       - equal: {path: "spec.widgetData.items[0].label", value: Tenants}
-      - equal: {path: "spec.widgetData.items[1].label", value: Price list}
-      - equal: {path: "spec.widgetData.items[2].label", value: Meter catalog}
-      - equal: {path: "spec.widgetData.items[3].label", value: Charges}
+      - equal: {path: "spec.widgetData.items[1].label", value: Costs}
+      - equal: {path: "spec.widgetData.items[2].label", value: Price list}
+      - equal: {path: "spec.widgetData.items[3].label", value: Meter catalog}
+      - equal: {path: "spec.widgetData.items[4].label", value: Charges}
   - it: the Add charge form posts a Charge and overrides only metadata and spec
     set: *on
     template: templates/portal/costs-platform.yaml
@@ -119,7 +120,7 @@ tests:
       - equal: {path: metadata.namespace, value: krateo-showback}
       - contains:
           path: rules
-          content: {apiGroups: [templates.krateo.io], resources: [restactions], resourceNames: [showback-composition-platform, showback-utilization-platform], verbs: [get]}
+          content: {apiGroups: [templates.krateo.io], resources: [restactions], resourceNames: [showback-composition-platform, showback-utilization-platform, showback-costs-platform], verbs: [get]}
       - contains:
           path: rules
           content: {apiGroups: [widgets.templates.krateo.io], resources: [forms], resourceNames: [sba-add-charge], verbs: [get]}

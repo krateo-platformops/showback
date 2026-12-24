@@ -18,7 +18,8 @@ import (
 	"github.com/krateo-platformops/showback/internal/store"
 )
 
-// Routes registers all endpoints on a mux.
+// Routes registers all endpoints on a mux: exactly the routes of the table in routes.go, which the OpenAPI document (openapi.json,
+// served at GET /openapi.json) describes and which routes_test.go compares with it in both directions.
 //
 // Write endpoints (POST /v1/usage, POST /v1/pricelists, POST /v1/admin/rerate) are protected by
 // az when its mode is enforce; mode off lifts that (tests only). A nil az refuses every write. Read endpoints are not: see the README.
@@ -28,43 +29,9 @@ func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authentic
 		o(h)
 	}
 
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-	mux.HandleFunc("GET /readyz", h.readyz)
-	// What this showback accepts that an older one refuses, for a writer that would otherwise find out by having a batch refused.
-	// Public like /healthz: it says nothing about any tenant. A showback that predates it answers 404, which is the answer "no".
-	mux.HandleFunc("GET /v1/capabilities", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"usagePieces": true, "usagePieceEpoch": true, "usageSamples": h.st.SamplesEnabled()})
-	})
-
-	mux.HandleFunc("POST /v1/usage", h.ingestUsage)
-	mux.HandleFunc("POST /v1/pricelists", h.upsertPrices)
-	mux.HandleFunc("GET /v1/pricelists", h.listPrices)
-	mux.HandleFunc("GET /v1/showback", h.queryShowback)
-	mux.HandleFunc("GET /v1/tags", h.listTags)
-	mux.HandleFunc("POST /v1/admin/rerate", h.rerate)
-	mux.HandleFunc("POST /v1/admin/remeter", h.remeter)
-	mux.HandleFunc("GET /v1/usage/sum", h.usageSum)
-	mux.HandleFunc("GET /v1/observed/sum", h.observedSum)
-
-	// Composition-level showback: the resource ledger, the observed denominators and the feed heartbeats.
-	mux.HandleFunc("POST /v1/resources", h.ingestResources)
-	mux.HandleFunc("GET /v1/resources", h.openResources)
-	mux.HandleFunc("POST /v1/observed", h.ingestObserved)
-	mux.HandleFunc("POST /v1/samples", h.ingestSamples)
-	mux.HandleFunc("POST /v1/heartbeat", h.heartbeat)
-	mux.HandleFunc("POST /v1/roster", h.roster)
-
-	// Reads for the portal pages. Like GET /v1/showback they carry no credential: a tenant page reads them through a RESTAction the
-	// guard policy pins to its tenant, and only the platform's own RESTActions may leave the tenant out (see the README).
-	mux.HandleFunc("GET /v1/feeds", h.listFeeds)
-	mux.HandleFunc("GET /v1/unattributed", h.listUnattributed)
-	mux.HandleFunc("GET /v1/composition-items", h.compositionItems)
-	// Utilization over a range (average, peak and latest of the stored windows, bucketed): see utilization.go. Like the reads above.
-	mux.HandleFunc("GET /v1/utilization", h.utilization)
-	// The tenant's AI credit, from the credit state ConfigMap (see credit.go): per tenant only, no token, like the reads above.
-	mux.HandleFunc("GET /v1/credit", h.creditRead)
+	for _, rt := range h.routes() {
+		mux.HandleFunc(rt.Method+" "+rt.Path, rt.handler)
+	}
 }
 
 // Option configures Routes.
