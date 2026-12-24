@@ -364,6 +364,55 @@ Two loops in the service (enabled by `compositionShowback.derive` and `.checker`
   `Alert` objects count those markers (`Body LIKE '%marker%'`, threshold at least 1 because the comparison is `>=`), in `alert.namespace` for the log
   service `alert.serviceName`.
 
+### Cost budgets (the `Budget` resource)
+
+A `Budget` (`showback.krateo.io/v1alpha1`, namespaced, in the platform namespace) is an **advisory** limit on the cost showback rates in one
+calendar month (UTC), for one organization, one tenant, one blueprint or one tag, with one to five thresholds in percent of the limit. It
+blocks nothing. Switch the loop on with `compositionShowback.budgets.enabled` (needs `compositionShowback.enabled` for the CRD).
+
+```yaml
+apiVersion: showback.krateo.io/v1alpha1
+kind: Budget
+metadata: {name: web-april, namespace: krateo-system}
+spec:
+  scope: {kind: tenant, name: acme}      # org | tenant | blueprint (name), or tag (tagKey and tagValue, no name)
+  limit: "1200"                          # a decimal greater than zero, in the currency below
+  currency: EUR                          # only cost rated in this currency counts; it cannot be changed later
+  thresholds: [50, 80, 100]              # one to five percentages, ascending, 1 to 1000
+```
+
+- **Who writes it.** Platform administrators only, and only in the platform namespace: a Kyverno policy refuses everyone else, and a budget
+  anywhere else is marked `NotHonoured` and counts nothing. The scope and the currency cannot be changed after creation (create a new
+  budget). The refusals use fixed texts and never repeat what was typed.
+- **What it counts.** The daily rollups, `showback_daily` (org, tenant, blueprint) or `showback_daily_by_tag` with the budget's own tag key
+  and value pinned, so a record that carries several tags is counted once. It reads rated cost only, in the budget's currency.
+- **When.** Every `budgets.interval` (5 minutes). The rollups refresh every 5 minutes, so a threshold is recorded about 10 to 15 minutes after
+  the usage row is rated. Cost that is derived from the resource ledger is rated per closed hour plus the derivation grace, so it can be an
+  hour or more later.
+- **Status.** `spent`, `percentUsed`, the thresholds reached (`crossed`, each once per month with its time), the last twelve finished months
+  (`history`), and the conditions `Ready`, `PriceGap` (usage with no price exists in the scope: the spend is a lower bound, never read as
+  "under budget"), `DataStale` (a feed of the scope has not reported recently) and `CurrencyMismatch` (cost in another currency exists and is not added).
+- **Marks.** A threshold reached is recorded once per month, with the limit it was reached at, and a re-rate that lowers the spend never
+  withdraws or repeats it. Editing the budget re-arms it: a threshold that is no longer in the spec drops out; after a change of the
+  limit, a threshold that the spend no longer reaches at the new limit drops out and is noticed again when it is reached, while one still
+  reached stays and is not noticed twice. A threshold first reached later (a late row, a lowered limit, a threshold added) is recorded
+  then. Every notice has a number of its own within the month, so a threshold noticed a second time is a new notice. At the turn of the
+  month the month that ended is evaluated one last time and archived in `history`; a notice for it that cannot be sent is kept in
+  `status.previous` and tried again every pass beside the new month, which is evaluated all the same. Rows that arrive for a finished
+  month after that are not noticed.
+- **Who reads a budget.** Administrators write budgets and read them with `kubectl` or the API. A tenant has no right on the object, which
+  lives in the platform namespace; the portal page of part 3 shows a tenant the budgets of its own tenant (scope tenant, its name) through
+  showback's own read, filtered to the caller's tenant.
+- **Removing the chart or going back.** The `Budget` CRD is kept when the chart is uninstalled (as the other showback CRDs), so the
+  budgets and their status stay in the cluster and come back with the chart. They are deleted only if the CRD itself is deleted (for
+  example `kubectl delete crd budgets.showback.krateo.io`): to keep them, never delete the CRD, and export them first with
+  `kubectl get budgets -A -o yaml`. A release without the Budget resource (going back to an older chart) leaves the CRD and the objects
+  in place, unused and unevaluated.
+- **Where it runs.** On the platform whose showback holds the cost, which is the main platform. A customer platform (a child) runs no
+  showback of its own: its cost is read into the main platform's showback by a read-only identity, so its budgets are budgets of the main
+  platform (scope tenant, or a tag). Nothing is evaluated inside a child.
+- **Not in this release.** Notices (Events and Alerts), the portal pages and mail. The status is the record.
+
 ### In-child telemetry is showback only (`source = 'otel'`)
 
 Only usage measured outside the child is billed. A usage record whose `source` is `otel`
