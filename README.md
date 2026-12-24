@@ -435,7 +435,19 @@ spec:
   platform and none is added here: where HyperDX sends a firing is the alerting stack's setting.
 - **A limit.** One Alert per threshold means up to five Alerts per budget. Above about 100 budgets (500 Alerts) the cost of the Alert side
   has not been measured: measure before going there.
-- **Not in this release.** The portal pages and mail. The status is the record.
+- **Pages (with `portal.composition.enabled` and `compositionShowback.budgets.enabled`).** Two pages, both read-only apart from one form:
+  - *Budgets* (admins, in the showback namespace, `portal.composition.nav.budgetsAdmin`): every Budget of the platform namespace with its limit, spend,
+    percent used, the thresholds reached and two tags (status: not evaluated, within, threshold reached, over; data: complete, some usage without a price,
+    feed late), read from the Kubernetes API as the signed-in person; and the form that creates a Budget, as that person (the CRD's own rules and the
+    admin-only policy refuse what is wrong, with their fixed texts; the form checks nothing of its own).
+  - *Budgets* (a tenant, in its own namespace, `portal.composition.nav.budgets`): the tenant's OWN budgets, read-only. Budgets are admin objects in the
+    platform namespace and a tenant has no right there, so the page reads `GET /v1/budgets?tenant=<t>`: the budgets whose scope is that tenant (a budget
+    of an organization, a blueprint or a tag is for the admins), with limit, currency, period, spent (a decimal string), percent used, thresholds, the
+    thresholds reached and when, `priceGap`, `dataStale`, `evaluated`; never the description, never a tag, never another tenant. A tenant with no budget
+    gets `{"items":[]}`, the same answer whether other budgets exist or not. Like `/v1/credit`, the read carries no token: the generated RESTAction
+    `showback-tenant-budgets` has ONE path, `/v1/budgets?tenant=<the tenant of the namespace label>`, which the guard policy admits for that tenant only
+    (another tenant's name, no tenant, two tenants and any other query are refused).
+- **Not in this release.** Mail. The status is the record.
 
 ### In-child telemetry is showback only (`source = 'otel'`)
 

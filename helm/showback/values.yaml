@@ -270,6 +270,20 @@ portal:
         label: Showback
         icon: fa-chart-pie
         order: "37"
+      # The Budgets pages, rendered only with compositionShowback.budgets.enabled: the tenant's own budget (read-only) and the admins' list with the
+      # form that creates a Budget. Budgets are advisory; the pages show where a budget stands and block nothing.
+      budgets:
+        path: /budgets
+        group: Administration
+        label: Budgets
+        icon: fa-gauge
+        order: "38"
+      budgetsAdmin:
+        path: /budgets-admin
+        group: Administration
+        label: Budgets (all)
+        icon: fa-gauge-high
+        order: "39"
     # The AI credit bar of the tenant Costs page reads GET /v1/credit, which reads ONE entry of the ConfigMap the credit enforcer (the
     # trial-reaper) writes: one data key per tenant namespace, a JSON object with the plan, the state, the allowance and the spend. That
     # ConfigMap is the single source of a tenant's allowance, plan, spend and state: the chart keeps no table of its own, and a tenant with

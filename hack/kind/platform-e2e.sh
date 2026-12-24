@@ -291,9 +291,9 @@ waitFor 120 sh -c "[ \"\$(kubectl -n tenant-erin get $PAGE_KINDS -o name | wc -l
 step "9. Composition showback: the CRDs, the controllers, the Charge policies"
 helm upgrade showback "$S/showback" -n $NS -f "$S/values.yaml" --set-string priceList.load.revision=2 \
   --set compositionShowback.enabled=true --set compositionShowback.charges.policies.enabled=true --set compositionShowback.alert.enabled=false \
-  --set portal.composition.enabled=true --wait --timeout 10m >"$S/up3.log" 2>&1 \
+  --set portal.composition.enabled=true --set compositionShowback.budgets.enabled=true --wait --timeout 10m >"$S/up3.log" 2>&1 \
   && pass "helm upgrade with compositionShowback and its Charge policies on" || { cat "$S/up3.log"; abort "upgrade with compositionShowback"; }
-for c in meterdefinitions pricelists charges; do k wait --for=condition=established "crd/$c.showback.krateo.io" --timeout=60s >/dev/null && pass "CRD $c established" || fail "CRD $c"; done
+for c in meterdefinitions pricelists charges budgets; do k wait --for=condition=established "crd/$c.showback.krateo.io" --timeout=60s >/dev/null && pass "CRD $c established" || fail "CRD $c"; done
 expect "$(k get crd charges.showback.krateo.io -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}')" keep "the CRDs are kept on uninstall"
 # Kyverno maps the kinds it matches when its controllers start: restart them now that the CRDs exist.
 k -n kyverno rollout restart deploy/kyverno-admission-controller deploy/kyverno-background-controller >/dev/null
@@ -458,6 +458,26 @@ deny tenant-bob showback-tenant-composition "$(sed -n 1p <<<"$COMP_ALICE")"
 deny alice showback-tenant-composition "$ROWS_ALICE"
 deny alice showback-tenant-costs "$(sed -n 1p <<<"$COMP_ALICE")"
 deny alice my-costs "$ROWS_ALICE"
+# The Budgets page: one more generated RESTAction per tenant (policy showback-tenant-budgets-page), one path, pinned to the tenant.
+waitFor 180 sh -c "kubectl get generatingpolicy/showback-tenant-budgets-page -o jsonpath='{.status.conditionStatus.ready}' | grep -qx true" \
+  && pass "generatingpolicy/showback-tenant-budgets-page ready" || fail "showback-tenant-budgets-page not ready: $(k get generatingpolicy/showback-tenant-budgets-page -o jsonpath='{.status.conditionStatus}')"
+for t in alice tenant-bob; do
+  waitFor 120 sh -c "kubectl -n $t get restaction showback-tenant-budgets && kubectl -n $t get flex page-budgets" && pass "$t: the guard admitted the generated RESTAction showback-tenant-budgets, and the Budgets page exists" || fail "$t: no Budgets page"
+done
+BUDGETS_ALICE=$(stage_paths alice showback-tenant-budgets); BUDGETS_BOB=$(stage_paths tenant-bob showback-tenant-budgets)
+expect "$BUDGETS_ALICE" "/v1/budgets?tenant=alice" "the budgets path is pinned to alice, from the label"
+expect "$BUDGETS_BOB" "/v1/budgets?tenant=bob" "and bob's to bob"
+allow_stage alice showback-tenant-budgets "$BUDGETS_ALICE"
+# PLANTED: another tenant's name in the path, no tenant, two tenants, a different filter, the right path in the wrong RESTAction or the wrong namespace
+deny alice showback-tenant-budgets "/v1/budgets?tenant=bob"
+deny alice showback-tenant-budgets "/v1/budgets"
+deny alice showback-tenant-budgets "/v1/budgets?tenant=alice&tenant=bob"
+deny alice showback-tenant-budgets "/v1/budgets?tenant=alice&org=acme"
+deny tenant-bob showback-tenant-budgets "$BUDGETS_ALICE"
+deny alice showback-tenant-costs "$BUDGETS_ALICE"
+deny alice showback-tenant-budgets "$ROWS_ALICE"
+deny alice showback-tenant-budgets "$BUDGETS_ALICE" POST
+expect "$(k auth can-i get restactions.templates.krateo.io/showback-tenant-budgets -n tenant-bob --as alice 2>/dev/null)" no "alice cannot read bob's budgets RESTAction"
 deny alice showback-tenant-costs "$ROWS_ALICE" POST
 # exportJwt (the requester's own token) is for the showback namespace only
 probe_jwt() { cat <<EOF2

@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""The Budgets pages (tenant and admin): valid widgets, the tenant sees only its own, texts have keys, numbers are strings.
+
+Rendered with budgets on: the admin objects in the showback namespace, and the tenant objects as the GeneratingPolicy showback-tenant-budgets-page
+generates them (L.template_objects). Checked:
+  1. every widget validates against the frontend CRDs of the chart's floor (the same check as the other pages);
+  2. the tenant RESTAction has ONE stage, to the showback endpoint, whose path is exactly /v1/budgets?tenant=<the tenant of the namespace>, which is
+     in the guard policy's allow-list for that tenant and not in it for another (planted: the same path for another tenant);
+  3. the tenant Role: get on the named widgets and the one RESTAction, list on flexes, nothing else, never a ClusterRole;
+  4. the filter and the table, run with jq over planted API answers: the table rows carry decimal strings (never numbers), the status tags are the
+     right ones (not evaluated, within, threshold reached, over), the page chooses the table or the empty widget, and a failed read is not "no budget";
+  5. every text has its translation key beside it (titles, subtitles, texts, columns, options, form labels and help texts, tags).
+Three PLANTED CONTROLS (a wrong key in a column, a number where a string belongs, a widget with a text and no key) must each be reported.
+Requires: helm, jq, python3 with PyYAML and jsonschema.
+"""
+import copy, json, os, re, shutil, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import portal_lib as L
+
+fails = []
+
+
+def check(cond, msg):
+    print(("PASS  " if cond else "FAIL  ") + msg)
+    if not cond:
+        fails.append(msg)
+
+
+ON = ["--set", "tenantView.enabled=true", "--set", "portal.enabled=true", "--set", "compositionShowback.enabled=true",
+      "--set", "portal.composition.enabled=true", "--set", "compositionShowback.budgets.enabled=true"]
+tmp = tempfile.mkdtemp()
+try:
+    schemas = L.crd_schemas(tmp, L.floor())
+    docs = L.render(tmp, *ON)
+    off = L.render(tmp, *ON[:-2], "--set", "compositionShowback.budgets.enabled=false")
+finally:
+    shutil.rmtree(tmp)
+
+NS = "krateo-showback"
+check(not [d for d in off if "budgets" in d["metadata"].get("name", "") and d["kind"] in ("Flex", "Table", "Form", "RESTAction", "GeneratingPolicy")],
+      "budgets off: no Budgets page, no RESTAction, no policy is rendered")
+admin = [d for d in docs if d["metadata"].get("namespace") == NS and (d["metadata"]["name"].startswith("budgets-") or d["metadata"]["name"] in ("page-budgets-admin", "showback-budgets-platform"))]
+pol = next(d for d in docs if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-budgets-page")
+tenant = L.template_objects(pol, "acme", "acme")
+widgets = [d for d in admin + tenant if d["apiVersion"].startswith(L.GROUP)]
+na, nt = len([d for d in admin if d["apiVersion"].startswith(L.GROUP)]), len([d for d in tenant if d["apiVersion"].startswith(L.GROUP)])
+check((na, nt) == (6, 4), f"admin page: 6 widgets (page, header, table, empty, heading, form); tenant page: 4 (page, header, table, empty): {na}, {nt}")
+
+# 1. valid against the CRDs
+for w in widgets:
+    errs = L.validate(w, schemas)
+    check(not errs, f"{w['kind']}/{w['metadata']['name']} is valid against the frontend CRDs" + ("" if not errs else f": {errs[:2]}"))
+bad = copy.deepcopy(next(w for w in widgets if w["kind"] == "Table"))
+bad["spec"]["widgetData"]["columns"][0]["bogusField"] = 1
+check(L.validate(bad, schemas), "PLANTED CONTROL: a field the CRD does not know is reported")
+
+# 2. the tenant's RESTAction and the guard
+ra = next(d for d in tenant if d["kind"] == "RESTAction")
+stages = ra["spec"]["api"]
+check(len(stages) == 1 and stages[0]["endpointRef"]["name"] == "showback-endpoint" and stages[0].get("verb") == "GET" and "exportJwt" not in stages[0],
+      "the tenant RESTAction has one stage: a GET to the showback endpoint, with no forwarded token")
+check(stages[0]["path"].strip() == "/v1/budgets?tenant=acme", f"its path is pinned to the tenant of the namespace: {stages[0]['path'].strip()}")
+guard = next(d for d in docs if d["kind"] == "ValidatingPolicy" and d["metadata"]["name"] == "showback-endpoint-guard")
+bp = next(v["expression"] for v in guard["spec"]["variables"] if v["name"] == "budgetsPaths")
+allowed = [p.replace("__TENANT__", "acme") for p in re.findall(r"'([^']*)'", bp.split(".map")[0])]
+check(stages[0]["path"].strip() in allowed, "the guard's allow-list for the tenant acme admits that path")
+check("/v1/budgets?tenant=bob" not in allowed and "/v1/budgets" not in allowed and "/v1/budgets?tenant=acme&tenant=bob" not in allowed,
+      "PLANTED CONTROL: another tenant's path, no tenant, and two tenants are not in the allow-list")
+check(any("showback-tenant-budgets" in v.get("expression", "") and "budgetsPaths" in v["expression"] for v in guard["spec"]["validations"]),
+      "the guard admits showback-tenant-budgets only with the budgets paths")
+
+# 3. the tenant Role
+role = next(d for d in tenant if d["kind"] == "Role")
+rb = next(d for d in tenant if d["kind"] == "RoleBinding")
+check(not [d for d in tenant if d["kind"] in ("ClusterRole", "ClusterRoleBinding")], "no ClusterRole for the tenant")
+check(all(set(r["verbs"]) <= {"get", "list"} and "*" not in r.get("resources", []) and "*" not in r.get("resourceNames", []) for r in role["rules"]), "the Role grants get and list only, no wildcard")
+named = {n for r in role["rules"] for n in r.get("resourceNames", [])}
+check({w["metadata"]["name"] for w in widgets if w in tenant} | {"showback-tenant-budgets"} == named, f"the Role names exactly the tenant's widgets and its RESTAction ({sorted(named)})")
+check(rb["subjects"] == [{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": "acme"}], "bound to the user of the tenant only")
+
+# 4. the filter and the table over planted answers
+flt = ra["spec"]["filter"]
+api = {"budgets": {"items": [
+    {"name": "b-over", "limit": "100.5", "currency": "EUR", "spent": "120.250000", "percentUsed": "119", "thresholds": [80, 100], "crossed": [{"threshold": 80, "at": "x"}, {"threshold": 100, "at": "y"}], "priceGap": False, "dataStale": False, "evaluated": True},
+    {"name": "b-near", "limit": "100", "currency": "EUR", "spent": "85.000000", "percentUsed": "85", "thresholds": [80], "crossed": [{"threshold": 80, "at": "x"}], "priceGap": True, "dataStale": False, "evaluated": True},
+    {"name": "b-ok", "limit": "100", "currency": "EUR", "spent": "10", "percentUsed": "10", "thresholds": [80], "crossed": [], "priceGap": False, "dataStale": True, "evaluated": True},
+    {"name": "b-new", "limit": "100", "currency": "EUR", "thresholds": [80], "evaluated": False}]}}
+out = json.loads(L.run("jq", "-c", flt, inp=json.dumps(api)).stdout)
+check([i["name"] for i in out["items"]] == ["b-over", "b-near", "b-ok", "b-new"] and out["items"][0]["crossed"] == [80, 100], "the filter keeps the budgets and turns the crossings into numbers")
+tbl = next(w for w in tenant if w["kind"] == "Table")
+wd, _ = L.resolve(tbl, out)
+rows = wd["dataSource"]
+cell = lambda r, k: next(c for c in r if c["valueKey"] == k)
+check(len(rows) == 4 and all(isinstance(cell(r, "limit").get("decimalValue"), str) and isinstance(cell(r, "spent").get("decimalValue"), str) for r in rows), "every number cell is a decimal STRING")
+check(all(re.fullmatch(r"\d+(\.\d+)?", cell(r, k)["decimalValue"]) for r in rows for k in ("limit", "spent")), "and a valid decimal (no exponent, no sign)")
+check([cell(r, "status")["stringValueKey"] for r in rows] == ["app.showback.budgets.status.over", "app.showback.budgets.status.reached", "app.showback.budgets.status.ok", "app.showback.budgets.status.pending"], "the status tags: over, threshold reached, within, not evaluated")
+check([cell(r, "data")["stringValueKey"] for r in rows] == ["app.showback.budgets.data.complete", "app.showback.budgets.data.gap", "app.showback.budgets.data.late", "app.showback.budgets.data.complete"], "the data tags: complete, price gap, late")
+check(cell(rows[0], "crossed")["stringValue"] == "80 %, 100 %" and cell(rows[2], "crossed")["stringValue"] == "-" and cell(rows[3], "used")["stringValue"] == "-", "thresholds reached are listed; nothing reached or not evaluated shows a dash")
+check(not any("name" in c and c["valueKey"] != "name" and "globex" in json.dumps(c) for r in rows for c in r), "no foreign tenant name in the cells")
+flex = next(w for w in tenant if w["kind"] == "Flex")
+chosen = lambda o: [i["resourceRefId"] for i in L.resolve(flex, o)[0]["items"]]
+check(chosen(out) == ["header", "table"], "with budgets the page shows the header and the table")
+check(chosen({"items": [], "error": None}) == ["header", "empty"], "without a budget: header and the empty widget")
+check(chosen({"items": [], "error": "x"}) == ["header", "empty"], "a failed read: the empty widget, which says it failed")
+empty = next(w for w in tenant if w["kind"] == "Result")
+check(L.resolve(empty, {"items": [], "error": "x"})[0]["titleKey"] == "app.showback.budgets.error.title" and L.resolve(empty, {"items": [], "error": None})[0]["titleKey"] == "app.showback.budgets.empty.title", "a failed read is not 'no budget': its own heading key")
+# the admin filter, over the Kubernetes list
+aft = next(d for d in admin if d["kind"] == "RESTAction")["spec"]["filter"]
+k8s = {"budgets": {"items": [
+    {"metadata": {"name": "z-tag"}, "spec": {"scope": {"kind": "tag", "tagKey": "team", "tagValue": "blue"}, "limit": "5", "currency": "USD", "thresholds": [50]}, "status": {"spent": "1.000000", "percentUsed": "20", "evaluatedAt": "t", "unratedRows": 2, "crossed": []}},
+    {"metadata": {"name": "a-org"}, "spec": {"scope": {"kind": "org", "name": "acme"}, "limit": "9", "currency": "USD", "thresholds": [50]}}]}}
+aout = json.loads(L.run("jq", "-c", aft, inp=json.dumps(k8s)).stdout)
+check([i["name"] for i in aout["items"]] == ["a-org", "z-tag"] and aout["items"][1]["scope"] == "team=blue" and aout["items"][1]["priceGap"] is True and aout["items"][0]["evaluated"] is False, "the admin filter: sorted, a tag scope as key=value, a price gap, not evaluated")
+atbl = next(w for w in admin if w["kind"] == "Table")
+awd, _ = L.resolve(atbl, aout)
+check(len(awd["dataSource"]) == 2 and cell(awd["dataSource"][1], "scope")["stringValue"] == "tag: team=blue", "the admin table has the scope column")
+form = next(w for w in admin if w["kind"] == "Form")
+spec = form["spec"]["widgetData"]["actions"]["rest"][0]["payloadToOverride"]
+payload = L.jq(spec[1]["value"], {"json": {"scopeKind": "tag", "tagKey": "team", "tagValue": "blue", "limit": "250.00", "currency": "EUR", "thresholds": "50, 80,100", "description": ""}})
+check(payload == {"scope": {"kind": "tag", "tagKey": "team", "tagValue": "blue"}, "limit": "250.00", "currency": "EUR", "thresholds": [50, 80, 100]}, f"the form's spec: a tag scope, the limit as typed, thresholds as numbers ({payload})")
+payload2 = L.jq(spec[1]["value"], {"json": {"scopeKind": "tenant", "scopeName": "acme", "limit": "1", "currency": "EUR", "thresholds": "100", "description": "note"}})
+check(payload2["scope"] == {"kind": "tenant", "name": "acme"} and payload2["description"] == "note" and payload2["thresholds"] == [100], "a tenant scope has a name and no tag; a description is kept")
+check(L.jq(spec[0]["value"], {"json": {"name": "b1"}}) == {"name": "b1", "namespace": "krateo-system"}, "the Budget is created in the platform namespace")
+
+# 5. every text has its key
+TEXT = {"PageHeader": ["title", "subtitle"], "Paragraph": ["text"], "Result": ["title", "subTitle"], "Table": [], "Form": [], "Flex": []}
+def lacks(w):
+    out, wd = [], w["spec"].get("widgetData", {})
+    for f in TEXT.get(w["kind"], []):
+        if isinstance(wd.get(f), str) and wd[f].strip() and not wd.get(f + "Key"):
+            out.append(f"{w['metadata']['name']}.{f}")
+    for c in wd.get("columns", []) or []:
+        if c.get("title") and not c.get("titleKey"):
+            out.append(f"{w['metadata']['name']} column {c.get('valueKey')}")
+    for k, p in (wd.get("schema", {}).get("properties", {}) or {}).items():
+        for f in ("title", "description"):
+            if p.get(f) and not p.get(f + "Key"):
+                out.append(f"{w['metadata']['name']} field {k}.{f}")
+    for o in wd.get("optionLabels", []) or []:
+        for op in o["options"]:
+            if not op.get("labelKey"):
+                out.append(f"{w['metadata']['name']} option {op['value']}")
+    for a in (wd.get("actions", {}) or {}).get("rest", []) or []:
+        if a.get("successMessage") and not a.get("successMessageKey"):
+            out.append(f"{w['metadata']['name']} successMessage")
+    return out
+check(not [x for w in widgets for x in lacks(w)], f"every text of every Budgets widget has its key {[x for w in widgets for x in lacks(w)]}")
+KEY = re.compile(r"^app\.showback\.[a-z0-9]+(\.[a-z0-9]+(-[a-z0-9]+)*)+$")
+keys = set(re.findall(r"app\.showback\.[a-z0-9.\-]+", json.dumps(widgets)))
+check(keys and all(KEY.match(k) for k in keys), f"all {len(keys)} keys are app.showback.<area>.<what>, lower case")
+# the tags built in jq carry a key too
+check(all("stringValueKey" in cell(r, k) for r in rows for k in ("status", "data")), "every tag cell carries stringValueKey")
+c1 = copy.deepcopy(tbl); c1["spec"]["widgetData"]["columns"][0].pop("titleKey")
+check(lacks(c1), "PLANTED CONTROL: a column title without its key is reported")
+c2 = copy.deepcopy(next(w for w in tenant if w["kind"] == "PageHeader")); c2["spec"]["widgetData"].pop("subtitleKey")
+check(lacks(c2), "PLANTED CONTROL: a subtitle without its key is reported")
+c3 = copy.deepcopy(rows[0]); next(c for c in c3 if c["valueKey"] == "limit")["decimalValue"] = 100.5
+check(not isinstance(cell(c3, "limit")["decimalValue"], str), "PLANTED CONTROL: a number where a string belongs is not a string")
+
+print(f"== {len(fails)} failed")
+sys.exit(1 if fails else 0)
