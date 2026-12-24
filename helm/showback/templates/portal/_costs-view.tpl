@@ -11,8 +11,7 @@ The export is the Table widget's own Export control (the frontend sends snowplow
 the file holds exactly the rows of the selection; CSV, JSON and PDF; snowplow writes the CSV's formula guard, the audit event and the RBAC of /call).
 The rows are computed once, as whole ten-thousandths (integers), and the table cells and the totals are written from those integers, so the cost
 column of an export adds up to the total the page shows, to the last digit. The cost and quantity cells are DECIMAL cells whose decimalValue is a plain number written as text (the type the widget definitions declare:
-"-1.5000", a point, no grouping), so a negative cost is a number and the CSV guard (which prefixes text cells that start with = + - @) leaves a text that is
-entirely a plain number alone. More than the cap (2000 rows) is not cut:
+"-1.5000", a point, no grouping), so a negative cost is a number. Amounts are plain numbers written as text. An export version whose formula guard (it prefixes text that starts with = + - @) does not recognise plain numbers puts an apostrophe in front of a negative amount in the CSV; JSON is not affected.
 a cut would give a smaller sum than the page's, so the page says "narrow the selection".
 */}}
 

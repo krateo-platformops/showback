@@ -860,7 +860,7 @@ frontend-crds floor of the chart (the widgets used are all declared there).
   `POST /export` for the table's own read with the page's selection (`extras`), so the file holds exactly the rows of the selection, read with the
   signed-in person's rights (an export never returns more than the same `/call`), and snowplow writes the audit event and the formula guard (text cells that
   start with `=`, `+`, `-`, `@`, tab or CR get a leading apostrophe). The tab's rows table is `exportable` (not switched off) and its cost and quantity cells
-  are decimal cells holding a plain number written as text (`-1.5000`, the type the widget definitions declare), so a negative cost is never taken for a formula. The table and the totals are written from the same whole ten-thousandths, so the cost
+  are decimal cells holding a plain number written as text (`-1.5000`, the type the widget definitions declare). An export version whose formula guard does not recognise plain numbers puts an apostrophe in front of a negative amount in the CSV (JSON is not affected); see https://github.com/krateo-platformops/snowplow/issues/2008. The table and the totals are written from the same whole ten-thousandths, so the cost
   column of the file adds up to the total the page shows, to the last digit. More than **2000 rows** are neither shown nor exported: a cut list would not
   add up to the total, so the page says "narrow the selection". The tenant page's tables carry the same control, so a tenant exports its own list and no
   more (the RESTAction of that page reads that one tenant). The page needs the portal frontend version that ships the Table export (1.8.232 or later).

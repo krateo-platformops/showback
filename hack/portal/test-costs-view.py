@@ -6,8 +6,8 @@
    parameter, "*" and empty mean "all", a bad range falls back to the month, and the API is always asked at daily grain.
 3. The numbers: the table, the totals and the cost column are written from the same integers (ten-thousandths), so what an export of the table
    holds (its cost cells, the very ones the table shows) adds up to the total the page shows, to the last digit, per currency, per day and per month.
-   The cost and quantity cells are numbers (decimal cells), never text, so the export's formula guard (text cells starting with = + - @) cannot
-   alter a negative cost, and a text cell that starts like a formula is left to that guard (the table itself is not exportable=false).
+   The cost and quantity cells are decimal cells whose decimalValue is a plain number written as text ("-1.5000"), as the widget definitions declare; every resolved
+   table is validated against them. A text cell that starts like a formula is left to the export's guard (the table itself is not exportable=false).
 4. More rows than the cap are not cut: no table, a notice; a failed read is the error notice, never an empty table.
 5. The Role names every object the tab reads.
 
