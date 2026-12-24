@@ -10,8 +10,9 @@ own day is UTC. Nothing here widens what the API answers: the same token and the
 The export is the Table widget's own Export control (the frontend sends snowplow's POST /export for the table's own read, with the page's extras, so
 the file holds exactly the rows of the selection; CSV, JSON and PDF; snowplow writes the CSV's formula guard, the audit event and the RBAC of /call).
 The rows are computed once, as whole ten-thousandths (integers), and the table cells and the totals are written from those integers, so the cost
-column of an export adds up to the total the page shows, to the last digit. The cost and quantity cells are NUMBERS (decimal cells), so a negative
-cost is a number and the CSV guard (which prefixes text cells that start with = + - @) leaves them alone. More than the cap (2000 rows) is not cut:
+column of an export adds up to the total the page shows, to the last digit. The cost and quantity cells are DECIMAL cells whose decimalValue is a plain number written as text (the type the widget definitions declare:
+"-1.5000", a point, no grouping), so a negative cost is a number and the CSV guard (which prefixes text cells that start with = + - @) leaves a text that is
+entirely a plain number alone. More than the cap (2000 rows) is not cut:
 a cut would give a smaller sum than the page's, so the page says "narrow the selection".
 */}}
 
@@ -27,7 +28,7 @@ def f4: (if . < 0 then "-" else "" end) + ((if . < 0 then -. else . end) as $n |
 {{- define "showback.costs.viewDefs" -}}
 {{ include "showback.costs.exportDefs" . }}
 def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
-def num(k; n): { valueKey: k, kind: "jsonSchemaType", type: "decimal", decimalValue: (n / 10000) };
+def num(k; n): { valueKey: k, kind: "jsonSchemaType", type: "decimal", decimalValue: (n | f4) };
 def isd: test("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$");
 def nxt($m): ($m[0:4] | tonumber) as $y | ($m[5:7] | tonumber) as $n | (if $n == 12 then [$y + 1, 1] else [$y, $n + 1] end) | (.[0] | tostring) + "-" + (if .[1] < 10 then "0" else "" end) + (.[1] | tostring) + "-01";
 def star: tostring | if . == "*" then "" else . end;

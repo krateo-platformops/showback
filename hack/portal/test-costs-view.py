@@ -13,7 +13,7 @@
 
 Requires: helm, jq, python3 with PyYAML and jsonschema (frontend-crds are pulled anonymously unless FRONTEND_CRDS_DIR is set).
 """
-import copy, json, os, shutil, sys, tempfile
+import copy, json, os, re, shutil, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import portal_lib as L
 
@@ -95,6 +95,9 @@ ITEMS = [row("2026-12-01", "acme", "t1", "web", "cpu", "USD", 1.5, 0.123456), ro
 OVER = {"items": [{"org": "acme", "tenant": "t1", "blueprint": "web"}, {"org": "globex", "tenant": "t3", "blueprint": "db"}, {"org": "acme", "tenant": "*", "blueprint": "web"}]}
 
 
+val = lambda c: float(c["decimalValue"]) if "decimalValue" in c else c.get("stringValue")
+
+
 def ints(s):
     """A decimal text with four decimals as whole ten-thousandths (exact)."""
     neg = s.startswith("-")
@@ -116,20 +119,20 @@ for grain in ("daily", "monthly"):
     check([c["valueKey"] for c in rows_w["columns"]] == list(COLS), f"{grain}: the columns of the table, in order")
     src = rows_w["dataSource"]
     check(len(src) == (6 if grain == "daily" else 4), f"{grain}: one table row per selected row ({len(src)})")
-    check(all(c["type"] == "decimal" for r in src for c in r if c["valueKey"] in ("quantity", "cost")), f"{grain}: quantity and cost are decimal cells (numbers, never text)")
+    check(all(c["type"] == "decimal" and isinstance(c["decimalValue"], str) and re.fullmatch(r"-?[0-9]+\.[0-9]{4}", c["decimalValue"]) for r in src for c in r if c["valueKey"] in ("quantity", "cost")), f"{grain}: quantity and cost are decimal cells holding a plain number as text (\"-1.5000\": the type the definitions declare)")
     sums = {}
     for r in src:
-        m = {c["valueKey"]: c.get("decimalValue", c.get("stringValue")) for c in r}
+        m = {c["valueKey"]: val(c) for c in r}
         sums[m["currency"]] = sums.get(m["currency"], 0) + round(m["cost"] * 10000)
     page = {next(c["stringValue"] for c in t if c["valueKey"] == "currency"): ints(next(c["stringValue"] for c in t if c["valueKey"] == "cost")) for t in tot_w["dataSource"]}
     check(page == sums, f"{grain}: the cost cells add up, per currency, to the total the page shows ({sums})")
     if grain == "monthly":
-        t1 = [{c["valueKey"]: c.get("decimalValue", c.get("stringValue")) for c in r} for r in src]
+        t1 = [{c["valueKey"]: val(c) for c in r} for r in src]
         usd = [m for m in t1 if m["currency"] == "USD" and m["tenant"] == "t1"][0]
         check(usd["period"] == "2026-12" and round(usd["cost"] * 10000) == 1235 + 2000 and round(usd["quantity"] * 10000) == 37500, "monthly: the days of a month are one row (added as whole ten-thousandths)")
 neg = filt({"month": "2026-12", "costs": {"items": [row("2026-12-05", "o", "t", "web", "disk", "USD", 1, -1.5)]}, "overview": OVER})
 cell = next(c for c in L.resolve(tab["sbc-rows"], neg)[0]["dataSource"][0] if c["valueKey"] == "cost")
-check(cell["type"] == "decimal" and cell["decimalValue"] == -1.5, "a negative cost is a number cell")
+check(cell["type"] == "decimal" and cell["decimalValue"] == "-1.5000", "a negative cost is a plain number text in a decimal cell")
 odd = filt({"month": "2026-12", "costs": {"items": [row("2026-12-05", "=SUM(1)", "@t", "-web", "+m", "USD", 1, 1)]}, "overview": OVER})
 text = [c["stringValue"] for c in L.resolve(tab["sbc-rows"], odd)[0]["dataSource"][0] if c["type"] == "string"]
 check("=SUM(1)" in text and "@t" in text, "a text cell is passed on as it is (the export's own guard prefixes cells that start like a formula)")
@@ -184,7 +187,7 @@ def total(out):
 
 
 def rows_of(out):
-    return [{c["valueKey"]: c.get("decimalValue", c.get("stringValue")) for c in r} for r in L.resolve(tab["sbc-rows"], out)[0]["dataSource"]]
+    return [{c["valueKey"]: val(c) for c in r} for r in L.resolve(tab["sbc-rows"], out)[0]["dataSource"]]
 
 
 def cells_sum(out):
@@ -234,18 +237,26 @@ check("tag" in cols and all("tag" in r for r in rows_of(one)), "export: the Tag 
 RV = ONE[:3] + [keyed(BASE_ROWS[0], "env", "Untagged", 0.1, 0.1)]
 rv = filt({"month": "2026-12", "tagKey": "env", "costs": {"items": RV}, "overview": OVER})
 rw = L.resolve(tab["sbc-rows"], rv)[0]
-only_tag = lambda wd: {**wd, "dataSource": [[c for c in r if c["valueKey"] == "tag"] for r in wd["dataSource"]]}  # the Tag cells alone: the number cells are checked on their own
-resolved = lambda wd: {**tab["sbc-rows"], "spec": {**{k: v for k, v in tab["sbc-rows"]["spec"].items() if k != "widgetDataTemplate"}, "widgetData": only_tag(wd)}}
+resolved = lambda name, wd: {**tab[name], "spec": {**{k: v for k, v in tab[name]["spec"].items() if k != "widgetDataTemplate"}, "widgetData": wd}}
 tcells = [next(c for c in r if c["valueKey"] == "tag") for r in rw["dataSource"]]
 marked = [c for c in tcells if "stringValueKey" in c]
 check(len(tcells) == 4 and len(marked) == 1 and marked[0]["stringValueKey"] == "app.showback.costs.untagged" and marked[0]["stringValue"] == "Untagged" and marked[0]["color"] == "gray", "an untagged row: the Tag cell carries the key, the English fallback and the muted colour")
 plain_cells = [c for c in tcells if "stringValueKey" not in c]
 check(len(plain_cells) == 3 and sorted(c["stringValue"] for c in plain_cells) == ["Untagged", "dev", "prod"] and all("color" not in c for c in plain_cells), "a real value that reads \"Untagged\" is its own row with a plain, unmuted cell, and the other values carry no key")
-check(L.validate(resolved(rw), schemas) == [], f"the Tag cells validate against the frontend CRDs {L.validate(resolved(rw), schemas)[:3]}")
+check(L.validate(resolved("sbc-rows", rw), schemas) == [], f"the table with those cells validates against the frontend CRDs {L.validate(resolved('sbc-rows', rw), schemas)[:3]}")
 bad_cell = copy.deepcopy(rw)
 next(c for r in bad_cell["dataSource"] for c in r if "stringValueKey" in c)["stringValueKey"] = None
-check(L.validate(resolved(bad_cell), schemas) != [], "PLANTED CONTROL: a null stringValueKey is invalid (so the key is left out, not nulled)")
+check(L.validate(resolved("sbc-rows", bad_cell), schemas) != [], "PLANTED CONTROL: a null stringValueKey is invalid (so the key is left out, not nulled)")
 check(not any(c.get("stringValueKey") in (None, "") for c in tcells if "stringValueKey" in c), "no cell carries an empty key")
+# every resolved row, totals and rows, of every case above is validated against the published definitions; a number cell is the planted failing case
+for label, out_ in (("plain", plain), ("one tag", one), ("two tags", two), ("only this tag", filt_only), ("untagged and a real Untagged", rv), ("negative cost", neg), ("text that looks like a formula", odd)):
+    for name in ("sbc-rows", "sbc-totals"):
+        errs = L.validate(resolved(name, L.resolve(tab[name], out_)[0]), schemas)
+        check(errs == [], f"{label}: the resolved {name} validates against frontend-crds {floor} {errs[:2]}")
+numcell = copy.deepcopy(L.resolve(tab["sbc-rows"], plain)[0])
+next(c for r in numcell["dataSource"] for c in r if c["valueKey"] == "cost")["decimalValue"] = 1.5
+check(L.validate(resolved("sbc-rows", numcell), schemas) != [], "PLANTED CONTROL: a decimal cell whose decimalValue is a JSON number is refused")
+check(all(c["type"] == "string" for c in L.resolve(tab["sbc-rows"], odd)[0]["dataSource"][0] if c["valueKey"] in ("organization", "tenant", "service", "metric")), "text that starts like a formula stays a text cell (the export's guard prefixes it)")
 # row limit with a grouping: more rows than the cap are not cut
 many_tags = [keyed(row("2026-12-01", "o", "t%d" % i, "web", "cpu", "USD", 1, 1), "env", "v", 1, 1) for i in range(2001)]
 mt = filt({"month": "2026-12", "tagKey": "env", "costs": {"items": many_tags}, "overview": OVER})

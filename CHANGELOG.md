@@ -6,6 +6,7 @@
 
 - **Group by tag** and **Only this tag** in the Costs tab of the admin page. One or several tags (at most 5): a Tag column, the value of the tag or
   "Untagged" (no value for that tag), `key=value` for several. The cells add up to the page total with or without a grouping; the table's own Export carries the Tag column.
+- **Fixed in the same change:** the quantity and cost cells of the Costs tab wrote `decimalValue` as a JSON number, which the published widget definitions refuse (they declare a string). They are now a plain number written as text (`1234.5000`, a point, no grouping), as on the Tenants tab. The tests now validate every resolved row against the definitions.
 - **Before you upgrade:** nothing is required. A tab text without its translation shows its English text until the frontend takes `hack/portal/costs-texts.json` into its
   translation files. The Costs RESTAction gains a `tags` stage (`GET /v1/tags`, the admin's own JWT); the Role of the page names the new widgets.
 
