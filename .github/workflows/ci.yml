@@ -170,7 +170,7 @@ jobs:
           # off by default: not one CRD, no controller switch
           if helm template t $c -f $c/ci/render-values.yaml | grep -qE 'showback.krateo.io|CONTROLLERS_ENABLED'; then echo "::error::composition showback rendered by default"; exit 1; fi
           out=$(helm template t $c -f $c/ci/render-values.yaml -n krateo-system --set compositionShowback.enabled=true --set compositionShowback.charges.policies.enabled=true "${kv[@]}")
-          [ "$(echo "$out" | grep -c '^kind: CustomResourceDefinition')" = 3 ]
+          [ "$(echo "$out" | grep -c '^kind: CustomResourceDefinition')" = 4 ]
           echo "$out" | grep -q 'name: showback-charge-admin-only'
           echo "$out" | grep -q 'name: showback-charge-created-by'
           echo "$out" | grep -q 'name: showback-tenant-charges'

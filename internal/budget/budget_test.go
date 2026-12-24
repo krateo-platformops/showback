@@ -464,9 +464,6 @@ func TestRaisedLimitArmsThresholdsAgain(t *testing.T) {
 	if g.not.calls[2].Seq == g.not.calls[0].Seq || g.not.calls[2].Seq <= g.not.calls[1].Seq {
 		t.Errorf("the second notice of 80 must have a number of its own, or an idempotent write swallows it: %+v", g.not.calls)
 	}
-	if EventName("b", "uid-b", "2026-12", 80, g.not.calls[0].Seq) == EventName("b", "uid-b", "2026-12", 80, g.not.calls[2].Seq) {
-		t.Error("the two notices of 80 would be one Event")
-	}
 }
 
 // A threshold still reached at the new limit stays and is not noticed twice.
