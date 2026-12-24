@@ -15,7 +15,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../../.." && pwd)
 W=${W:-/tmp/budget-stage2}; mkdir -p "$W"
 AP=${AP:-0.2.111}; IPC=${IPC:-0.22.0}; CLICKSTACK_VERSION=${CLICKSTACK_VERSION:-3.8.0}
-KIND_NODE_IMAGE=${KIND_NODE_IMAGE:-kindest/node:v1.36.4}
+KIND_NODE_IMAGE=${KIND_NODE_IMAGE:-mirror.gcr.io/kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed}
 REPO=oci://ghcr.io/krateo-platformops/charts
 CLUSTER=budget-s2; KC=$W/kubeconfig
 FAILS=0; N=0
