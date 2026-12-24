@@ -27,6 +27,8 @@ type Config struct {
 	Database string
 	Username string
 	Password string
+	// TLS encrypts the connection. The zero value is off. See TLSConfig.
+	TLS TLSConfig
 	// RawMonths is how many months the raw tables (usage_records, showback_records) keep a row,
 	// counted from its window start. 0 keeps them forever. The daily rollups are never expired.
 	RawMonths int
@@ -86,7 +88,11 @@ func Open(cfg Config, log *slog.Logger) (*Store, error) {
 	if grace <= 0 {
 		grace = DefaultDeriveGrace
 	}
-	conn, err := clickhouse.Open(&clickhouse.Options{
+	tlsDial, err := cfg.TLS.dialer(10 * time.Second)
+	if err != nil {
+		return nil, err
+	}
+	opts := &clickhouse.Options{
 		Addr: []string{cfg.Addr},
 		Auth: clickhouse.Auth{
 			Database: "default",
@@ -94,7 +100,11 @@ func Open(cfg Config, log *slog.Logger) (*Store, error) {
 			Password: cfg.Password,
 		},
 		DialTimeout: 10 * time.Second,
-	})
+	}
+	if tlsDial != nil {
+		opts.DialContext = tlsDial
+	}
+	conn, err := clickhouse.Open(opts)
 	if err != nil {
 		return nil, fmt.Errorf("connecting to clickhouse: %w", err)
 	}

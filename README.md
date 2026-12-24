@@ -446,6 +446,23 @@ curl -X POST localhost:8080/v1/usage      -d @examples/usage-record.json
 curl 'localhost:8080/v1/showback?granularity=daily&tagKey=project'
 ```
 
+### Encrypted connection to ClickHouse (optional)
+
+Off by default; with it off nothing changes. To encrypt the connection, point `CLICKHOUSE_ADDR` at the server's secure native port and set:
+
+| Variable | Meaning |
+|---|---|
+| `CLICKHOUSE_TLS` | `true` turns TLS on. Anything else than `true` or `false` is refused at start, so a typo cannot leave the connection plain. |
+| `CLICKHOUSE_TLS_CA_FILE` | A PEM file with a CA to trust **in addition to** the system roots. Empty: the system roots only. |
+| `CLICKHOUSE_TLS_SERVER_NAME` | The name the server certificate must carry. Empty: the host of `CLICKHOUSE_ADDR`. |
+
+The server certificate is always verified (there is no setting that skips it) and the lowest protocol version is TLS 1.2. At start the program
+refuses, with a message that names the file, a CA file that is missing, unreadable or holds no certificate, and a CA file or server name set
+while TLS is off. A certificate that does not verify (unknown CA, wrong name) is a permanent start-up error of class `tls`: the program does not
+wait for it. The CA file is read again for every new connection, so a renewed CA (for instance a ConfigMap that is updated in place) is trusted
+at the next connection with no rebuild and no restart; a connection that is already open keeps the trust it was opened with until the driver
+closes it: the driver's connection lifetime, `ConnMaxLifetime`, one hour by default (a connection older than that is not used again). If the file is unreadable or holds no certificate at that later moment, the last good CA stays in use (the check is never dropped) and the problem is logged once per distinct problem. The chart mounts the ConfigMap as a directory (no `subPath`), which is what lets Kubernetes update the file in place. In the chart: `clickhouse.tls.enabled`, `clickhouse.tls.serverName` and `clickhouse.tls.caBundle {configMap, key}`.
+
 Requires **ClickHouse ≥ 24.12** (refreshable materialized views). Migrations also replace the rating view's query in place with `ALTER TABLE ... MODIFY QUERY` on a view with a `TO` table, which needs no setting from ClickHouse 23.11 (up to 23.10 it required the experimental `allow_experimental_alter_materialized_view_structure`; showback sends none).
 
 ## Retention
