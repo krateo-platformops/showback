@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added (group the Costs tab by tag)
+
+- **Group by tag** and **Only this tag** in the Costs tab of the admin page. One or several tags (at most 5): a Tag column, the value of the tag or
+  "Untagged" (no value for that tag), `key=value` for several. The cells add up to the page total with or without a grouping; the table's own Export carries the Tag column.
+- **Before you upgrade:** nothing is required. A tab text without its translation shows its English text until the frontend takes `hack/portal/costs-texts.json` into its
+  translation files. The Costs RESTAction gains a `tags` stage (`GET /v1/tags`, the admin's own JWT); the Role of the page names the new widgets.
+
 ### Added (a Costs tab with a selection and an export, and an OpenAPI document of the whole API)
 
 - **Before you upgrade:** nothing is required. The chart's frontend floor (1.8.231) is unchanged; the export of the new tab is the Table widget's own Export control, which needs the portal frontend that ships it. Going back to the previous chart removes the tab and the route; nothing is stored.

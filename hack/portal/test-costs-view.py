@@ -47,7 +47,7 @@ def by(docs, name):
 
 # ---- 1. widgets
 widgets = costs(docs)
-check(len(widgets) == 10, f"widgets: the tab, filters, 4 selects, note, narrow notice and 2 tables ({len(widgets)})")
+check(len(widgets) == 14, f"widgets: the tab, filters, 6 selects, 2 notes, 2 notices and 2 tables ({len(widgets)})")
 bad = [(d["metadata"]["name"], e) for d in widgets for e in L.validate(d, schemas)]
 check(not bad, f"every widget validates against frontend-crds {floor} (the chart's floor): {bad[:3]}")
 planted = copy.deepcopy(by(widgets, "sbc-rows")); planted["spec"]["widgetData"]["notAField"] = 1
@@ -78,7 +78,7 @@ check(p.endswith("&org=a%20b%26tenant%3Dother&tenant=t%2F1&blueprint=web%20app")
       f"a value is encoded and can never add a parameter ({p})")
 p = path({"month": "2026-12", "org": "*", "tenant": "*", "blueprint": "*"})
 check("org=" not in p and "tenant=" not in p and "blueprint=" not in p, "\"*\" and empty mean all: no filter is sent")
-check(ra["spec"]["api"][1]["path"] == "/v1/showback?granularity=monthly", "the option lists come from the all-time monthly overview")
+check(ra["spec"]["api"][2]["path"] == "/v1/showback?granularity=monthly", "the option lists come from the all-time monthly overview")
 
 # ---- 3, 4, 5. the numbers, the CSV, the notices
 FILT = ra["spec"]["filter"]
@@ -107,8 +107,8 @@ def cells(table):
     return [{c["valueKey"]: c["stringValue"] for c in r} for r in table["dataSource"]]
 
 
-tab = {n: by(widgets, n) for n in ("sbc-rows", "sbc-totals", "sbc-tab", "sbc-org", "sbc-tenant", "sbc-service")}
-COLS = ("period", "organization", "tenant", "service", "metric", "quantity", "cost", "currency")
+tab = {n: by(widgets, n) for n in ("sbc-rows", "sbc-totals", "sbc-tab", "sbc-org", "sbc-tenant", "sbc-service", "sbc-tagkey", "sbc-tagonly")}
+COLS = ("period", "organization", "tenant", "service", "metric", "tag", "quantity", "cost", "currency")
 for grain in ("daily", "monthly"):
     out = filt({"month": "2026-12", "grain": grain, "costs": {"items": ITEMS}, "overview": OVER})
     rows_w, _ = L.resolve(tab["sbc-rows"], out)
@@ -151,6 +151,127 @@ check(out["rows"] == [] and out["totals"] == [] and out["tooMany"] is False and 
 out = filt({"month": "2026-12", "costs": {"items": ITEMS}, "overview": OVER})
 opts = lambda n: [o["value"] for o in L.resolve(tab[n], out)[0]["options"]]
 check(opts("sbc-org") == ["acme", "globex"] and opts("sbc-tenant") == ["t1", "t3"] and opts("sbc-service") == ["db", "web"], "the three option lists are the organizations, tenants and services found (the \"*\" tenant is not offered)")
+
+# ---- 5b. tags: group by one or several tags, only some tags
+from urllib.parse import parse_qs, urlsplit
+q = lambda extras: parse_qs(urlsplit(path(extras)).query, keep_blank_values=True)
+check(q({"month": "2026-12"}).keys() == {"granularity", "from", "to"}, "no tag chosen: no tag parameter is sent")
+g = q({"month": "2026-12", "tagKey": "env,team", "tag": "env:prod,team:a"})
+check(g["tagKey"] == ["env", "team"] and g["tag"] == ["env:prod", "team:a"], f"the comma-joined parameter of the Select becomes repeated parameters ({g})")
+# a value can never add or change a parameter: comma (escaped by the widget as backslash-comma), ampersand, colon, percent, a backslash
+nasty = q({"month": "2026-12", "org": "acme", "tenant": "t1", "tag": "env:a\\,b&org=other&tenant=x,team:50%:z=1,k:back\\\\slash"})
+check(nasty["tag"] == ["env:a,b&org=other&tenant=x", "k:back\\slash", "team:50%:z=1"] and nasty["org"] == ["acme"] and nasty["tenant"] == ["t1"] and set(nasty) == {"granularity", "from", "to", "org", "tenant", "tag"},
+      f"a comma, ampersand, colon, percent sign or backslash inside a value stays inside the value: org and tenant cannot be added or changed ({nasty})")
+check(q({"month": "2026-12", "tagKey": "env,,env,team,"})["tagKey"] == ["env", "team"], "empty parts and repeated keys are dropped")
+check("tag" not in q({"month": "2026-12", "tag": "novalue,:x,env:"}), "a choice without a key or without a value is not sent")
+for extras in ({"tagKey": "a,b,c,d,e,f"}, {"tag": "a:1,b:1,c:1,d:1,e:1,f:1"}):
+    check(set(q({"month": "2026-12", **extras})) == {"granularity", "from", "to"}, f"more than 5 tags: no tag parameter is sent ({list(extras)[0]})")
+check(len(q({"month": "2026-12", "tagKey": "a,b,c,d,e"})["tagKey"]) == 5, "5 tags are the most and are sent")
+tp = urlsplit(L.run("jq", "-r", ra["spec"]["api"][1]["path"].strip()[2:-1], inp=json.dumps({"month": "2026-12", "org": "a&b", "tagKey": "env"})).stdout.strip())
+check(tp.path == "/v1/tags" and parse_qs(tp.query) == {"from": ["2026-12-01"], "to": ["2027-01-01"], "org": ["a&b"]}, "the tag choices are read from /v1/tags for the same window and selection (and no tag parameter)")
+check(all(s.get("exportJwt") is True for s in ra["spec"]["api"]) and [s["name"] for s in ra["spec"]["api"]] == ["costs", "tags", "overview"], "the tag read is the admin's own JWT too")
+for n in ("sbc-tagkey", "sbc-tagonly"):
+    w = tab[n]["spec"]["widgetData"]
+    check(w.get("mode") == "multiple" and "defaultValue" not in w and w["queryParam"] == {"sbc-tagkey": "tagKey", "sbc-tagonly": "tag"}[n], f"{n}: several values, URL-bound, no default")
+
+# the same spend written by hand as records, then split by a tag: the cells of the grouped table must add up to the page total of the plain table
+BASE_ROWS = [row("2026-12-01", "acme", "t1", "web", "cpu", "USD", 4, 3), row("2026-12-02", "acme", "t2", "db", "mem", "USD", 8, 6.5), row("2026-12-03", "globex", "t3", "web", "cpu", "EUR", 2, 1.25)]
+
+
+def total(out):
+    tot, _ = L.resolve(tab["sbc-totals"], out)
+    return {next(c["stringValue"] for c in t if c["valueKey"] == "currency"): ints(next(c["stringValue"] for c in t if c["valueKey"] == "cost")) for t in tot["dataSource"]}
+
+
+def rows_of(out):
+    return [{c["valueKey"]: c.get("decimalValue", c.get("stringValue")) for c in r} for r in L.resolve(tab["sbc-rows"], out)[0]["dataSource"]]
+
+
+def cells_sum(out):
+    s = {}
+    for r in rows_of(out):
+        s[r["currency"]] = s.get(r["currency"], 0) + round(r["cost"] * 10000)
+    return s
+
+
+plain = filt({"month": "2026-12", "costs": {"items": BASE_ROWS}, "overview": OVER})
+PAGE = total(plain)
+# one key: the values and the remainder (the API's own shape: tagKey, tagValue, untagged)
+
+
+def keyed(r, key, value, share_q, share_c, untagged=False):
+    return {**r, "quantity": r["quantity"] * share_q, "cost": r["cost"] * share_c, "tagKey": key, "tagValue": value, **({"untagged": True} if untagged else {})}
+
+
+ONE = []
+for r in BASE_ROWS:
+    ONE += [keyed(r, "env", "prod", 0.5, 0.5), keyed(r, "env", "dev", 0.25, 0.25), keyed(r, "env", "", 0.25, 0.25, True)]
+one = filt({"month": "2026-12", "tagKey": "env", "costs": {"items": ONE}, "overview": OVER})
+check(total(one) == PAGE and cells_sum(one) == PAGE, f"one tag: the cells of the grouped table add up to the page total of the plain table ({PAGE})")
+check(sorted({r["tag"] for r in rows_of(one)}) == ["Untagged", "dev", "prod"], "one tag: the Tag column holds the values and \"Untagged\" for the remainder row")
+check(len(rows_of(one)) == 9, "one tag: one table row per tag value, remainder included")
+no_rem = filt({"month": "2026-12", "tagKey": "env", "costs": {"items": [r for r in ONE if not r.get("untagged")]}, "overview": OVER})
+check(total(no_rem) != PAGE and cells_sum(no_rem) != PAGE, "PLANTED FAULT: the remainder row left out no longer adds up to the plain total (the check can fail)")
+# two keys: the API's several-tag shape (tags map, "" when a row has none)
+TWO = []
+for r in BASE_ROWS:
+    for ev, tv, sq in (("prod", "a", 0.25), ("prod", "", 0.25), ("", "a", 0.25), ("", "", 0.25)):
+        TWO.append({**r, "quantity": r["quantity"] * sq, "cost": r["cost"] * sq, "tags": {"env": ev, "team": tv}, "untaggedKeys": [k for k, v in (("env", ev), ("team", tv)) if v == ""]})
+two = filt({"month": "2026-12", "tagKey": "env,team", "costs": {"items": TWO}, "overview": OVER})
+check(total(two) == PAGE and cells_sum(two) == PAGE, "two tags: the cells of the grouped table add up to the page total of the plain table")
+check(sorted({r["tag"] for r in rows_of(two)}) == ["env=Untagged, team=Untagged", "env=Untagged, team=a", "env=prod, team=Untagged", "env=prod, team=a"], "two tags: key=value for each, \"Untagged\" for a key the row has no value for")
+no_both = filt({"month": "2026-12", "tagKey": "env,team", "costs": {"items": [r for r in TWO if r["untaggedKeys"] != ["env", "team"]]}, "overview": OVER})
+check(total(no_both) != PAGE, "PLANTED FAULT: the row with no value for either tag left out no longer adds up (the check can fail)")
+# the same rows without grouping are not changed by the grouping code: one row per key as before, and an empty Tag cell
+check(all(r["tag"] == "" for r in rows_of(plain)), "no grouping: the Tag cell is empty")
+# only some tags (no tagKey): the API gives rows with no tag fields
+filt_only = filt({"month": "2026-12", "tag": "env:prod", "costs": {"items": BASE_ROWS}, "overview": OVER})
+check(total(filt_only) == PAGE and all(r["tag"] == "" for r in rows_of(filt_only)), "only this tag: the rows the API answers are shown, the Tag cell is empty")
+# the export is the table's own: the Tag column is a column of the table, and every row has the cell
+cols = [c["valueKey"] for c in L.resolve(tab["sbc-rows"], one)[0]["columns"]]
+check("tag" in cols and all("tag" in r for r in rows_of(one)), "export: the Tag column is a column of the table, with a cell in every row (so the file has it)")
+# row limit with a grouping: more rows than the cap are not cut
+many_tags = [keyed(row("2026-12-01", "o", "t%d" % i, "web", "cpu", "USD", 1, 1), "env", "v", 1, 1) for i in range(2001)]
+mt = filt({"month": "2026-12", "tagKey": "env", "costs": {"items": many_tags}, "overview": OVER})
+check(mt["tooMany"] is True and mt["rows"] == [] and ids(mt) == ["filters", "note", "narrow"], "grouped, 2001 rows: no table, the notice to narrow the selection")
+# the table cap counts the rows after grouping
+ok_tags = filt({"month": "2026-12", "tagKey": "env", "costs": {"items": many_tags[:2000]}, "overview": OVER})
+check(ok_tags["tooMany"] is False and len(ok_tags["rows"]) == 2000 and ids(ok_tags) == ["filters", "note", "totals", "rows", "tagnote"], "grouped, 2000 rows: shown, with the note on what Untagged means")
+lim = filt({"month": "2026-12", "tagKey": "a,b,c,d,e,f", "costs": {"items": BASE_ROWS}, "overview": OVER})
+check(lim["tagLimit"] is True and lim["rows"] == [] and ids(lim) == ["filters", "note", "taglimit"], "6 tags: no table, the notice that at most 5 are allowed")
+check(ids(one) == ["filters", "note", "totals", "rows", "tagnote"] and ids(plain) == ["filters", "note", "totals", "rows"], "the note on Untagged is shown with a grouping only")
+errt = filt({"month": "2026-12", "tagKey": "env", "tagsError": "boom", "costs": {"items": ONE}, "overview": OVER})
+check(errt["error"] == "boom" and ids(errt) == ["filters", "note", "errors"], "a failed tag read is the error notice")
+# the choices
+cat = {"items": [{"key": "env", "values": [{"value": "prod", "cost": 1}, {"value": "dev", "cost": 1}]}, {"key": "team", "values": [{"value": "a,b", "cost": 1}]}]}
+oc = filt({"month": "2026-12", "tags": cat, "costs": {"items": BASE_ROWS}, "overview": OVER})
+optv = lambda n: [o["value"] for o in L.resolve(tab[n], oc)[0]["options"]]
+check(optv("sbc-tagkey") == ["env", "team"] and optv("sbc-tagonly") == ["env:dev", "env:prod", "team:a,b"], f"the choices: the keys, and key:value pairs, from the catalogue ({optv('sbc-tagonly')})")
+# ---- the texts: every key has its English text in the widget and both languages in the texts file for the frontend
+texts = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "costs-texts.json")))
+used = {}
+
+
+def walk(o):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k.endswith("Key") and isinstance(v, str) and k[:-3] in o and isinstance(o[k[:-3]], str):
+                used.setdefault(v, set()).add(o[k[:-3]])
+            elif k.endswith("Key") and isinstance(v, str) and k not in ("valueKey",) and k != "errorKey":
+                used.setdefault(v, set()).add(None)
+            walk(v)
+    elif isinstance(o, list):
+        for i in o:
+            walk(i)
+
+
+for d in widgets:
+    walk(d["spec"]["widgetData"])
+REUSED = {"app.showback.filter.tenant", "app.showback.usage.all-tenants", "app.showback.common.tenant"}
+check(None not in set().union(*used.values()), "every text key sits next to its English text in the widget")
+check(set(used) - REUSED <= set(texts) and set(texts) <= set(used) | REUSED | {"app.showback.costs.tab"}, f"the texts file holds exactly the keys the tab uses (extra {sorted(set(texts) - set(used) - {"app.showback.costs.tab"})}, missing {sorted(set(used) - REUSED - set(texts))})")
+check(all(texts[k]["en"] in used[k] for k in texts if k in used), "the English text of the file is the widget's own text, word for word")
+check(all(texts[k].get("it", "").strip() and texts[k]["it"] != texts[k]["en"] or k.endswith("col.tag") for k in texts), "every key has an Italian text (the column title Tag is the same word)")
 
 # ---- 6. the Role
 role = next(d for d in docs if d["kind"] == "Role" and d["metadata"]["name"].endswith("-composition-page-reader") and d["metadata"]["namespace"] == NS)

@@ -1,0 +1,102 @@
+{
+ "app.showback.costs.tab": {
+  "en": "Costs",
+  "it": "Costi"
+ },
+ "app.showback.costs.org": {
+  "en": "Organization",
+  "it": "Organizzazione"
+ },
+ "app.showback.costs.service": {
+  "en": "Service",
+  "it": "Servizio"
+ },
+ "app.showback.costs.all-orgs": {
+  "en": "All organizations",
+  "it": "Tutte le organizzazioni"
+ },
+ "app.showback.costs.all-services": {
+  "en": "All services",
+  "it": "Tutti i servizi"
+ },
+ "app.showback.costs.grain": {
+  "en": "Rows",
+  "it": "Righe"
+ },
+ "app.showback.costs.per-day": {
+  "en": "Per day",
+  "it": "Per giorno"
+ },
+ "app.showback.costs.per-month": {
+  "en": "Per month",
+  "it": "Per mese"
+ },
+ "app.showback.costs.note": {
+  "en": "The month at the top sets the period. A range of days chosen here wins over it; pick one day twice for a single day. Days are UTC days.",
+  "it": "Il mese in alto imposta il periodo. Un intervallo di giorni scelto qui ha la precedenza; scegli due volte lo stesso giorno per un giorno solo. I giorni sono giorni UTC."
+ },
+ "app.showback.costs.narrow.title": {
+  "en": "Too many rows to show or export",
+  "it": "Troppe righe da mostrare o esportare"
+ },
+ "app.showback.costs.narrow.description": {
+  "en": "A cut list would not add up to the real total, so none is shown. Narrow the selection: one organization, tenant or service, a shorter range, or one row per month.",
+  "it": "Un elenco tagliato non darebbe il totale reale, quindi non viene mostrato. Restringi la selezione: un'organizzazione, un tenant o un servizio, un intervallo più breve, oppure una riga al mese."
+ },
+ "app.showback.costs.col.period": {
+  "en": "Period",
+  "it": "Periodo"
+ },
+ "app.showback.costs.col.metric": {
+  "en": "Metric",
+  "it": "Metrica"
+ },
+ "app.showback.costs.col.quantity": {
+  "en": "Quantity",
+  "it": "Quantità"
+ },
+ "app.showback.costs.col.cost": {
+  "en": "Cost",
+  "it": "Costo"
+ },
+ "app.showback.costs.col.currency": {
+  "en": "Currency",
+  "it": "Valuta"
+ },
+ "app.showback.costs.col.total": {
+  "en": "Total of the rows below",
+  "it": "Totale delle righe sottostanti"
+ },
+ "app.showback.costs.tag": {
+  "en": "Group by tag",
+  "it": "Raggruppa per tag"
+ },
+ "app.showback.costs.no-tag": {
+  "en": "No grouping",
+  "it": "Nessun raggruppamento"
+ },
+ "app.showback.costs.only-tag": {
+  "en": "Only this tag",
+  "it": "Solo questo tag"
+ },
+ "app.showback.costs.all-tags": {
+  "en": "Any tag",
+  "it": "Qualsiasi tag"
+ },
+ "app.showback.costs.col.tag": {
+  "en": "Tag",
+  "it": "Tag"
+ },
+ "app.showback.costs.tag-note": {
+  "en": "Untagged means the row has no value for the tag chosen, not that it has no tag at all. Each tag in \"Only this tag\" must be a different tag; a row must have all of them.",
+  "it": "Senza tag significa che la riga non ha un valore per il tag scelto, non che non abbia alcun tag. Ogni tag in \"Solo questo tag\" deve essere un tag diverso; una riga deve averli tutti."
+ },
+ "app.showback.costs.tag-limit.title": {
+  "en": "Too many tags chosen",
+  "it": "Troppi tag scelti"
+ },
+ "app.showback.costs.tag-limit.description": {
+  "en": "At most 5 tags can be grouped or filtered at once. Remove some and apply again.",
+  "it": "Si possono raggruppare o filtrare al massimo 5 tag alla volta. Toglierne qualcuno e applicare di nuovo."
+ }
+}

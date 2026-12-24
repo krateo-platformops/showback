@@ -29,6 +29,18 @@ def num(k; n): { valueKey: k, kind: "jsonSchemaType", type: "decimal", decimalVa
 def isd: test("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$");
 def nxt($m): ($m[0:4] | tonumber) as $y | ($m[5:7] | tonumber) as $n | (if $n == 12 then [$y + 1, 1] else [$y, $n + 1] end) | (.[0] | tostring) + "-" + (if .[1] < 10 then "0" else "" end) + (.[1] | tostring) + "-01";
 def star: tostring | if . == "*" then "" else . end;
+{{- /* splitl: the Select widget (mode multiple) writes ONE query parameter, comma-joined, a backslash before a comma or backslash inside a value: split at the commas that are not escaped, undo the escape, drop empty parts. */}}
+def splitl: ((. // "") | tostring) as $s | if $s == "" then [] else
+  (reduce ($s | explode[]) as $c ({cur: [], out: [], esc: false};
+     if .esc then .cur += [$c] | .esc = false
+     elif $c == 92 then .esc = true
+     elif $c == 44 then .out += [.cur] | .cur = []
+     else .cur += [$c] end) | (.out + [.cur]) | map(implode) | map(select(. != ""))) end;
+{{- /* tl: the Tag column of a row: the value of the tag grouped by, or "Untagged" (no value for that tag); with several tags "key=value, key=Untagged". */}}
+def tl($n): if (.tags // null) != null then
+    (.tags | to_entries | sort_by(.key) | map(if .value == "" then (if $n == 1 then "Untagged" else .key + "=Untagged" end) else (if $n == 1 then .value else .key + "=" + .value end) end) | join(", "))
+  elif (.tagKey // null) != null then (if (.untagged // false) then (if $n == 1 then "Untagged" else .tagKey + "=Untagged" end) else (if $n == 1 then (.tagValue // "") else .tagKey + "=" + (.tagValue // "") end) end)
+  else "" end;
 {{- end }}
 
 {{/* The window and the selection: sets $m, $w (from, to exclusive, as dates), $g, $o, $t, $b. Followed by a pipe where it is used. */}}
@@ -38,18 +50,21 @@ def star: tostring | if . == "*" then "" else . end;
 | (if ($f0 | isd) and ($t0 | isd) and $f0 <= $t0 then [$f0, ((($t0 + "T00:00:00Z") | fromdateiso8601) + 86400 | strftime("%Y-%m-%d"))] else [($m + "-01"), nxt($m)] end) as $w
 | ((.grain // "") | tostring | if . == "monthly" then "monthly" else "daily" end) as $g
 | ((.org // "") | star) as $o | ((.tenant // "") | star) as $t | ((.blueprint // "") | star) as $b
+| ((.tagKey // "") | splitl | unique) as $tk0 | ((.tag // "") | splitl | map(select(test("^[^:]+:."))) | unique) as $tf0
+| ((($tk0 | length) > 5) or (($tf0 | length) > 5)) as $bad
+| (if $bad then [] else $tk0 end) as $tk | (if $bad then [] else $tf0 end) as $tf
 {{- end }}
 
 {{- define "showback.costs.viewFilter" -}}
 {{ include "showback.costs.viewDefs" . }}
 {{ include "showback.costs.viewPrelude" . }}
 | 2000 as $cap
-| ([ (.costs.items // [])[] | { period: (if $g == "monthly" then .period[0:7] else .period[0:10] end), organization: (.org // ""), tenant: (.tenant // ""), service: (.blueprint // ""), metric: (.metric // ""), currency: (.currency // ""), q: ((.quantity // 0) | c4), c: ((.cost // 0) | c4) } ]
-   | group_by([.period, .organization, .tenant, .service, .metric, .currency])
+| ([ (.costs.items // [])[] | { period: (if $g == "monthly" then .period[0:7] else .period[0:10] end), organization: (.org // ""), tenant: (.tenant // ""), service: (.blueprint // ""), metric: (.metric // ""), currency: (.currency // ""), tag: tl($tk | length), q: ((.quantity // 0) | c4), c: ((.cost // 0) | c4) } ]
+   | group_by([.period, .organization, .tenant, .service, .metric, .currency, .tag])
    | map(.[0] + { q: (map(.q) | add), c: (map(.c) | add) })) as $rows
 | ($rows | length) as $n
 | ($n > $cap) as $many
-| (if $many then [] else $rows end) as $shown
+| (if $many or $bad then [] else $rows end) as $shown
 | ([ $shown[] | .currency ] | unique) as $cur
 | [ $cur[] | . as $k | { currency: $k, c: ([ $shown[] | select(.currency == $k) | .c ] | add) } ] as $totals
 | { window: { from: $w[0], to: $w[1], granularity: $g },
@@ -57,9 +72,12 @@ def star: tostring | if . == "*" then "" else . end;
     orgs: ([ (.overview.items // [])[] | (.org // "") | select(. != "") ] | unique),
     tenants: ([ (.overview.items // [])[] | (.tenant // "") | select(. != "" and . != "*") ] | unique),
     services: ([ (.overview.items // [])[] | (.blueprint // "") | select(. != "") ] | unique),
+    tagKeys: ([ (.tags.items // [])[] | (.key // "") | select(. != "") ] | unique),
+    tagPairs: ([ (.tags.items // [])[] | (.key // "") as $k | select($k != "") | (.values // [])[] | $k + ":" + ((.value // "") | tostring) ] | unique),
+    grouped: (($tk | length) > 0), tagLimit: $bad,
     count: $n, cap: $cap, tooMany: $many,
     rows: $shown, totals: $totals,
-    error: (.costsError // .overviewError) }
+    error: (.costsError // .overviewError // .tagsError) }
 {{- end }}
 
 {{- define "showback.costs.viewRESTAction" -}}
@@ -82,7 +100,17 @@ spec:
         name: showback-endpoint
         namespace: {{ $ns }}
       path: >-
-        ${ {{ include "showback.costs.viewDefs" . | replace "\n" " " }} {{ include "showback.costs.viewPrelude" . | replace "\n" " " }} | "/v1/showback?granularity=daily&from=" + $w[0] + "&to=" + $w[1] + (if $o != "" then "&org=" + ($o | @uri) else "" end) + (if $t != "" then "&tenant=" + ($t | @uri) else "" end) + (if $b != "" then "&blueprint=" + ($b | @uri) else "" end) }
+        ${ {{ include "showback.costs.viewDefs" . | replace "\n" " " }} {{ include "showback.costs.viewPrelude" . | replace "\n" " " }} | "/v1/showback?granularity=daily&from=" + $w[0] + "&to=" + $w[1] + (if $o != "" then "&org=" + ($o | @uri) else "" end) + (if $t != "" then "&tenant=" + ($t | @uri) else "" end) + (if $b != "" then "&blueprint=" + ($b | @uri) else "" end) + ([ $tk[] | "&tagKey=" + (. | @uri) ] | join("")) + ([ $tf[] | "&tag=" + (. | @uri) ] | join("")) }
+    - name: tags
+      verb: GET
+      continueOnError: true
+      errorKey: tagsError
+      exportJwt: true
+      endpointRef:
+        name: showback-endpoint
+        namespace: {{ $ns }}
+      path: >-
+        ${ {{ include "showback.costs.viewDefs" . | replace "\n" " " }} {{ include "showback.costs.viewPrelude" . | replace "\n" " " }} | "/v1/tags?from=" + $w[0] + "&to=" + $w[1] + (if $o != "" then "&org=" + ($o | @uri) else "" end) + (if $t != "" then "&tenant=" + ($t | @uri) else "" end) + (if $b != "" then "&blueprint=" + ($b | @uri) else "" end) }
     - name: overview
       verb: GET
       continueOnError: true
@@ -99,7 +127,7 @@ spec:
 {{- define "showback.costs.view" -}}
 {{- $ns := .Values.tenantView.namespace -}}
 {{- $defs := include "showback.costs.viewDefs" . | replace "\n" " " -}}
-{{- $kc := "[month, from, to, tenant, org, blueprint, grain]" -}}
+{{- $kc := "[month, from, to, tenant, org, blueprint, grain, tag, tagKey]" -}}
 {{ include "showback.costs.viewRESTAction" . }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -123,13 +151,17 @@ spec:
       expression: >-
         ${ [ { resourceRefId: "filters" }, { resourceRefId: "note" } ]
            + (if .error != null then [ { resourceRefId: "errors" } ]
+              elif .tagLimit then [ { resourceRefId: "taglimit" } ]
               elif .tooMany then [ { resourceRefId: "narrow" } ]
-              else [ { resourceRefId: "totals" }, { resourceRefId: "rows" } ] end) }
+              else [ { resourceRefId: "totals" }, { resourceRefId: "rows" } ] end)
+           + (if .grouped and .error == null and (.tagLimit | not) and (.tooMany | not) then [ { resourceRefId: "tagnote" } ] else [] end) }
   resourcesRefs:
     items:
       - {id: filters, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sbc-filters, namespace: {{ $ns }}}
       - {id: note, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sbc-note, namespace: {{ $ns }}}
       - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: sba-error-notice, namespace: {{ $ns }}}
+      - {id: taglimit, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: sbc-taglimit, namespace: {{ $ns }}}
+      - {id: tagnote, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sbc-tagnote, namespace: {{ $ns }}}
       - {id: narrow, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: sbc-narrow, namespace: {{ $ns }}}
       - {id: totals, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: sbc-totals, namespace: {{ $ns }}}
       - {id: rows, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: sbc-rows, namespace: {{ $ns }}}
@@ -149,6 +181,8 @@ spec:
       - resourceRefId: org
       - resourceRefId: tenant
       - resourceRefId: service
+      - resourceRefId: tagkey
+      - resourceRefId: tagonly
       - resourceRefId: grain
       - resourceRefId: dates
   resourcesRefs:
@@ -156,11 +190,15 @@ spec:
       - {id: org, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sbc-org, namespace: {{ $ns }}}
       - {id: tenant, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sbc-tenant, namespace: {{ $ns }}}
       - {id: service, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sbc-service, namespace: {{ $ns }}}
+      - {id: tagkey, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sbc-tagkey, namespace: {{ $ns }}}
+      - {id: tagonly, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sbc-tagonly, namespace: {{ $ns }}}
       - {id: grain, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sbc-grain, namespace: {{ $ns }}}
       - {id: dates, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rangepickers, verb: GET, name: sba-dates, namespace: {{ $ns }}}
 {{- range $s := list (dict "n" "org" "param" "org" "prefix" "Organization" "pk" "app.showback.costs.org" "ph" "All organizations" "phk" "app.showback.costs.all-orgs" "list" "orgs")
                       (dict "n" "tenant" "param" "tenant" "prefix" "Tenant" "pk" "app.showback.filter.tenant" "ph" "All tenants" "phk" "app.showback.usage.all-tenants" "list" "tenants")
-                      (dict "n" "service" "param" "blueprint" "prefix" "Service" "pk" "app.showback.costs.service" "ph" "All services" "phk" "app.showback.costs.all-services" "list" "services") }}
+                      (dict "n" "service" "param" "blueprint" "prefix" "Service" "pk" "app.showback.costs.service" "ph" "All services" "phk" "app.showback.costs.all-services" "list" "services")
+                      (dict "n" "tagkey" "param" "tagKey" "prefix" "Group by tag" "pk" "app.showback.costs.tag" "ph" "No grouping" "phk" "app.showback.costs.no-tag" "list" "tagKeys" "multiple" true)
+                      (dict "n" "tagonly" "param" "tag" "prefix" "Only this tag" "pk" "app.showback.costs.only-tag" "ph" "Any tag" "phk" "app.showback.costs.all-tags" "list" "tagPairs" "multiple" true) }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Select
@@ -179,6 +217,9 @@ spec:
     placeholder: {{ $s.ph }}
     placeholderKey: {{ $s.phk }}
     queryParam: {{ $s.param }}
+    {{- if $s.multiple }}
+    mode: multiple
+    {{- end }}
     allowClear: true
     size: middle
     options: []
@@ -238,6 +279,36 @@ spec:
     titleKey: app.showback.costs.narrow.title
     description: "A cut list would not add up to the real total, so none is shown. Narrow the selection: one organization, tenant or service, a shorter range, or one row per month."
     descriptionKey: app.showback.costs.narrow.description
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: sbc-taglimit
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $kc }}
+  widgetData:
+    type: warning
+    showIcon: true
+    title: Too many tags chosen
+    titleKey: app.showback.costs.tag-limit.title
+    description: At most 5 tags can be grouped or filtered at once. Remove some and apply again.
+    descriptionKey: app.showback.costs.tag-limit.description
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: sbc-tagnote
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $kc }}
+  widgetData:
+    text: Untagged means the row has no value for the tag chosen, not that it has no tag at all. Each tag in "Only this tag" must be a different tag; a row must have all of them.
+    textKey: app.showback.costs.tag-note
   resourcesRefs:
     items: []
 ---
@@ -303,6 +374,9 @@ spec:
       - valueKey: metric
         title: Metric
         titleKey: app.showback.costs.col.metric
+      - valueKey: tag
+        title: Tag
+        titleKey: app.showback.costs.col.tag
       - valueKey: quantity
         title: Quantity
         titleKey: app.showback.costs.col.quantity
@@ -316,7 +390,7 @@ spec:
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} [ (.rows // [])[] | [ cell("period"; .period), cell("organization"; .organization), cell("tenant"; .tenant), cell("service"; .service), cell("metric"; .metric), num("quantity"; .q), num("cost"; .c), cell("currency"; .currency) ] ] }
+        ${ {{ $defs }} [ (.rows // [])[] | [ cell("period"; .period), cell("organization"; .organization), cell("tenant"; .tenant), cell("service"; .service), cell("metric"; .metric), cell("tag"; .tag), num("quantity"; .q), num("cost"; .c), cell("currency"; .currency) ] ] }
   resourcesRefs:
     items: []
 {{- end }}
