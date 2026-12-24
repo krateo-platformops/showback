@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added (response times: one OpenTelemetry server span per HTTP call)
+
+- **Why.** Response times are measured for the platform's services; showback recorded no timing of its calls.
+- **What.** With `otel.endpoint` set (default empty = off), one span per call with the route pattern, method and status code, service name `showback`;
+  never a tenant, a query string or a person. `/healthz` and `/readyz` are not traced. New dependencies: the OpenTelemetry SDK and OTLP/HTTP trace exporter.
+- **Before you upgrade:** nothing changes unless `otel.endpoint` is set.
+
 ### Added (a Costs tab with a selection and an export, and an OpenAPI document of the whole API)
 
 - **Before you upgrade:** nothing is required. The chart's frontend floor (1.8.231) is unchanged; the export of the new tab is the Table widget's own Export control, which needs the portal frontend that ships it. Going back to the previous chart removes the tab and the route; nothing is stored.

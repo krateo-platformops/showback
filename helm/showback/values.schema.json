@@ -389,6 +389,15 @@
         }
       }
     },
+    "otel": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "type": "string"
+        }
+      }
+    },
     "migrate": {
       "type": "boolean"
     },

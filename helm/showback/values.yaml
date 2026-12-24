@@ -157,6 +157,13 @@ affinity: {}
 # peer without restating the set, use `extraPeers`. The two are rendered as a union.
 # When priceList.load.enabled the chart also admits its own loader pod (it knows its namespace
 # and labels), so the loader is not listed here.
+# Response times: one OpenTelemetry server span per HTTP call (method, the route pattern such as /v1/showback, the status code; service name
+# showback; never a tenant, an address with its parameters or a person), sent over OTLP/HTTP. Same key and shape as authn's chart. EMPTY = off:
+# nothing is started. A base address is enough (the exporter appends /v1/traces), e.g. the node-local collector "http://$(HOST_IP):4318".
+# /healthz and /readyz are not traced.
+otel:
+  endpoint: ""
+
 networkPolicy:
   ingress:
     enabled: false
