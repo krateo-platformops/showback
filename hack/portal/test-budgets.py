@@ -118,7 +118,9 @@ form = next(w for w in admin if w["kind"] == "Form")
 spec = form["spec"]["widgetData"]["actions"]["rest"][0]["payloadToOverride"]
 payload = L.jq(spec[1]["value"], {"json": {"scopeKind": "tag", "tagKey": "team", "tagValue": "blue", "limit": "250.00", "currency": "EUR", "thresholds": "50, 80,100", "description": ""}})
 check(payload == {"scope": {"kind": "tag", "tagKey": "team", "tagValue": "blue"}, "limit": "250.00", "currency": "EUR", "thresholds": [50, 80, 100]}, f"the form's spec: a tag scope, the limit as typed, thresholds as numbers ({payload})")
-payload2 = L.jq(spec[1]["value"], {"json": {"scopeKind": "tenant", "scopeName": "acme", "limit": "1", "currency": "EUR", "thresholds": "100", "description": "note"}})
+payload2 = L.jq(spec[1]["value"], {"json": {"scopeKind": "tenant", "scopeName": "acme", "limit": "1", "currency": "EUR", "thresholds": "100", "description": "note", "tagKey": "", "tagValue": ""}})
+payload3 = L.jq(spec[1]["value"], {"json": {"scopeKind": "org", "scopeName": "", "tagKey": "", "tagValue": "", "limit": "1", "currency": "EUR", "thresholds": "100", "description": ""}})
+check(payload3 == {"scope": {"kind": "org"}, "limit": "1", "currency": "EUR", "thresholds": [100]}, f"an empty optional field is left out completely, not sent as an empty string ({payload3})")
 check(payload2["scope"] == {"kind": "tenant", "name": "acme"} and payload2["description"] == "note" and payload2["thresholds"] == [100], "a tenant scope has a name and no tag; a description is kept")
 check(L.jq(spec[0]["value"], {"json": {"name": "b1"}}) == {"name": "b1", "namespace": "krateo-system"}, "the Budget is created in the platform namespace")
 

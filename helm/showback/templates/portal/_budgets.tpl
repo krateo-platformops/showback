@@ -434,7 +434,7 @@ spec:
                 ${ { name: .json.name, namespace: {{ $root.Release.Namespace | quote }} } }
             - name: spec
               value: >-
-                ${ { scope: ({ kind: .json.scopeKind } + (if .json.scopeKind == "tag" then { tagKey: (.json.tagKey // ""), tagValue: (.json.tagValue // "") } else { name: (.json.scopeName // "") } end)), limit: (.json.limit | tostring), currency: .json.currency, thresholds: ((.json.thresholds // "") | tostring | split(",") | map(gsub("[^0-9]"; "") | select(. != "") | tonumber)) } + (if (.json.description // "") != "" then { description: .json.description } else {} end) }
+                ${ { scope: ({ kind: .json.scopeKind } + (if .json.scopeKind == "tag" then ({} + (if (.json.tagKey // "") != "" then { tagKey: .json.tagKey } else {} end) + (if (.json.tagValue // "") != "" then { tagValue: .json.tagValue } else {} end)) else (if (.json.scopeName // "") != "" then { name: .json.scopeName } else {} end) end)), limit: (.json.limit | tostring), currency: .json.currency, thresholds: ((.json.thresholds // "") | tostring | split(",") | map(gsub("[^0-9]"; "") | select(. != "") | tonumber)) } + (if (.json.description // "") != "" then { description: .json.description } else {} end) }
           headers:
             - "Content-Type: application/json"
   resourcesRefsTemplate:

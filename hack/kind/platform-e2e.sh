@@ -478,6 +478,13 @@ deny alice showback-tenant-costs "$BUDGETS_ALICE"
 deny alice showback-tenant-budgets "$ROWS_ALICE"
 deny alice showback-tenant-budgets "$BUDGETS_ALICE" POST
 expect "$(k auth can-i get restactions.templates.krateo.io/showback-tenant-budgets -n tenant-bob --as alice 2>/dev/null)" no "alice cannot read bob's budgets RESTAction"
+# Who may write a Budget: the right is create/update/delete on budgets.showback.krateo.io (the chart's ClusterRole of compositionShowback.admin.groups,
+# `admins` by default) and, on top of it, the admin-only Kyverno policy. A tenant has neither: a real write as alice is refused with 403.
+BUDGET_YAML='{"apiVersion":"showback.krateo.io/v1alpha1","kind":"Budget","metadata":{"name":"e2e-tenant-write"},"spec":{"scope":{"kind":"tenant","name":"alice"},"limit":"10","currency":"EUR","thresholds":[50]}}'
+for target in "$NS" alice; do
+  out=$(printf '%s' "$BUDGET_YAML" | k --as alice -n "$target" create -f - 2>&1) && fail "alice created a Budget in $target: $out" || { grep -q "Forbidden\|forbidden\|denied" <<<"$out" && pass "alice writing a Budget in $target is refused (403): $(head -c 110 <<<"$out")" || fail "alice's write in $target failed for another reason: $out"; }
+done
+expect "$(k -n "$NS" get budgets -o name 2>/dev/null | grep -c e2e-tenant-write)" 0 "and no Budget was left behind"
 deny alice showback-tenant-costs "$ROWS_ALICE" POST
 # exportJwt (the requester's own token) is for the showback namespace only
 probe_jwt() { cat <<EOF2
