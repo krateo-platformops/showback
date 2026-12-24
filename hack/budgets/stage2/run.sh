@@ -181,6 +181,8 @@ for a in $ALL; do echo "   Alert $a: where matches $(cnt $a) row(s)"; done
 
 echo "   crossing bud-a at 80 too, in the same window as 50 ($(ts))"
 out=$(notify bud-a "$UIDA" 80 2); echo "$out" | grep -q "^ok " && pass "second threshold written (notice number 2)" || fail "notifier: $out"
+# the second Event reaches otel_logs through the collector like the first: wait for its row before asking what the Alerts match
+for i in $(seq 1 60); do [ "$(cnt budget-bud-a-t80)" = 1 ] && break; sleep 3; done
 for a in budget-bud-a-t50 budget-bud-a-t80; do echo "   Alert $a: where matches $(cnt $a) row(s)"; done
 [ "$(cnt budget-bud-a-t80)" = 1 ] && pass "the Alert of bud-a/80 matches its own Event" || fail "bud-a/80 does not match its Event"
 echo "   waiting for HyperDX to fire (each Alert is evaluated on its COMPLETED 5 minute window; up to 12 min) ($(ts))"
