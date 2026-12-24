@@ -219,7 +219,7 @@ for r in BASE_ROWS:
         TWO.append({**r, "quantity": r["quantity"] * sq, "cost": r["cost"] * sq, "tags": {"env": ev, "team": tv}, "untaggedKeys": [k for k, v in (("env", ev), ("team", tv)) if v == ""]})
 two = filt({"month": "2026-12", "tagKey": "env,team", "costs": {"items": TWO}, "overview": OVER})
 check(total(two) == PAGE and cells_sum(two) == PAGE, "two tags: the cells of the grouped table add up to the page total of the plain table")
-check(sorted({r["tag"] for r in rows_of(two)}) == ["env=Untagged, team=Untagged", "env=Untagged, team=a", "env=prod, team=Untagged", "env=prod, team=a"], "two tags: key=value for each, \"Untagged\" for a key the row has no value for")
+check(sorted({r["tag"] for r in rows_of(two)}) == sorted(["env=–, team=–", "env=–, team=a", "env=prod, team=–", "env=prod, team=a"]), "two tags: key=value for each, a dash for a key the row has no value for (no English word in a cell that cannot be translated per key)")
 no_both = filt({"month": "2026-12", "tagKey": "env,team", "costs": {"items": [r for r in TWO if r["untaggedKeys"] != ["env", "team"]]}, "overview": OVER})
 check(total(no_both) != PAGE, "PLANTED FAULT: the row with no value for either tag left out no longer adds up (the check can fail)")
 # the same rows without grouping are not changed by the grouping code: one row per key as before, and an empty Tag cell
@@ -230,6 +230,22 @@ check(total(filt_only) == PAGE and all(r["tag"] == "" for r in rows_of(filt_only
 # the export is the table's own: the Tag column is a column of the table, and every row has the cell
 cols = [c["valueKey"] for c in L.resolve(tab["sbc-rows"], one)[0]["columns"]]
 check("tag" in cols and all("tag" in r for r in rows_of(one)), "export: the Tag column is a column of the table, with a cell in every row (so the file has it)")
+# the cell of an untagged row: translated (key), muted; a real value that reads "Untagged" is another row with a plain cell; the key is absent, never null or empty, where it does not apply
+RV = ONE[:3] + [keyed(BASE_ROWS[0], "env", "Untagged", 0.1, 0.1)]
+rv = filt({"month": "2026-12", "tagKey": "env", "costs": {"items": RV}, "overview": OVER})
+rw = L.resolve(tab["sbc-rows"], rv)[0]
+only_tag = lambda wd: {**wd, "dataSource": [[c for c in r if c["valueKey"] == "tag"] for r in wd["dataSource"]]}  # the Tag cells alone: the number cells are checked on their own
+resolved = lambda wd: {**tab["sbc-rows"], "spec": {**{k: v for k, v in tab["sbc-rows"]["spec"].items() if k != "widgetDataTemplate"}, "widgetData": only_tag(wd)}}
+tcells = [next(c for c in r if c["valueKey"] == "tag") for r in rw["dataSource"]]
+marked = [c for c in tcells if "stringValueKey" in c]
+check(len(tcells) == 4 and len(marked) == 1 and marked[0]["stringValueKey"] == "app.showback.costs.untagged" and marked[0]["stringValue"] == "Untagged" and marked[0]["color"] == "gray", "an untagged row: the Tag cell carries the key, the English fallback and the muted colour")
+plain_cells = [c for c in tcells if "stringValueKey" not in c]
+check(len(plain_cells) == 3 and sorted(c["stringValue"] for c in plain_cells) == ["Untagged", "dev", "prod"] and all("color" not in c for c in plain_cells), "a real value that reads \"Untagged\" is its own row with a plain, unmuted cell, and the other values carry no key")
+check(L.validate(resolved(rw), schemas) == [], f"the Tag cells validate against the frontend CRDs {L.validate(resolved(rw), schemas)[:3]}")
+bad_cell = copy.deepcopy(rw)
+next(c for r in bad_cell["dataSource"] for c in r if "stringValueKey" in c)["stringValueKey"] = None
+check(L.validate(resolved(bad_cell), schemas) != [], "PLANTED CONTROL: a null stringValueKey is invalid (so the key is left out, not nulled)")
+check(not any(c.get("stringValueKey") in (None, "") for c in tcells if "stringValueKey" in c), "no cell carries an empty key")
 # row limit with a grouping: more rows than the cap are not cut
 many_tags = [keyed(row("2026-12-01", "o", "t%d" % i, "web", "cpu", "USD", 1, 1), "env", "v", 1, 1) for i in range(2001)]
 mt = filt({"month": "2026-12", "tagKey": "env", "costs": {"items": many_tags}, "overview": OVER})
@@ -269,8 +285,13 @@ for d in widgets:
     walk(d["spec"]["widgetData"])
 REUSED = {"app.showback.filter.tenant", "app.showback.usage.all-tenants", "app.showback.common.tenant"}
 check(None not in set().union(*used.values()), "every text key sits next to its English text in the widget")
-check(set(used) - REUSED <= set(texts) and set(texts) <= set(used) | REUSED | {"app.showback.costs.tab"}, f"the texts file holds exactly the keys the tab uses (extra {sorted(set(texts) - set(used) - {"app.showback.costs.tab"})}, missing {sorted(set(used) - REUSED - set(texts))})")
-check(all(texts[k]["en"] in used[k] for k in texts if k in used), "the English text of the file is the widget's own text, word for word")
+check(set(used) - REUSED <= set(texts) and set(texts) <= set(used) | REUSED | {"app.showback.costs.tab", "app.showback.costs.untagged"}, f"the texts file holds exactly the keys the tab uses (extra {sorted(set(texts) - set(used) - {"app.showback.costs.tab", "app.showback.costs.untagged"})}, missing {sorted(set(used) - REUSED - set(texts))})")
+check(all(set(texts[k]) == {"en", "it", "where", "params"} and texts[k]["where"] for k in texts), "every key has en, it, where and params")
+check(not any(ch in texts[k][l] for k in texts for l in ("en", "it") for ch in ("'", '"')), "typographic apostrophes and quotes only (no straight ' or \")")
+check(texts["app.showback.costs.untagged"]["it"] == "Senza tag" and texts["app.showback.costs.tag-limit.description"]["params"] == [{"name": "max", "type": "number"}] and "{max}" in texts["app.showback.costs.tag-limit.description"]["en"] and "{max}" in texts["app.showback.costs.tag-limit.description"]["it"], "Senza tag; the limit is a parameter, not built into the text")
+lw = by(widgets, "sbc-taglimit")["spec"]["widgetData"]
+check(lw["descriptionParams"] == {"max": 5} and "5 tags" in lw["description"] and "5" not in texts["app.showback.costs.tag-limit.description"]["en"], "the notice passes the limit as a parameter")
+check(all(texts[k]["en"].replace("{max}", "5") in used[k] for k in texts if k in used), "the English text of the file is the widget's own text, word for word")
 check(all(texts[k].get("it", "").strip() and texts[k]["it"] != texts[k]["en"] or k.endswith("col.tag") for k in texts), "every key has an Italian text (the column title Tag is the same word)")
 
 # ---- 6. the Role

@@ -16,6 +16,8 @@ a cut would give a smaller sum than the page's, so the page says "narrow the sel
 */}}
 
 
+{{- define "showback.costs.maxTags" -}}5{{- end }}
+
 {{/* Whole ten-thousandths (integers, so sums are exact) and a number written with four decimals and a point. */}}
 {{- define "showback.costs.exportDefs" -}}
 def c4: ((. // 0) * 10000 | round);
@@ -36,11 +38,13 @@ def splitl: ((. // "") | tostring) as $s | if $s == "" then [] else
      elif $c == 92 then .esc = true
      elif $c == 44 then .out += [.cur] | .cur = []
      else .cur += [$c] end) | (.out + [.cur]) | map(implode) | map(select(. != ""))) end;
-{{- /* tl: the Tag column of a row: the value of the tag grouped by, or "Untagged" (no value for that tag); with several tags "key=value, key=Untagged". */}}
+{{- /* tl: the Tag column of a row: the value of the tag grouped by, or "Untagged" (no value for that tag, a translated, grey cell: tun marks it, so a real value that reads "Untagged" is a different row); with several tags "key=value, key=–" (– for no value). */}}
 def tl($n): if (.tags // null) != null then
-    (.tags | to_entries | sort_by(.key) | map(if .value == "" then (if $n == 1 then "Untagged" else .key + "=Untagged" end) else (if $n == 1 then .value else .key + "=" + .value end) end) | join(", "))
-  elif (.tagKey // null) != null then (if (.untagged // false) then (if $n == 1 then "Untagged" else .tagKey + "=Untagged" end) else (if $n == 1 then (.tagValue // "") else .tagKey + "=" + (.tagValue // "") end) end)
+    (.tags | to_entries | sort_by(.key) | map(if .value == "" then (if $n == 1 then "Untagged" else .key + "=–" end) else (if $n == 1 then .value else .key + "=" + .value end) end) | join(", "))
+  elif (.tagKey // null) != null then (if (.untagged // false) then (if $n == 1 then "Untagged" else .tagKey + "=–" end) else (if $n == 1 then (.tagValue // "") else .tagKey + "=" + (.tagValue // "") end) end)
   else "" end;
+def tun($n): $n == 1 and (if (.tags // null) != null then ([.tags[]] | .[0] == "") elif (.tagKey // null) != null then (.untagged // false) else false end);
+def tcell(r): if r.tagun then { valueKey: "tag", kind: "jsonSchemaType", type: "string", stringValue: "Untagged", stringValueKey: "app.showback.costs.untagged", color: "gray" } else cell("tag"; r.tag) end;
 {{- end }}
 
 {{/* The window and the selection: sets $m, $w (from, to exclusive, as dates), $g, $o, $t, $b. Followed by a pipe where it is used. */}}
@@ -51,7 +55,7 @@ def tl($n): if (.tags // null) != null then
 | ((.grain // "") | tostring | if . == "monthly" then "monthly" else "daily" end) as $g
 | ((.org // "") | star) as $o | ((.tenant // "") | star) as $t | ((.blueprint // "") | star) as $b
 | ((.tagKey // "") | splitl | unique) as $tk0 | ((.tag // "") | splitl | map(select(test("^[^:]+:."))) | unique) as $tf0
-| ((($tk0 | length) > 5) or (($tf0 | length) > 5)) as $bad
+| ((($tk0 | length) > {{ include "showback.costs.maxTags" . }}) or (($tf0 | length) > {{ include "showback.costs.maxTags" . }})) as $bad
 | (if $bad then [] else $tk0 end) as $tk | (if $bad then [] else $tf0 end) as $tf
 {{- end }}
 
@@ -59,8 +63,8 @@ def tl($n): if (.tags // null) != null then
 {{ include "showback.costs.viewDefs" . }}
 {{ include "showback.costs.viewPrelude" . }}
 | 2000 as $cap
-| ([ (.costs.items // [])[] | { period: (if $g == "monthly" then .period[0:7] else .period[0:10] end), organization: (.org // ""), tenant: (.tenant // ""), service: (.blueprint // ""), metric: (.metric // ""), currency: (.currency // ""), tag: tl($tk | length), q: ((.quantity // 0) | c4), c: ((.cost // 0) | c4) } ]
-   | group_by([.period, .organization, .tenant, .service, .metric, .currency, .tag])
+| ([ (.costs.items // [])[] | { period: (if $g == "monthly" then .period[0:7] else .period[0:10] end), organization: (.org // ""), tenant: (.tenant // ""), service: (.blueprint // ""), metric: (.metric // ""), currency: (.currency // ""), tag: tl($tk | length), tagun: tun($tk | length), q: ((.quantity // 0) | c4), c: ((.cost // 0) | c4) } ]
+   | group_by([.period, .organization, .tenant, .service, .metric, .currency, .tag, .tagun])
    | map(.[0] + { q: (map(.q) | add), c: (map(.c) | add) })) as $rows
 | ($rows | length) as $n
 | ($n > $cap) as $many
@@ -198,7 +202,7 @@ spec:
                       (dict "n" "tenant" "param" "tenant" "prefix" "Tenant" "pk" "app.showback.filter.tenant" "ph" "All tenants" "phk" "app.showback.usage.all-tenants" "list" "tenants")
                       (dict "n" "service" "param" "blueprint" "prefix" "Service" "pk" "app.showback.costs.service" "ph" "All services" "phk" "app.showback.costs.all-services" "list" "services")
                       (dict "n" "tagkey" "param" "tagKey" "prefix" "Group by tag" "pk" "app.showback.costs.tag" "ph" "No grouping" "phk" "app.showback.costs.no-tag" "list" "tagKeys" "multiple" true)
-                      (dict "n" "tagonly" "param" "tag" "prefix" "Only this tag" "pk" "app.showback.costs.only-tag" "ph" "Any tag" "phk" "app.showback.costs.all-tags" "list" "tagPairs" "multiple" true) }}
+                      (dict "n" "tagonly" "param" "tag" "prefix" "Only this tag" "pk" "app.showback.costs.only-tag" "ph" "All rows" "phk" "app.showback.costs.all-tags" "list" "tagPairs" "multiple" true) }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Select
@@ -294,8 +298,10 @@ spec:
     showIcon: true
     title: Too many tags chosen
     titleKey: app.showback.costs.tag-limit.title
-    description: At most 5 tags can be grouped or filtered at once. Remove some and apply again.
+    description: At most {{ include "showback.costs.maxTags" . }} tags can be grouped or filtered at once. Remove some and apply again.
     descriptionKey: app.showback.costs.tag-limit.description
+    descriptionParams:
+      max: {{ include "showback.costs.maxTags" . }}
   resourcesRefs:
     items: []
 ---
@@ -307,7 +313,7 @@ metadata:
 spec:
   keyExtras: {{ $kc }}
   widgetData:
-    text: Untagged means the row has no value for the tag chosen, not that it has no tag at all. Each tag in "Only this tag" must be a different tag; a row must have all of them.
+    text: "Untagged means the row has no value for the tag chosen, not that it has no tag at all. With several tags, – stands for no value. Each tag in “Only this tag” must be a different tag; a row must have all of them."
     textKey: app.showback.costs.tag-note
   resourcesRefs:
     items: []
@@ -390,7 +396,7 @@ spec:
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} [ (.rows // [])[] | [ cell("period"; .period), cell("organization"; .organization), cell("tenant"; .tenant), cell("service"; .service), cell("metric"; .metric), cell("tag"; .tag), num("quantity"; .q), num("cost"; .c), cell("currency"; .currency) ] ] }
+        ${ {{ $defs }} [ (.rows // [])[] | [ cell("period"; .period), cell("organization"; .organization), cell("tenant"; .tenant), cell("service"; .service), cell("metric"; .metric), tcell(.), num("quantity"; .q), num("cost"; .c), cell("currency"; .currency) ] ] }
   resourcesRefs:
     items: []
 {{- end }}
