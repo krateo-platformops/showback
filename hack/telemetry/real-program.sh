@@ -46,7 +46,8 @@ P
 info=$(python3 -c "
 import json
 sp = json.load(open('/tmp/real-program-spans'))
-print('n=%d status=%s service=%s' % (len(sp), sp[0][2].get('http.response.status_code') if sp else '-', sp[0][0][0] if sp else '-'))")
+print('n=%d status=%s service=%s' % (len(sp), sp[0][2].get('http.response.status_code') if sp else '-', sp[0][0][0] if sp else '-'))
+if sp: print('name=%s attrs=%s' % (sp[0][1], json.dumps(sp[0][2])))")
 echo "spans: $info"
 chk "exactly ONE span arrived" "[[ '$info' == n=1\ * ]]"
 chk "its status code is 503" "[[ '$info' == *status=503* ]]"

@@ -191,12 +191,21 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 		_ = flushTraces(sctx)
+	}()
+	// main returns as soon as the listener is closed (or the wait for the database is cancelled); without this wait the process would end
+	// before the calls in flight were answered and before the last spans were sent.
+	defer func() {
+		if ctx.Err() != nil {
+			<-shutdownDone
+		}
 	}()
 
 	// The HTTP server is up before ClickHouse is: /healthz answers 200 (liveness, so a pod that is correctly waiting is not killed),
