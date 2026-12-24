@@ -1,0 +1,163 @@
+{
+ "app.showback.costs.tab": {
+  "en": "Costs",
+  "it": "Costi",
+  "where": "Admin Showback page: title of the Costs tab",
+  "params": []
+ },
+ "app.showback.costs.org": {
+  "en": "Organization",
+  "it": "Organizzazione",
+  "where": "Costs tab, filter bar: label of the Organization select",
+  "params": []
+ },
+ "app.showback.costs.service": {
+  "en": "Service",
+  "it": "Servizio",
+  "where": "Costs tab, filter bar: label of the Service select; column title of the rows table",
+  "params": []
+ },
+ "app.showback.costs.all-orgs": {
+  "en": "All organizations",
+  "it": "Tutte le organizzazioni",
+  "where": "Costs tab, filter bar: placeholder of the Organization select (no organization chosen)",
+  "params": []
+ },
+ "app.showback.costs.all-services": {
+  "en": "All services",
+  "it": "Tutti i servizi",
+  "where": "Costs tab, filter bar: placeholder of the Service select (no service chosen)",
+  "params": []
+ },
+ "app.showback.costs.grain": {
+  "en": "Rows",
+  "it": "Righe",
+  "where": "Costs tab, filter bar: label of the Rows select",
+  "params": []
+ },
+ "app.showback.costs.per-day": {
+  "en": "Per day",
+  "it": "Per giorno",
+  "where": "Costs tab, filter bar: option and placeholder of the Rows select",
+  "params": []
+ },
+ "app.showback.costs.per-month": {
+  "en": "Per month",
+  "it": "Per mese",
+  "where": "Costs tab, filter bar: option of the Rows select",
+  "params": []
+ },
+ "app.showback.costs.note": {
+  "en": "The month at the top sets the period. A range of days chosen here wins over it; pick one day twice for a single day. Days are UTC days.",
+  "it": "Il mese in alto imposta il periodo. Un intervallo di giorni scelto qui ha la precedenza; scegli due volte lo stesso giorno per un giorno solo. I giorni sono giorni UTC.",
+  "where": "Costs tab: line under the filter bar about the period",
+  "params": []
+ },
+ "app.showback.costs.narrow.title": {
+  "en": "Too many rows to show or export",
+  "it": "Troppe righe da mostrare o esportare",
+  "where": "Costs tab: title of the notice shown instead of the table when there are too many rows",
+  "params": []
+ },
+ "app.showback.costs.narrow.description": {
+  "en": "A cut list would not add up to the real total, so none is shown. Narrow the selection: one organization, tenant or service, a shorter range, or one row per month.",
+  "it": "Un elenco tagliato non darebbe il totale reale, quindi non viene mostrato. Restringi la selezione: un’organizzazione, un tenant o un servizio, un intervallo più breve, oppure una riga al mese.",
+  "where": "Costs tab: text of that notice",
+  "params": []
+ },
+ "app.showback.costs.col.period": {
+  "en": "Period",
+  "it": "Periodo",
+  "where": "Costs tab, rows table: column title",
+  "params": []
+ },
+ "app.showback.costs.col.metric": {
+  "en": "Metric",
+  "it": "Metrica",
+  "where": "Costs tab, rows table: column title",
+  "params": []
+ },
+ "app.showback.costs.col.quantity": {
+  "en": "Quantity",
+  "it": "Quantità",
+  "where": "Costs tab, rows table: column title",
+  "params": []
+ },
+ "app.showback.costs.col.cost": {
+  "en": "Cost",
+  "it": "Costo",
+  "where": "Costs tab, rows table: column title",
+  "params": []
+ },
+ "app.showback.costs.col.currency": {
+  "en": "Currency",
+  "it": "Valuta",
+  "where": "Costs tab, totals table and rows table: column title",
+  "params": []
+ },
+ "app.showback.costs.col.total": {
+  "en": "Total of the rows below",
+  "it": "Totale delle righe sottostanti",
+  "where": "Costs tab, totals table: column title of the total per currency",
+  "params": []
+ },
+ "app.showback.costs.tag": {
+  "en": "Group by tag",
+  "it": "Raggruppa per tag",
+  "where": "Costs tab, filter bar: label of the Group by tag select",
+  "params": []
+ },
+ "app.showback.costs.no-tag": {
+  "en": "No grouping",
+  "it": "Nessun raggruppamento",
+  "where": "Costs tab, filter bar: placeholder of the Group by tag select (no grouping)",
+  "params": []
+ },
+ "app.showback.costs.only-tag": {
+  "en": "Only this tag",
+  "it": "Solo questo tag",
+  "where": "Costs tab, filter bar: label of the Only this tag select",
+  "params": []
+ },
+ "app.showback.costs.all-tags": {
+  "en": "All rows",
+  "it": "Tutte le righe",
+  "where": "Costs tab, filter bar: placeholder of the Only this tag select (no filter, all rows)",
+  "params": []
+ },
+ "app.showback.costs.col.tag": {
+  "en": "Tag",
+  "it": "Tag",
+  "where": "Costs tab, rows table: column title of the tag",
+  "params": []
+ },
+ "app.showback.costs.tag-note": {
+  "en": "Untagged means the row has no value for the tag chosen, not that it has no tag at all. With several tags, – stands for no value. Each tag in “Only this tag” must be a different tag; a row must have all of them.",
+  "it": "Senza tag significa che la riga non ha un valore per il tag scelto, non che non abbia alcun tag. Con più tag, – indica nessun valore. Ogni tag in “Solo questo tag” deve essere un tag diverso; una riga deve averli tutti.",
+  "where": "Costs tab: line under the table while grouped by a tag",
+  "params": []
+ },
+ "app.showback.costs.tag-limit.title": {
+  "en": "Too many tags chosen",
+  "it": "Troppi tag scelti",
+  "where": "Costs tab: title of the notice shown instead of the table when more tags are chosen than allowed",
+  "params": []
+ },
+ "app.showback.costs.tag-limit.description": {
+  "en": "At most {max} tags can be grouped or filtered at once. Remove some and apply again.",
+  "it": "Si possono raggruppare o filtrare al massimo {max} tag alla volta. Togline qualcuno e applica di nuovo.",
+  "where": "Costs tab: text of that notice",
+  "params": [
+   {
+    "name": "max",
+    "type": "number"
+   }
+  ]
+ },
+ "app.showback.costs.untagged": {
+  "en": "Untagged",
+  "it": "Senza tag",
+  "where": "Costs tab, rows table, Tag column: cell of a row that has no value for the tag grouped by (one tag chosen)",
+  "params": []
+ }
+}
