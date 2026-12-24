@@ -21,7 +21,7 @@ step go-test-auth go test -count=1 -run 'JWKS|JWT' -v ./internal/auth/
 step go-test-all go test -count=1 ./...
 step helm-install bash -c 'curl -fsSL https://get.helm.sh/helm-v3.17.0-linux-amd64.tar.gz | sudo tar -xz -C /usr/local/bin --strip-components=1 linux-amd64/helm'
 step helm-unittest-plugin helm plugin install https://github.com/helm-unittest/helm-unittest --version v0.8.2
-cp helm/showback/Chart.yaml /tmp/Chart.bak; sed -i 's/CHART_VERSION/0.0.1/g' helm/showback/Chart.yaml
+cp helm/showback/Chart.yaml /tmp/Chart.bak; sed -i 's/CHART_VERSION/0.0.0-ci/g' helm/showback/Chart.yaml helm/showback/values.yaml
 step helm-unittest helm unittest helm/showback
 step helm-lint helm lint helm/showback -f helm/showback/ci/render-values.yaml
 
