@@ -440,7 +440,7 @@ spec:
   metric Alerts). The Alert goes back to OK when the Event leaves its window, and log rows live seven days: whether a budget IS over a
   threshold is always the Budget's own status, and the pages read that. Needs Kyverno, the alert-provider CRDs, a log shipper that
   carries Events, and the rights the chart grants (`rbac.aggregateToKyverno`).
-- **A threshold taken out of a budget.** Kyverno's generate rule only knows the current list, so it never removes the Alert of a threshold
+- **A threshold taken out of a budget.** The Alert disappears shortly after the threshold is removed (at the next pass, at most one budget interval later, and then alert-provider takes it out of the alerting stack before it is gone from the cluster). Kyverno's generate rule only knows the current list, so it never removes the Alert of a threshold
   that is no longer there. showback does: each pass, for each budget, it deletes the Alerts that carry the budget's UID in the label
   `showback.krateo.io/budget-uid` and a `showback.krateo.io/threshold` label that is not in the spec. It touches no other Alert, needs only
   `list` and `delete` on Alerts in the platform namespace (a Role, with the Alerts on), and does nothing without the Alert CRD. A failed
