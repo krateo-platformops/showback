@@ -132,6 +132,16 @@ spec:
 {{- $ns := .Values.tenantView.namespace -}}
 {{- $defs := include "showback.costs.viewDefs" . | replace "\n" " " -}}
 {{- $kc := "[month, from, to, tenant, org, blueprint, grain, tag, tagKey]" -}}
+{{- $colsPlain := list
+  (dict "valueKey" "period" "title" "Period" "titleKey" "app.showback.costs.col.period")
+  (dict "valueKey" "organization" "stackBelow" 640 "title" (include "portal.tenancyText" (list $ "Organization" "Platform")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.costs.org")))
+  (dict "valueKey" "tenant" "stackBelow" 640 "title" (include "portal.tenancyText" (list $ "Tenant" "Organization")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.common.tenant")))
+  (dict "valueKey" "service" "stackBelow" 640 "title" "Service" "titleKey" "app.showback.costs.service")
+  (dict "valueKey" "metric" "stackBelow" 640 "title" "Metric" "titleKey" "app.showback.costs.col.metric")
+  (dict "valueKey" "quantity" "stackBelow" 640 "title" "Quantity" "titleKey" "app.showback.costs.col.quantity" "numberFormat" "grouped")
+  (dict "valueKey" "cost" "title" "Cost" "titleKey" "app.showback.costs.col.cost" "numberFormat" "grouped")
+  (dict "valueKey" "currency" "title" "Currency" "titleKey" "app.showback.costs.col.currency") -}}
+{{- $colsAll := concat (slice $colsPlain 0 5) (list (dict "valueKey" "tag" "stackBelow" 640 "title" "Tag" "titleKey" "app.showback.costs.col.tag")) (slice $colsPlain 5) -}}
 {{ include "showback.costs.viewRESTAction" . }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -198,8 +208,8 @@ spec:
       - {id: tagonly, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sbc-tagonly, namespace: {{ $ns }}}
       - {id: grain, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sbc-grain, namespace: {{ $ns }}}
       - {id: dates, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rangepickers, verb: GET, name: sba-dates, namespace: {{ $ns }}}
-{{- range $s := list (dict "n" "org" "param" "org" "prefix" "Organization" "pk" "app.showback.costs.org" "ph" "All organizations" "phk" "app.showback.costs.all-orgs" "list" "orgs")
-                      (dict "n" "tenant" "param" "tenant" "prefix" "Tenant" "pk" "app.showback.filter.tenant" "ph" "All tenants" "phk" "app.showback.usage.all-tenants" "list" "tenants")
+{{- range $s := list (dict "n" "org" "param" "org" "prefix" (include "portal.tenancyText" (list $ "Organization" "Platform")) "pk" (include "portal.tenancyKey" (list $ "app.showback.costs.org")) "ph" (include "portal.tenancyText" (list $ "All organizations" "All platforms")) "phk" (include "portal.tenancyKey" (list $ "app.showback.costs.all-orgs")) "list" "orgs")
+                      (dict "n" "tenant" "param" "tenant" "prefix" (include "portal.tenancyText" (list $ "Tenant" "Organization")) "pk" (include "portal.tenancyKey" (list $ "app.showback.filter.tenant")) "ph" (include "portal.tenancyText" (list $ "All tenants" "All organizations")) "phk" (include "portal.tenancyKey" (list $ "app.showback.usage.all-tenants")) "list" "tenants")
                       (dict "n" "service" "param" "blueprint" "prefix" "Service" "pk" "app.showback.costs.service" "ph" "All services" "phk" "app.showback.costs.all-services" "list" "services")
                       (dict "n" "tagkey" "param" "tagKey" "prefix" "Group by tag" "pk" "app.showback.costs.tag" "ph" "No grouping" "phk" "app.showback.costs.no-tag" "list" "tagKeys" "multiple" true)
                       (dict "n" "tagonly" "param" "tag" "prefix" "Only this tag" "pk" "app.showback.costs.only-tag" "ph" "All rows" "phk" "app.showback.costs.all-tags" "list" "tagPairs" "multiple" true) }}
@@ -281,8 +291,8 @@ spec:
     showIcon: true
     title: Too many rows to show or export
     titleKey: app.showback.costs.narrow.title
-    description: "A cut list would not add up to the real total, so none is shown. Narrow the selection: one organization, tenant or service, a shorter range, or one row per month."
-    descriptionKey: app.showback.costs.narrow.description
+    description: "{{ include "portal.tenancyText" (list $ "A cut list would not add up to the real total, so none is shown. Narrow the selection: one organization, tenant or service, a shorter range, or one row per month." "A cut list would not add up to the real total, so none is shown. Narrow the selection: one organization or service, a shorter range, or one row per month.") }}"
+    descriptionKey: {{ include "portal.tenancyKey" (list $ "app.showback.costs.narrow.description") }}
   resourcesRefs:
     items: []
 ---
@@ -345,7 +355,7 @@ spec:
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} [ (.totals // [])[] | [ cell("currency"; .currency), cell("cost"; (.c | f4)) ] ] }
+        ${ {{ $defs }} [ (.totals // [])[] | [ cell("currency"; .currency), num("cost"; .c) ] ] }
   resourcesRefs:
     items: []
 ---
@@ -370,21 +380,27 @@ spec:
         title: Period
         titleKey: app.showback.costs.col.period
       - valueKey: organization
-        title: Organization
-        titleKey: app.showback.costs.org
+        stackBelow: 640
+        title: {{ include "portal.tenancyText" (list $ "Organization" "Platform") }}
+        titleKey: {{ include "portal.tenancyKey" (list $ "app.showback.costs.org") }}
       - valueKey: tenant
-        title: Tenant
-        titleKey: app.showback.common.tenant
+        stackBelow: 640
+        title: {{ include "portal.tenancyText" (list $ "Tenant" "Organization") }}
+        titleKey: {{ include "portal.tenancyKey" (list $ "app.showback.common.tenant") }}
       - valueKey: service
+        stackBelow: 640
         title: Service
         titleKey: app.showback.costs.service
       - valueKey: metric
+        stackBelow: 640
         title: Metric
         titleKey: app.showback.costs.col.metric
       - valueKey: tag
+        stackBelow: 640
         title: Tag
         titleKey: app.showback.costs.col.tag
       - valueKey: quantity
+        stackBelow: 640
         title: Quantity
         titleKey: app.showback.costs.col.quantity
         numberFormat: grouped
@@ -399,7 +415,10 @@ spec:
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} [ (.rows // [])[] | [ cell("period"; .period), cell("organization"; .organization), cell("tenant"; .tenant), cell("service"; .service), cell("metric"; .metric), tcell(.), num("quantity"; .q), num("cost"; .c), cell("currency"; .currency) ] ] }
+        ${ {{ $defs }} (.grouped // false) as $grouped | [ (.rows // [])[] | [ cell("period"; .period), cell("organization"; .organization), cell("tenant"; .tenant), cell("service"; .service), cell("metric"; .metric), (if $grouped then tcell(.) else empty end), num("quantity"; .q), num("cost"; .c), cell("currency"; .currency) ] ] }
+    - forPath: columns
+      expression: >-
+        ${ if (.grouped // false) then {{ $colsAll | toJson }} else {{ $colsPlain | toJson }} end }
   resourcesRefs:
     items: []
 {{- end }}
