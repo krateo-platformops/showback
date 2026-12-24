@@ -52,7 +52,8 @@ func (h *handler) routes() []route {
 		// What this showback accepts that an older one refuses, for a writer that would otherwise find out by having a batch refused.
 		// Public like /healthz: it says nothing about any tenant. A showback that predates it answers 404, which is the answer "no".
 		{"GET", "/v1/capabilities", AccessPublic, func(w http.ResponseWriter, _ *http.Request) {
-			writeJSON(w, http.StatusOK, map[string]any{"usagePieces": true, "usagePieceEpoch": true, "usageSamples": h.st.SamplesEnabled()})
+			// resourceTags: POST /v1/resources takes `tags` on a revision, GET /v1/resources?open=true returns them, and the usage rows derived from the ledger carry them.
+			writeJSON(w, http.StatusOK, map[string]any{"usagePieces": true, "usagePieceEpoch": true, "usageSamples": h.st.SamplesEnabled(), "resourceTags": true})
 		}},
 		// The description of this API. Public like the two above: it lists routes and parameters and holds no data of any tenant.
 		{"GET", "/openapi.json", AccessPublic, h.openAPI},

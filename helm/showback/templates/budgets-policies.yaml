@@ -1,0 +1,63 @@
+{{- if and .Values.compositionShowback.enabled .Values.compositionShowback.budgets.enabled .Values.compositionShowback.budgets.policies.enabled }}
+{{- range $k := list "ValidatingPolicy" }}
+{{- if not ($.Capabilities.APIVersions.Has (printf "policies.kyverno.io/v1/%s" $k)) }}
+{{- fail (printf "compositionShowback.budgets.policies.enabled needs Kyverno serving policies.kyverno.io/v1 %s: install Kyverno first, or with helm template pass --api-versions policies.kyverno.io/v1/%s" $k $k) }}
+{{- end }}
+{{- end }}
+{{- /*
+Who may write a Budget. An admission policy, so it holds even for a principal that RBAC alone would let through (a mis-bound role). The
+user's groups come from the admission request, never from the object. The messages are fixed text: they never repeat what was typed.
+DELETE by the controllers that clean up a namespace or garbage-collect is allowed, as for Charges.
+*/}}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: showback-budget-admin-only
+  annotations:
+    policies.kyverno.io/title: Budgets are written by platform admins only
+    policies.kyverno.io/description: >-
+      Only platform admins create, update or delete a Budget, and only in the platform namespace, where budgets are evaluated.
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [showback.krateo.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [budgets]
+  variables:
+    - name: admin
+      expression: >-
+        request.userInfo.groups.exists(g, g in {{ include "showback.chargeAdminGroups" . }})
+    - name: cleanup
+      expression: >-
+        request.operation == "DELETE" && request.userInfo.username in [
+          "system:serviceaccount:kube-system:namespace-controller",
+          "system:serviceaccount:kube-system:generic-garbage-collector",
+          "system:kube-controller-manager"]
+    - name: namespace
+      expression: >-
+        request.operation == "DELETE" ? oldObject.metadata.namespace : object.metadata.namespace
+  validations:
+    - expression: variables.admin || variables.cleanup
+      message: Only platform admins may create, change or delete a budget.
+    - expression: variables.cleanup || variables.namespace == {{ .Release.Namespace | toJson }}
+      message: A budget belongs in the platform namespace; a budget anywhere else is not evaluated.
+    - expression: request.operation != "CREATE" || object.metadata.name.size() <= 200
+      message: A budget's name is at most 200 characters, because the names of its alerts are built from it.
+{{- if .Values.rbac.aggregateToKyverno }}
+---
+{{- /* Kyverno's reports controller evaluates the policy in the background over the Budgets: it must be able to read them, or the policy is "not ready for reporting". */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: showback-kyverno-budgets-reports
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [showback.krateo.io]
+    resources: [budgets]
+    verbs: [get, list, watch]
+{{- end }}
+{{- end }}

@@ -9,6 +9,22 @@
 - **Export:** the rows table keeps the Table widget's Export control (CSV, JSON, PDF through snowplow's `POST /export`, with the selection, under the person's own rights and snowplow's formula guard); cost and quantity are numeric cells.
 - **`GET /openapi.json`**: the OpenAPI 3.1 description of every route (parameters, bodies, answers, and who may call it in `x-access`), embedded in the binary and served with no token (no data in it). The routes are one table; `routes_test.go` compares it with `internal/handlers/openapi.json` in both directions, refuses any registration outside the table, and carries planted controls. No route, rule or answer changed.
 
+### Added (cost budgets: the `Budget` resource and its loop, part 1 of 3)
+
+- **Why.** An administrator must be able to say "this tenant, blueprint, tag or organization should not cost more than this in a month" and see
+  how far it is, for every cost showback rates, not only AI.
+- **What.** A namespaced `Budget` CRD (scope org, tenant, blueprint or tag; month; a limit and currency; one to five thresholds in percent), a loop that
+  evaluates every budget from the daily rollups every `compositionShowback.budgets.interval`, and a status with the spend, the thresholds
+  reached (each recorded with the limit it was reached at; a change of the limit arms the thresholds that are out of reach again), the last twelve months and the conditions `Ready`, `PriceGap`, `DataStale`, `CurrencyMismatch`. Advisory only.
+  An admin-only Kyverno policy (`compositionShowback.budgets.policies`, on with the loop) and the controllers' rights are in the chart.
+- **Before you upgrade:** nothing changes unless `compositionShowback.budgets.enabled` is set (default false). The chart then needs Kyverno
+  for the policy, as for Charges. The CRD is installed with the other three (kept on uninstall). Notices and the pages follow in later changes.
+
+### Added (`GET /v1/capabilities` announces `resourceTags`)
+
+- **What.** The capabilities document now also says `"resourceTags": true`: this showback stores the `tags` of a ledger revision (`POST /v1/resources`), returns them in `GET /v1/resources?open=true`, and derives the usage rows of the ledger with them. A writer that sends tags on its revisions (the usage collector's child reader with `tagResources`) waits for this entry before it starts.
+- **Before you upgrade:** nothing changes for existing callers; an older showback does not list the entry, and such a writer stays not ready until it is upgraded.
+
 ### Changed
 
 - **Error messages are reworded.**

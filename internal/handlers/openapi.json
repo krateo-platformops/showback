@@ -71,7 +71,7 @@
     "x-access": "public",
     "responses": {
      "200": {
-      "description": "Booleans: usagePieces, usagePieceEpoch, usageSamples.",
+      "description": "Booleans: usagePieces, usagePieceEpoch, usageSamples, resourceTags.",
       "content": {
        "application/json": {
         "schema": {
@@ -84,6 +84,9 @@
            "type": "boolean"
           },
           "usageSamples": {
+           "type": "boolean"
+          },
+          "resourceTags": {
            "type": "boolean"
           }
          }

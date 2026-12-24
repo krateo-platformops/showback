@@ -12,10 +12,10 @@ metadata:
     {{- include "showback.labels" . | nindent 4 }}
 rules:
   - apiGroups: [showback.krateo.io]
-    resources: [meterdefinitions, pricelists, charges]
+    resources: [meterdefinitions, pricelists, charges, budgets]
     verbs: [get, list, watch]
   - apiGroups: [showback.krateo.io]
-    resources: [meterdefinitions/status, pricelists/status, charges/status]
+    resources: [meterdefinitions/status, pricelists/status, charges/status, budgets/status]
     verbs: [get, patch, update]
   # A Charge is billed to the tenant named by the label of its namespace.
   - apiGroups: [""]
@@ -47,7 +47,7 @@ metadata:
     {{- include "showback.labels" $ | nindent 4 }}
 rules:
   - apiGroups: [showback.krateo.io]
-    resources: [meterdefinitions, pricelists, charges]
+    resources: [meterdefinitions, pricelists, charges, budgets]
     verbs: [get, list, watch, create, update, patch, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
