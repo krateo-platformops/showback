@@ -88,6 +88,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 | `GET` | `/v1/credit?tenant=<t>` | Page read: the tenant's AI credit from the credit state ConfigMap (`CREDIT_STATE_NAMESPACE`, `CREDIT_STATE_NAME`, `CREDIT_STATE_CACHE_TTL` (10s); the chart sets them with `portal.composition`): `{plan, state, reason?, allowanceUsd, spentUsd, windowStart, windowEnd, checkedAt}`, `state` being `active` or `suspended` (any state the enforcer writes that is not `active` reads as suspended). The tenant is the tenant label's value or the namespace name. No entry, or no ConfigMap: `{"state":"unmetered"}` with `200` (no credit applies). An entry that is not valid JSON of the documented types: `502`, with nothing of it in the answer. Unknown fields are ignored. Per tenant only (`tenant` is required, once, `400` otherwise) and, like the other tenant reads, no token: the tenant RESTAction guard pins the path. `503` when no ConfigMap is configured. |
 | `POST` | `/v1/observed` | Post observed denominators (`{"rows": [...]}`), source `ledger-reader`. |
 | `POST` | `/v1/heartbeat` | Report a feed's state for a tenant, source `ledger-reader`; only `ok` advances the watermark. |
+| `GET` | `/openapi.json` | The OpenAPI 3.1 description of every route of this API (see [OpenAPI](#openapi)). Public, like `/healthz`: it lists routes and parameters and holds no data. |
 | `GET` | `/healthz`, `/readyz` | Probes. `/healthz` is `200` as soon as the process serves, also while it waits for ClickHouse (liveness: a pod that is correctly waiting is not killed). `/readyz` is `503` until ClickHouse answers and the schema is migrated, and again if ClickHouse stops answering. Until then every other endpoint answers `503`. See [Start-up](#start-up). |
 
 Snowplow widgets consume `GET /v1/showback` through a `RESTAction`
@@ -145,6 +146,20 @@ The page reads (`GET /v1/feeds`, `GET /v1/unattributed`, `GET /v1/composition-it
 parameters (nothing unknown, each given once, so a second `tenant` can never be smuggled in behind the pinned one). A tenant's page reaches them only
 through a RESTAction in its own namespace that the guard policy pins to its tenant
 ([The composition-level pages](#the-composition-level-pages-portalcomposition)).
+
+### OpenAPI
+
+`GET /openapi.json` answers the description of the whole HTTP API: every route, its query parameters, the body of a write, the answers and, in
+`x-access`, who may call it (`public`, `tenant`, `tenant-or-admin-token`, `admin-token`, `reader`, `writer`, `admin-writer`, `ledger-reader`,
+`tenant-or-ledger-reader`: the words are defined in `internal/handlers/routes.go` and mean what the sections above say). The document is
+`internal/handlers/openapi.json`, embedded in the binary. It describes what the code does; it changes no rule. It needs no token, like `/healthz`,
+because it names routes and parameters and no tenant's data; like every route except the probes it answers `503` while the service waits for ClickHouse.
+
+The routes are one table (`routes.go`), and that table is the only place a route is registered. `routes_test.go` compares it with the document in
+both directions (a route in the code and not in the document fails, an operation in the document and not in the code fails, and so does a
+different `x-access` word), refuses any call of `HandleFunc` or `Handle` outside it, and carries planted controls: an extra route in the table, an
+extra operation in the document, a route removed from either side and a second registration beside the table must each be reported. Adding a route
+therefore means adding its row and its operation in the same change.
 
 ### Reserved blueprint names
 
@@ -519,6 +534,23 @@ curl -X POST localhost:8080/v1/usage      -d @examples/usage-record.json
 curl 'localhost:8080/v1/showback?granularity=daily&tagKey=project'
 ```
 
+### Encrypted connection to ClickHouse (optional)
+
+Off by default; with it off nothing changes. To encrypt the connection, point `CLICKHOUSE_ADDR` at the server's secure native port and set:
+
+| Variable | Meaning |
+|---|---|
+| `CLICKHOUSE_TLS` | `true` turns TLS on. Anything else than `true` or `false` is refused at start, so a typo cannot leave the connection plain. |
+| `CLICKHOUSE_TLS_CA_FILE` | A PEM file with a CA to trust **in addition to** the system roots. Empty: the system roots only. |
+| `CLICKHOUSE_TLS_SERVER_NAME` | The name the server certificate must carry. Empty: the host of `CLICKHOUSE_ADDR`. |
+
+The server certificate is always verified (there is no setting that skips it) and the lowest protocol version is TLS 1.2. At start the program
+refuses, with a message that names the file, a CA file that is missing, unreadable or holds no certificate, and a CA file or server name set
+while TLS is off. A certificate that does not verify (unknown CA, wrong name) is a permanent start-up error of class `tls`: the program does not
+wait for it. The CA file is read again for every new connection, so a renewed CA (for instance a ConfigMap that is updated in place) is trusted
+at the next connection with no rebuild and no restart; a connection that is already open keeps the trust it was opened with until the driver
+closes it: the driver's connection lifetime, `ConnMaxLifetime`, one hour by default (a connection older than that is not used again). If the file is unreadable or holds no certificate at that later moment, the last good CA stays in use (the check is never dropped) and the problem is logged once per distinct problem. The chart mounts the ConfigMap as a directory (no `subPath`), which is what lets Kubernetes update the file in place. In the chart: `clickhouse.tls.enabled`, `clickhouse.tls.serverName` and `clickhouse.tls.caBundle {configMap, key}`.
+
 Requires **ClickHouse ≥ 24.12** (refreshable materialized views). Migrations also replace the rating view's query in place with `ALTER TABLE ... MODIFY QUERY` on a view with a `TO` table, which needs no setting from ClickHouse 23.11 (up to 23.10 it required the experimental `allow_experimental_alter_materialized_view_structure`; showback sends none).
 
 ## Retention
@@ -836,6 +868,22 @@ frontend-crds floor of the chart (the widgets used are all declared there).
   which creates a `Charge` in the chosen tenant namespace. The resource tabs and the form run **as the signed-in person**: they are read and created
   with that person's own RBAC (`compositionShowback.admin.groups` hold it) and the Charge admission policies, so a non-admin sees the page chrome and
   is refused. The creator is never typed: Kyverno stamps it from the request (`compositionShowback.charges.policies.enabled`).
+- **Costs tab of the admin page** (`showback-costs-platform`, widgets `sbc-*`, same namespace and Role): the cost rows of **any organization, tenant and
+  service** over a **day, a month or a freely chosen range**. The Month select at the top gives the period; a range of days picked in the date picker of
+  the tab wins over it (pick one day twice for a single day), the days being UTC days as the rollups are. **Rows: per day or per month** (a month is
+  the daily rows added in the page, so a range that does not start on the 1st is exact). Organization, tenant and service are Selects whose options are
+  the ones found in the data; a value is `@uri`-encoded and can never add a parameter. The read is the admin's own JWT (`exportJwt`), so nobody reads more
+  than through `GET /v1/showback` before. Totals are per currency, never added across currencies.
+- **Export of that view** (CSV, JSON or PDF) is the **Export control of the Table widget** that the chart does not replace: the frontend sends snowplow's
+  `POST /export` for the table's own read with the page's selection (`extras`), so the file holds exactly the rows of the selection, read with the
+  signed-in person's rights (an export never returns more than the same `/call`), and snowplow writes the audit event and the formula guard (text cells that
+  start with `=`, `+`, `-`, `@`, tab or CR get a leading apostrophe). The tab's rows table is `exportable` (not switched off) and its cost and quantity cells
+  are numbers, so a negative cost is never taken for a formula. The table and the totals are written from the same whole ten-thousandths, so the cost
+  column of the file adds up to the total the page shows, to the last digit. More than **2000 rows** are neither shown nor exported: a cut list would not
+  add up to the total, so the page says "narrow the selection". The tenant page's tables carry the same control, so a tenant exports its own list and no
+  more (the RESTAction of that page reads that one tenant). The page needs the portal frontend version that ships the Table export (1.8.232 or later).
+  `hack/portal/test-costs-view.py` runs the filter over invented rows (two currencies, negative cost, formula-like names, per-day and per-month, 2000
+  and 2001 rows) and checks the sums and the notices.
 - **Isolation.** The tenant page reads showback through three generated RESTActions, `showback-tenant-costs`, `showback-tenant-composition` and `showback-tenant-utilization`, in the
   tenant's namespace. The guard policy admits each of them only with every stage's `path` equal to one of an allow-list of paths with the tenant
   spliced in from the namespace label, the tenant first and once, every request extra `@uri`-encoded or matched against a fixed pattern. The

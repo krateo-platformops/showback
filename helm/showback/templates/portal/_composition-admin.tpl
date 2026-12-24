@@ -157,12 +157,14 @@ spec:
 {{- $ns := .Values.tenantView.namespace -}}
 {{- $nav := .Values.portal.composition.nav.platform -}}
 {{- $ke := "[month]" -}}
-{{- $keR := "[month, range, from, to, tenant]" -}}
+{{- $keR := "[month, range, from, to, tenant, org, blueprint, grain]" -}}
 {{- $keU := "[range, from, to, tenant]" -}}
 {{- $defs := include "showback.costs.defs" . | replace "\n" " " -}}
 {{ include "showback.costs.adminRESTAction" . }}
 ---
 {{ include "showback.costs.adminUtilRESTAction" . }}
+---
+{{ include "showback.costs.view" . }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
@@ -177,7 +179,7 @@ metadata:
     krateo.io/nav-label-key: app.showback.nav.showback
     krateo.io/nav-icon: {{ $nav.icon | quote }}
     krateo.io/nav-order: {{ $nav.order | quote }}
-    krateo.io/filter-keys: "month,range,from,to,tenant"
+    krateo.io/filter-keys: "month,range,from,to,tenant,org,blueprint,grain"
     krateo.io/verbose: "true"
 spec:
   keyExtras: {{ $keR }}
@@ -286,6 +288,7 @@ spec:
     type: line
     items:
       - {label: Tenants, labelKey: app.showback.admin.tab.tenants, resourceRefId: tenants}
+      - {label: Costs, labelKey: app.showback.costs.tab, resourceRefId: costs}
       - {label: Price list, labelKey: app.showback.admin.tab.prices, resourceRefId: prices}
       - {label: Meter catalog, labelKey: app.showback.admin.tab.meters, resourceRefId: meters}
       - {label: Charges, labelKey: app.showback.common.charges, resourceRefId: charges}
@@ -293,6 +296,7 @@ spec:
   resourcesRefs:
     items:
       - {id: tenants, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-tenants, namespace: {{ $ns }}}
+      - {id: costs, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sbc-tab, namespace: {{ $ns }}}
       - {id: prices, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-prices, namespace: {{ $ns }}}
       - {id: meters, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-meters, namespace: {{ $ns }}}
       - {id: charges, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-tab-charges, namespace: {{ $ns }}}

@@ -36,6 +36,21 @@ clickhouse:
   existingSecret: ""
   # Key inside the (existing or chart-managed) Secret.
   existingSecretKey: password
+  # Encrypt the connection to ClickHouse (the server's secure native port, 9440 by default, not 9000). Off by default: with it
+  # off nothing below is rendered and the connection is exactly what it was. When on, the server certificate is ALWAYS verified
+  # (there is no setting that skips it), the lowest protocol version is TLS 1.2, and `address` must be the secure port.
+  # The CA is read again for every new connection, so a renewed CA file (a ConfigMap that is updated) is trusted at the next
+  # connection without a restart; connections that are already open keep the trust they were opened with until the driver
+  # closes them (at most an hour).
+  tls:
+    enabled: false
+    # The name the server certificate must carry. Empty: the host of `address`.
+    serverName: ""
+    # A CA to trust IN ADDITION to the system roots: a ConfigMap in the release namespace (same shape as identity-lifecycle's
+    # authn.caBundle). Empty configMap: only the system roots.
+    caBundle:
+      configMap: ""
+      key: ca.crt
 
 # Write authorization. Write endpoints (POST /v1/usage, POST /v1/pricelists,
 # POST /v1/admin/rerate) need `Authorization: Bearer <ServiceAccount token>`,

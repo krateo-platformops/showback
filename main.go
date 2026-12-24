@@ -41,11 +41,26 @@ const (
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
+	// A value that is set but is not a boolean is refused: a typo must not leave the connection plain.
+	tlsOn, err := envBoolStrict("CLICKHOUSE_TLS")
+	if err != nil {
+		log.Error("CLICKHOUSE_TLS", slog.Any("err", err))
+		os.Exit(1)
+	}
+
 	cfg := store.Config{
 		Addr:     envStr("CLICKHOUSE_ADDR", "localhost:9000"),
 		Database: envStr("CLICKHOUSE_DATABASE", "showback"),
 		Username: envStr("CLICKHOUSE_USERNAME", "default"),
 		Password: os.Getenv("CLICKHOUSE_PASSWORD"),
+		// CLICKHOUSE_TLS turns on an encrypted, verified connection (off by default). CLICKHOUSE_TLS_CA_FILE adds a CA to the
+		// system roots; CLICKHOUSE_TLS_SERVER_NAME names the server when it is not the host of CLICKHOUSE_ADDR.
+		TLS: store.TLSConfig{
+			Enabled:    tlsOn,
+			CAFile:     os.Getenv("CLICKHOUSE_TLS_CA_FILE"),
+			ServerName: os.Getenv("CLICKHOUSE_TLS_SERVER_NAME"),
+			Log:        log,
+		},
 	}
 
 	// RAW_RETENTION_MONTHS: months raw usage/rated rows are kept (default 13); 0 keeps them forever.
@@ -335,6 +350,20 @@ func envDuration(key string, def time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("%s must be a duration: %q", key, v)
 	}
 	return d, nil
+}
+
+// envBoolStrict reads a boolean that is false when unset and an error when set to anything else than exactly true or false
+// (not 1, t, T, TRUE, 0 ...): a typo must not be read as a value.
+func envBoolStrict(key string) (bool, error) {
+	switch v := os.Getenv(key); v {
+	case "":
+		return false, nil
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return false, fmt.Errorf("%s must be exactly true or false", key)
 }
 
 func envBool(key string, def bool) bool {

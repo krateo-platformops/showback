@@ -178,6 +178,34 @@
         },
         "existingSecretKey": {
           "type": "string"
+        },
+        "tls": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "description": "Encrypt the connection to ClickHouse. Off by default; when on the server certificate is always verified.",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "serverName": {
+              "type": "string",
+              "description": "The name the server certificate must carry. Empty: the host of address."
+            },
+            "caBundle": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "configMap": {
+                  "type": "string",
+                  "description": "A ConfigMap in the release namespace holding a CA to trust in addition to the system roots. Empty: the system roots only."
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
         }
       }
     },
