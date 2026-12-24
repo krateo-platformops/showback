@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added (cost budgets: the `Budget` resource and its loop, part 1 of 3)
+
+- **Why.** An administrator must be able to say "this tenant, blueprint, tag or organization should not cost more than this in a month" and see
+  how far it is, for every cost showback rates, not only AI.
+- **What.** A namespaced `Budget` CRD (scope org, tenant, blueprint or tag; month; a limit and currency; one to five thresholds in percent), a loop that
+  evaluates every budget from the daily rollups every `compositionShowback.budgets.interval`, and a status with the spend, the thresholds
+  reached (once each per month), the last twelve months and the conditions `Ready`, `PriceGap`, `DataStale`, `CurrencyMismatch`. Advisory only.
+  An admin-only Kyverno policy (`compositionShowback.budgets.policies`, on with the loop) and the controllers' rights are in the chart.
+- **Before you upgrade:** nothing changes unless `compositionShowback.budgets.enabled` is set (default false). The chart then needs Kyverno
+  for the policy, as for Charges. The CRD is installed with the other three (kept on uninstall). Notices and the pages follow in later changes.
+
 ### Added (`GET /v1/observed/sum`: read what a feed saw)
 
 - **Why.** `POST /v1/observed` stores, per feed, tenant, metric and window, what a feed saw before classification (the denominator of the unattributed contract; the LLM usage writer also sends the number of calls it could not price as `llm_unpriced_requests`). Nothing could read those rows back one by one, so a caller that must say "N calls had no price" had no number to say it with.

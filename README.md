@@ -364,6 +364,42 @@ Two loops in the service (enabled by `compositionShowback.derive` and `.checker`
   `Alert` objects count those markers (`Body LIKE '%marker%'`, threshold at least 1 because the comparison is `>=`), in `alert.namespace` for the log
   service `alert.serviceName`.
 
+### Cost budgets (the `Budget` resource)
+
+A `Budget` (`showback.krateo.io/v1alpha1`, namespaced, in the platform namespace) is an **advisory** limit on the cost showback rates in one
+calendar month (UTC), for one organization, one tenant, one blueprint or one tag, with one to five thresholds in percent of the limit. It
+blocks nothing. Switch the loop on with `compositionShowback.budgets.enabled` (needs `compositionShowback.enabled` for the CRD).
+
+```yaml
+apiVersion: showback.krateo.io/v1alpha1
+kind: Budget
+metadata: {name: web-april, namespace: krateo-system}
+spec:
+  scope: {kind: tenant, name: acme}      # org | tenant | blueprint (name), or tag (tagKey and tagValue, no name)
+  limit: "1200"                          # a decimal greater than zero, in the currency below
+  currency: EUR                          # only cost rated in this currency counts; it cannot be changed later
+  thresholds: [50, 80, 100]              # one to five percentages, ascending, 1 to 1000
+```
+
+- **Who writes it.** Platform administrators only, and only in the platform namespace: a Kyverno policy refuses everyone else, and a budget
+  anywhere else is marked `NotHonoured` and counts nothing. The scope and the currency cannot be changed after creation (create a new
+  budget). The refusals use fixed texts and never repeat what was typed.
+- **What it counts.** The daily rollups, `showback_daily` (org, tenant, blueprint) or `showback_daily_by_tag` with the budget's own tag key
+  and value pinned, so a record that carries several tags is counted once. It reads rated cost only, in the budget's currency.
+- **When.** Every `budgets.interval` (5 minutes). The rollups refresh every 5 minutes, so a threshold is recorded about 10 to 15 minutes after
+  the usage row is rated. Cost that is derived from the resource ledger is rated per closed hour plus the derivation grace, so it can be an
+  hour or more later.
+- **Status.** `spent`, `percentUsed`, the thresholds reached (`crossed`, each once per month with its time), the last twelve finished months
+  (`history`), and the conditions `Ready`, `PriceGap` (usage with no price exists in the scope: the spend is a lower bound, never read as
+  "under budget"), `DataStale` (a feed of the scope has not reported recently) and `CurrencyMismatch` (cost in another currency exists and is not added).
+- **Marks.** A threshold reached is recorded once per month and never withdrawn or repeated, also when a re-rate lowers the spend again; a
+  threshold first reached later (after a re-rate, a late row, or a limit or threshold edit) is recorded then. At the turn of the month the
+  month that ended is evaluated one last time and archived in `history`; rows that arrive for it after that are not noticed.
+- **Where it runs.** On the platform whose showback holds the cost, which is the main platform. A customer platform (a child) runs no
+  showback of its own: its cost is read into the main platform's showback by a read-only identity, so its budgets are budgets of the main
+  platform (scope tenant, or a tag). Nothing is evaluated inside a child.
+- **Not in this release.** Notices (Events and Alerts), the portal pages and mail. The status is the record.
+
 ### In-child telemetry is showback only (`source = 'otel'`)
 
 Only usage measured outside the child is billed. A usage record whose `source` is `otel`

@@ -367,4 +367,200 @@ spec:
                       message: {type: string}
                       observedGeneration: {type: integer, format: int64}
                       lastTransitionTime: {type: string, format: date-time}
+
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: budgets.showback.krateo.io
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+spec:
+  group: showback.krateo.io
+  scope: Namespaced
+  names:
+    kind: Budget
+    listKind: BudgetList
+    plural: budgets
+    singular: budget
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Scope
+          type: string
+          jsonPath: .spec.scope.kind
+        - name: Name
+          type: string
+          jsonPath: .spec.scope.name
+        - name: Limit
+          type: string
+          jsonPath: .spec.limit
+        - name: Currency
+          type: string
+          jsonPath: .spec.currency
+        - name: Used %
+          type: string
+          jsonPath: .status.percentUsed
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: >-
+            A cost budget: an advisory limit on the cost showback rates for one organization, one tenant, one blueprint or one tag, in a
+            calendar month (UTC), with one or more thresholds in percent of the limit. When the cost of the month reaches a threshold, the
+            threshold is recorded once in the status (and noticed, where notices are switched on). A budget blocks nothing. Only platform
+            administrators create, change or delete a budget, in the platform namespace; a budget anywhere else is not evaluated.
+            The status holds the spend, so it is readable by administrators only; a tenant sees its own budgets through the Cost page.
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [scope, limit, currency, thresholds]
+              properties:
+                scope:
+                  type: object
+                  description: >-
+                    What the budget counts. kind says which part of the cost: org (all tenants of an organization), tenant, blueprint (a
+                    service), or tag (every cost that carries one tag). An org, tenant or blueprint scope names it with name; a tag scope
+                    gives tagKey and tagValue. The scope cannot be changed after the budget is created: create a new budget instead.
+                  required: [kind]
+                  properties:
+                    kind:
+                      type: string
+                      enum: [org, tenant, blueprint, tag]
+                      description: What the budget counts - org, tenant, blueprint or tag.
+                    name:
+                      type: string
+                      minLength: 1
+                      maxLength: 253
+                      description: The organization, tenant or blueprint the budget counts. Not used with a tag scope.
+                    tagKey:
+                      type: string
+                      minLength: 1
+                      maxLength: 63
+                      description: The tag key, for a tag scope.
+                    tagValue:
+                      type: string
+                      minLength: 1
+                      maxLength: 256
+                      description: The tag value, for a tag scope.
+                  x-kubernetes-validations:
+                    - rule: >-
+                        self.kind == 'tag'
+                        ? (has(self.tagKey) && has(self.tagValue) && !has(self.name))
+                        : (has(self.name) && !has(self.tagKey) && !has(self.tagValue))
+                      message: A tag scope needs tagKey and tagValue and no name; an org, tenant or blueprint scope needs a name and no tag fields.
+                    - rule: self == oldSelf
+                      message: The scope cannot be changed after creation; create a new budget.
+                period:
+                  type: string
+                  enum: [month]
+                  default: month
+                  description: The period the limit is for. Only month (a calendar month, UTC) exists for now.
+                limit:
+                  type: string
+                  maxLength: 32
+                  description: The limit for one period, a decimal number greater than zero, as a string, in the budget's currency.
+                  x-kubernetes-validations:
+                    - rule: self.matches('^(0|[1-9][0-9]*)(\\.[0-9]+)?$') && double(self) > 0.0
+                      message: The limit must be a decimal number greater than zero, like 250 or 99.50.
+                currency:
+                  type: string
+                  minLength: 3
+                  maxLength: 3
+                  description: >-
+                    The three-letter currency of the limit, in capitals (EUR, USD). Only cost rated in this currency is counted; cost in another currency is
+                    reported in the status and not added. It cannot be changed after creation.
+                  x-kubernetes-validations:
+                    - rule: self.matches('^[A-Z]{3}$')
+                      message: The currency must be three capital letters, like EUR.
+                    - rule: self == oldSelf
+                      message: The currency cannot be changed after creation; create a new budget.
+                thresholds:
+                  type: array
+                  minItems: 1
+                  maxItems: 5
+                  description: >-
+                    One to five percentages of the limit, each from 1 to 1000, ascending and without repeats (for example 50, 80, 100; above
+                    100 is allowed). Each is recorded once per period when the cost reaches it.
+                  items:
+                    type: integer
+                  x-kubernetes-validations:
+                    - rule: self.all(t, t >= 1 && t <= 1000)
+                      message: Each threshold is a percentage from 1 to 1000.
+                    - rule: self.isSorted() && self.all(t, self.filter(u, u == t).size() == 1)
+                      message: The thresholds must be in ascending order and without repeats.
+                description:
+                  type: string
+                  maxLength: 300
+                  description: An optional note for the people who read the notice.
+            status:
+              type: object
+              description: Written by showback only.
+              properties:
+                period:
+                  type: string
+                  description: The month the figures are for, like 2026-12.
+                periodStart:
+                  type: string
+                  format: date-time
+                periodEnd:
+                  type: string
+                  format: date-time
+                spent:
+                  type: string
+                  description: The rated cost counted so far in the period, in the budget's currency. It is a lower bound while PriceGap is True.
+                percentUsed:
+                  type: string
+                  description: The whole percent of the limit spent (it can be above 100).
+                unratedRows:
+                  type: integer
+                  description: How many usage rows of the scope in this period have no price and are therefore not in the spend.
+                otherCurrencies:
+                  type: integer
+                  description: How many other currencies have cost in the scope; none of it is added.
+                crossed:
+                  type: array
+                  description: The thresholds reached in this period, each recorded once.
+                  items:
+                    type: object
+                    required: [threshold, at]
+                    properties:
+                      threshold: {type: integer}
+                      at: {type: string, format: date-time}
+                history:
+                  type: array
+                  description: The last finished periods (twelve at most), with the final spend and the thresholds that were crossed.
+                  items:
+                    type: object
+                    properties:
+                      period: {type: string}
+                      spent: {type: string}
+                      crossed:
+                        type: array
+                        items: {type: integer}
+                evaluatedAt:
+                  type: string
+                  format: date-time
+                conditions:
+                  type: array
+                  description: Ready, and the three warnings PriceGap, DataStale and CurrencyMismatch (True means the problem exists).
+                  items:
+                    type: object
+                    required: [type, status, reason, message, lastTransitionTime]
+                    properties:
+                      type: {type: string}
+                      status: {type: string}
+                      reason: {type: string}
+                      message: {type: string}
+                      observedGeneration: {type: integer, format: int64}
+                      lastTransitionTime: {type: string, format: date-time}
 {{- end }}

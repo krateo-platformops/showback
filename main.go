@@ -22,6 +22,7 @@ import (
 	"k8s.io/client-go/rest"
 
 	"github.com/krateo-platformops/showback/internal/auth"
+	"github.com/krateo-platformops/showback/internal/budget"
 	"github.com/krateo-platformops/showback/internal/checker"
 	"github.com/krateo-platformops/showback/internal/controllers"
 	"github.com/krateo-platformops/showback/internal/credit"
@@ -224,6 +225,31 @@ func main() {
 				log.Error("controllers stopped", slog.Any("err", err))
 			}
 		}()
+	}
+
+	// Budgets: advisory limits on the cost showback rates, evaluated from the daily rollups (see internal/budget). Needs the Budget CRD.
+	if envBool("BUDGETS_ENABLED", false) {
+		ns := os.Getenv("BUDGET_NAMESPACE")
+		if ns == "" {
+			log.Error("BUDGET_NAMESPACE is required when BUDGETS_ENABLED is true (the platform namespace: the only one whose budgets are evaluated)")
+			os.Exit(1)
+		}
+		interval, err := envDuration("BUDGET_INTERVAL", 5*time.Minute)
+		if err != nil {
+			log.Error("BUDGET_INTERVAL must be a duration", slog.Any("err", err))
+			os.Exit(1)
+		}
+		rc, err := rest.InClusterConfig()
+		if err != nil {
+			log.Error("budgets need an in-cluster configuration", slog.Any("err", err))
+			os.Exit(1)
+		}
+		dyn, err := dynamic.NewForConfig(rc)
+		if err != nil {
+			log.Error("budgets: dynamic client", slog.Any("err", err))
+			os.Exit(1)
+		}
+		go budget.New(dyn, st, nil, budget.Config{Namespace: ns, Interval: interval, Fresh: cc, Log: log}).Run(ctx)
 	}
 
 	// Composition-level showback loops: the derivation of ledger windows into usage rows, and the checker that logs the markers the chart's

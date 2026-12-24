@@ -104,6 +104,16 @@ spec:
             - name: CHECKER_NEVER_AFTER
               value: {{ .neverAfter | quote }}
             {{- end }}
+            {{- with .Values.compositionShowback.budgets }}
+            {{- if .enabled }}
+            - name: BUDGETS_ENABLED
+              value: "true"
+            - name: BUDGET_NAMESPACE
+              value: {{ $.Release.Namespace | quote }}
+            - name: BUDGET_INTERVAL
+              value: {{ .interval | quote }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- if include "showback.costs.on" . }}
             {{- with .Values.portal.composition.credit }}

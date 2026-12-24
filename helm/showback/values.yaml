@@ -349,3 +349,15 @@ compositionShowback:
     # user get and list the Charges of that namespace only. Without them RBAC alone governs who writes a Charge.
     policies:
       enabled: false
+  # Cost budgets (the Budget resource): an advisory limit on the cost showback rates, per organization, tenant, blueprint or tag, in a calendar
+  # month (UTC), with up to five thresholds in percent. A budget blocks nothing. The loop reads the daily rollups every interval and writes the
+  # spend and the thresholds reached into the Budget's status. It needs the CRDs (compositionShowback.enabled) and, to keep tenants from writing
+  # budgets, the Kyverno policy below. Only budgets in the release namespace are evaluated. Off by default.
+  budgets:
+    enabled: false
+    # How often the budgets are evaluated. The rollups refresh every 5 minutes, so a shorter interval reads the same numbers.
+    interval: 5m
+    # The Kyverno ValidatingPolicy that lets only platform admins write a Budget (and only in the release namespace). Needs Kyverno serving
+    # policies.kyverno.io/v1 ValidatingPolicy, or the render fails. Leave it on: without it RBAC alone governs who writes a Budget.
+    policies:
+      enabled: true

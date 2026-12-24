@@ -1,0 +1,76 @@
+suite: cost budgets
+values: [../ci/render-values.yaml]
+release: {name: t, namespace: krateo-system}
+templates: [templates/*.yaml]
+tests:
+  - it: does nothing by default
+    set: {compositionShowback.enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/budgets-policies.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: BUDGETS_ENABLED, value: "true"}
+        template: templates/deployment.yaml
+
+  - it: switches the loop on with the platform namespace and the interval
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.interval: 10m, compositionShowback.budgets.policies.enabled: false}
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: BUDGETS_ENABLED, value: "true"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: BUDGET_NAMESPACE, value: krateo-system}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: BUDGET_INTERVAL, value: 10m}
+
+  - it: lets the controllers read budgets and write their status, and the admins write budgets
+    set: {compositionShowback.enabled: true}
+    template: templates/composition-rbac.yaml
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [showback.krateo.io], resources: [meterdefinitions, pricelists, charges, budgets], verbs: [get, list, watch]}
+        documentIndex: 0
+      - contains:
+          path: rules
+          content: {apiGroups: [showback.krateo.io], resources: [meterdefinitions/status, pricelists/status, charges/status, budgets/status], verbs: [get, patch, update]}
+        documentIndex: 0
+      - contains:
+          path: rules
+          content: {apiGroups: [showback.krateo.io], resources: [meterdefinitions, pricelists, charges, budgets], verbs: [get, list, watch, create, update, patch, delete]}
+        documentIndex: 2
+
+  - it: renders the admin-only policy, fixed texts, the platform namespace, and refuses without Kyverno
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true}
+    capabilities:
+      apiVersions: [policies.kyverno.io/v1/ValidatingPolicy]
+    template: templates/budgets-policies.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: ValidatingPolicy}
+      - equal: {path: metadata.name, value: showback-budget-admin-only}
+      - equal: {path: spec.validationActions, value: [Deny]}
+      - equal:
+          path: spec.matchConstraints.resourceRules
+          value: [{apiGroups: [showback.krateo.io], apiVersions: ["*"], operations: [CREATE, UPDATE, DELETE], resources: [budgets]}]
+      - matchRegex: {path: 'spec.variables[0].expression', pattern: 'g in \["admins","system:masters"\]'}
+      - matchRegex: {path: 'spec.validations[1].expression', pattern: '== "krateo-system"'}
+      - notExists: {path: 'spec.validations[0].messageExpression'}
+      - notExists: {path: 'spec.validations[1].messageExpression'}
+
+  - it: fails the render when Kyverno is not served
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true}
+    template: templates/budgets-policies.yaml
+    asserts:
+      - failedTemplate:
+          errorPattern: needs Kyverno
+
+  - it: refuses an unknown budgets key
+    set: {compositionShowback.budgets.bogus: 1}
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {}

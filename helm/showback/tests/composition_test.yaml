@@ -18,17 +18,21 @@ tests:
           content: {name: CONTROLLERS_ENABLED, value: "true"}
         template: templates/deployment.yaml
 
-  - it: installs the three CRDs, kept on uninstall, with the status subresource
+  - it: installs the four CRDs, kept on uninstall, with the status subresource
     set: {compositionShowback.enabled: true}
     template: templates/crds.yaml
     asserts:
-      - hasDocuments: {count: 3}
+      - hasDocuments: {count: 4}
       - equal: {path: metadata.name, value: meterdefinitions.showback.krateo.io}
         documentIndex: 0
       - equal: {path: metadata.name, value: pricelists.showback.krateo.io}
         documentIndex: 1
       - equal: {path: metadata.name, value: charges.showback.krateo.io}
         documentIndex: 2
+      - equal: {path: metadata.name, value: budgets.showback.krateo.io}
+        documentIndex: 3
+      - equal: {path: spec.scope, value: Namespaced}
+        documentIndex: 3
       - equal: {path: spec.scope, value: Cluster}
         documentIndex: 0
       - equal: {path: spec.scope, value: Cluster}
@@ -103,11 +107,11 @@ tests:
         documentIndex: 0
       - contains:
           path: rules
-          content: {apiGroups: [showback.krateo.io], resources: [meterdefinitions, pricelists, charges], verbs: [get, list, watch]}
+          content: {apiGroups: [showback.krateo.io], resources: [meterdefinitions, pricelists, charges, budgets], verbs: [get, list, watch]}
         documentIndex: 0
       - contains:
           path: rules
-          content: {apiGroups: [showback.krateo.io], resources: [meterdefinitions/status, pricelists/status, charges/status], verbs: [get, patch, update]}
+          content: {apiGroups: [showback.krateo.io], resources: [meterdefinitions/status, pricelists/status, charges/status, budgets/status], verbs: [get, patch, update]}
         documentIndex: 0
       - contains:
           path: rules
