@@ -341,6 +341,7 @@ spec:
       - valueKey: cost
         title: Total of the rows below
         titleKey: app.showback.costs.col.total
+        numberFormat: grouped
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
@@ -387,9 +388,11 @@ spec:
       - valueKey: quantity
         title: Quantity
         titleKey: app.showback.costs.col.quantity
+        numberFormat: grouped
       - valueKey: cost
         title: Cost
         titleKey: app.showback.costs.col.cost
+        numberFormat: grouped
       - valueKey: currency
         title: Currency
         titleKey: app.showback.costs.col.currency

@@ -257,6 +257,9 @@ numcell = copy.deepcopy(L.resolve(tab["sbc-rows"], plain)[0])
 next(c for r in numcell["dataSource"] for c in r if c["valueKey"] == "cost")["decimalValue"] = 1.5
 check(L.validate(resolved("sbc-rows", numcell), schemas) != [], "PLANTED CONTROL: a decimal cell whose decimalValue is a JSON number is refused")
 check(all(c["type"] == "string" for c in L.resolve(tab["sbc-rows"], odd)[0]["dataSource"][0] if c["valueKey"] in ("organization", "tenant", "service", "metric")), "text that starts like a formula stays a text cell (the export's guard prefixes it)")
+for name, keys in (("sbc-rows", ("quantity", "cost")), ("sbc-totals", ("cost",))):
+    cols_ = {c["valueKey"]: c for c in tab[name]["spec"]["widgetData"]["columns"]}
+    check(all(cols_[k].get("numberFormat") == "grouped" for k in keys) and not any(c.get("numberFormat") for k, c in cols_.items() if k not in keys), f"{name}: thousands marks on the number columns only ({', '.join(keys)})")
 # row limit with a grouping: more rows than the cap are not cut
 many_tags = [keyed(row("2026-12-01", "o", "t%d" % i, "web", "cpu", "USD", 1, 1), "env", "v", 1, 1) for i in range(2001)]
 mt = filt({"month": "2026-12", "tagKey": "env", "costs": {"items": many_tags}, "overview": OVER})
