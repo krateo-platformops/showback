@@ -13,6 +13,15 @@
 - **Before you upgrade:** nothing changes unless `compositionShowback.budgets.enabled` is set (default false). The chart then needs Kyverno
   for the policy, as for Charges. The CRD is installed with the other three (kept on uninstall). Notices and the pages follow in later changes.
 
+### Added (`GET /v1/capabilities` announces `resourceTags`)
+
+- **What.** The capabilities document now also says `"resourceTags": true`: this showback stores the `tags` of a ledger revision (`POST /v1/resources`), returns them in `GET /v1/resources?open=true`, and derives the usage rows of the ledger with them. A writer that sends tags on its revisions (the usage collector's child reader with `tagResources`) waits for this entry before it starts.
+- **Before you upgrade:** nothing changes for existing callers; an older showback does not list the entry, and such a writer stays not ready until it is upgraded.
+
+### Changed
+
+- **Error messages are reworded.**
+
 ### Added (`GET /v1/observed/sum`: read what a feed saw)
 
 - **Why.** `POST /v1/observed` stores, per feed, tenant, metric and window, what a feed saw before classification (the denominator of the unattributed contract; the LLM usage writer also sends the number of calls it could not price as `llm_unpriced_requests`). Nothing could read those rows back one by one, so a caller that must say "N calls had no price" had no number to say it with.
