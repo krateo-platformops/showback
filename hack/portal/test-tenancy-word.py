@@ -3,7 +3,7 @@
 
 1. The default is today's words: an unset value renders byte for byte what `tenancy.word=tenant` renders, and no key ends in -organization.
 2. An unknown word fails the render (it never falls back silently).
-3. With "organization" every text of every widget that says tenant is the organization's: no visible "tenant" word is left (title, prefix, placeholder,
+3. With "organization" every text of every widget and alert message that says tenant is the organization's: no visible "tenant" word is left (title, prefix, placeholder,
    label, text, subtitle, description, message, and the quoted words inside the cell expressions); a PLANTED CONTROL (a widget text that still says
    "Tenant") must be caught by the same detector.
 4. Each key that changes is the key with the ending -organization, next to an English text that differs; the keys the frontend does not carry yet
@@ -91,8 +91,9 @@ def visible_words(docs):
                 out.append((name, k, o[:90]))
             if k == "expression":
                 out.extend((name, "cell", m.group(1)[:90]) for m in LITERAL.finditer(o) if WORD.search(m.group(1)))
-    for d in widgets_of(docs):
-        walk(d, "", d["kind"] + "/" + d["metadata"]["name"])
+    for d in docs:
+        if d["apiVersion"].startswith(L.GROUP) or d["kind"] == "Alert":   # the widgets and the alert definitions (their messages are read by people too)
+            walk(d, "", d["kind"] + "/" + d["metadata"]["name"])
     return out
 
 

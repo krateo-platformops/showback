@@ -132,6 +132,16 @@ spec:
 {{- $ns := .Values.tenantView.namespace -}}
 {{- $defs := include "showback.costs.viewDefs" . | replace "\n" " " -}}
 {{- $kc := "[month, from, to, tenant, org, blueprint, grain, tag, tagKey]" -}}
+{{- $colsPlain := list
+  (dict "valueKey" "period" "title" "Period" "titleKey" "app.showback.costs.col.period")
+  (dict "valueKey" "organization" "title" (include "portal.tenancyText" (list $ "Organization" "Platform")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.costs.org")))
+  (dict "valueKey" "tenant" "title" (include "portal.tenancyText" (list $ "Tenant" "Organization")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.common.tenant")))
+  (dict "valueKey" "service" "title" "Service" "titleKey" "app.showback.costs.service")
+  (dict "valueKey" "metric" "title" "Metric" "titleKey" "app.showback.costs.col.metric")
+  (dict "valueKey" "quantity" "title" "Quantity" "titleKey" "app.showback.costs.col.quantity" "numberFormat" "grouped")
+  (dict "valueKey" "cost" "title" "Cost" "titleKey" "app.showback.costs.col.cost" "numberFormat" "grouped")
+  (dict "valueKey" "currency" "title" "Currency" "titleKey" "app.showback.costs.col.currency") -}}
+{{- $colsAll := concat (slice $colsPlain 0 5) (list (dict "valueKey" "tag" "title" "Tag" "titleKey" "app.showback.costs.col.tag")) (slice $colsPlain 5) -}}
 {{ include "showback.costs.viewRESTAction" . }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -345,7 +355,7 @@ spec:
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} [ (.totals // [])[] | [ cell("currency"; .currency), cell("cost"; (.c | f4)) ] ] }
+        ${ {{ $defs }} [ (.totals // [])[] | [ cell("currency"; .currency), num("cost"; .c) ] ] }
   resourcesRefs:
     items: []
 ---
@@ -399,7 +409,10 @@ spec:
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} [ (.rows // [])[] | [ cell("period"; .period), cell("organization"; .organization), cell("tenant"; .tenant), cell("service"; .service), cell("metric"; .metric), tcell(.), num("quantity"; .q), num("cost"; .c), cell("currency"; .currency) ] ] }
+        ${ {{ $defs }} (.grouped // false) as $grouped | [ (.rows // [])[] | [ cell("period"; .period), cell("organization"; .organization), cell("tenant"; .tenant), cell("service"; .service), cell("metric"; .metric), (if $grouped then tcell(.) else empty end), num("quantity"; .q), num("cost"; .c), cell("currency"; .currency) ] ] }
+    - forPath: columns
+      expression: >-
+        ${ if (.grouped // false) then {{ $colsAll | toJson }} else {{ $colsPlain | toJson }} end }
   resourcesRefs:
     items: []
 {{- end }}

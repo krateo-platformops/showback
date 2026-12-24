@@ -116,7 +116,7 @@ for grain in ("daily", "monthly"):
     out = filt({"month": "2026-12", "grain": grain, "costs": {"items": ITEMS}, "overview": OVER})
     rows_w, _ = L.resolve(tab["sbc-rows"], out)
     tot_w, _ = L.resolve(tab["sbc-totals"], out)
-    check([c["valueKey"] for c in rows_w["columns"]] == list(COLS), f"{grain}: the columns of the table, in order")
+    check([c["valueKey"] for c in rows_w["columns"]] == [k for k in COLS if k != "tag"] and all(len(r) == len(COLS) - 1 for r in rows_w["dataSource"]), f"{grain}: the columns of the table, in order, without the Tag column when nothing is grouped (a cell for each column)")
     src = rows_w["dataSource"]
     check(len(src) == (6 if grain == "daily" else 4), f"{grain}: one table row per selected row ({len(src)})")
     check(all(c["type"] == "decimal" and isinstance(c["decimalValue"], str) and re.fullmatch(r"-?[0-9]+\.[0-9]{4}", c["decimalValue"]) for r in src for c in r if c["valueKey"] in ("quantity", "cost")), f"{grain}: quantity and cost are decimal cells holding a plain number as text (\"-1.5000\": the type the definitions declare)")
@@ -124,12 +124,14 @@ for grain in ("daily", "monthly"):
     for r in src:
         m = {c["valueKey"]: val(c) for c in r}
         sums[m["currency"]] = sums.get(m["currency"], 0) + round(m["cost"] * 10000)
-    page = {next(c["stringValue"] for c in t if c["valueKey"] == "currency"): ints(next(c["stringValue"] for c in t if c["valueKey"] == "cost")) for t in tot_w["dataSource"]}
+    page = {next(c["stringValue"] for c in t if c["valueKey"] == "currency"): ints(next(c["decimalValue"] for c in t if c["valueKey"] == "cost")) for t in tot_w["dataSource"]}
     check(page == sums, f"{grain}: the cost cells add up, per currency, to the total the page shows ({sums})")
     if grain == "monthly":
         t1 = [{c["valueKey"]: val(c) for c in r} for r in src]
         usd = [m for m in t1 if m["currency"] == "USD" and m["tenant"] == "t1"][0]
         check(usd["period"] == "2026-12" and round(usd["cost"] * 10000) == 1235 + 2000 and round(usd["quantity"] * 10000) == 37500, "monthly: the days of a month are one row (added as whole ten-thousandths)")
+totc = L.resolve(tab["sbc-totals"], filt({"month": "2026-12", "grain": "daily", "costs": {"items": ITEMS}, "overview": OVER}))[0]["dataSource"]
+check(all(next(c for c in t if c["valueKey"] == "cost")["type"] == "decimal" for t in totc), "the totals are decimal cells, formatted by the portal like the table next to them (one format on one page)")
 neg = filt({"month": "2026-12", "costs": {"items": [row("2026-12-05", "o", "t", "web", "disk", "USD", 1, -1.5)]}, "overview": OVER})
 cell = next(c for c in L.resolve(tab["sbc-rows"], neg)[0]["dataSource"][0] if c["valueKey"] == "cost")
 check(cell["type"] == "decimal" and cell["decimalValue"] == "-1.5000", "a negative cost is a plain number text in a decimal cell")
@@ -183,7 +185,7 @@ BASE_ROWS = [row("2026-12-01", "acme", "t1", "web", "cpu", "USD", 4, 3), row("20
 
 def total(out):
     tot, _ = L.resolve(tab["sbc-totals"], out)
-    return {next(c["stringValue"] for c in t if c["valueKey"] == "currency"): ints(next(c["stringValue"] for c in t if c["valueKey"] == "cost")) for t in tot["dataSource"]}
+    return {next(c["stringValue"] for c in t if c["valueKey"] == "currency"): ints(next(c["decimalValue"] for c in t if c["valueKey"] == "cost")) for t in tot["dataSource"]}
 
 
 def rows_of(out):
@@ -226,13 +228,13 @@ check(sorted({r["tag"] for r in rows_of(two)}) == sorted(["env=–, team=–", "
 no_both = filt({"month": "2026-12", "tagKey": "env,team", "costs": {"items": [r for r in TWO if r["untaggedKeys"] != ["env", "team"]]}, "overview": OVER})
 check(total(no_both) != PAGE, "PLANTED FAULT: the row with no value for either tag left out no longer adds up (the check can fail)")
 # the same rows without grouping are not changed by the grouping code: one row per key as before, and an empty Tag cell
-check(all(r["tag"] == "" for r in rows_of(plain)), "no grouping: the Tag cell is empty")
+check(all("tag" not in r for r in rows_of(plain)), "no grouping: there is no Tag column and no Tag cell")
 # only some tags (no tagKey): the API gives rows with no tag fields
 filt_only = filt({"month": "2026-12", "tag": "env:prod", "costs": {"items": BASE_ROWS}, "overview": OVER})
-check(total(filt_only) == PAGE and all(r["tag"] == "" for r in rows_of(filt_only)), "only this tag: the rows the API answers are shown, the Tag cell is empty")
+check(total(filt_only) == PAGE and all("tag" not in r for r in rows_of(filt_only)), "only this tag: the rows the API answers are shown, without a Tag column")
 # the export is the table's own: the Tag column is a column of the table, and every row has the cell
 cols = [c["valueKey"] for c in L.resolve(tab["sbc-rows"], one)[0]["columns"]]
-check("tag" in cols and all("tag" in r for r in rows_of(one)), "export: the Tag column is a column of the table, with a cell in every row (so the file has it)")
+check(cols == list(COLS) and all(len(r) == len(COLS) for r in L.resolve(tab["sbc-rows"], one)[0]["dataSource"]) and "tag" in cols and all("tag" in r for r in rows_of(one)), "export: the Tag column is a column of the table, with a cell in every row (so the file has it)")
 # the cell of an untagged row: translated (key), muted; a real value that reads "Untagged" is another row with a plain cell; the key is absent, never null or empty, where it does not apply
 RV = ONE[:3] + [keyed(BASE_ROWS[0], "env", "Untagged", 0.1, 0.1)]
 rv = filt({"month": "2026-12", "tagKey": "env", "costs": {"items": RV}, "overview": OVER})
