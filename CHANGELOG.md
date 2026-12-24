@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- **Error messages are reworded.**
+
 ### Added (`GET /v1/observed/sum`: read what a feed saw)
 
 - **Why.** `POST /v1/observed` stores, per feed, tenant, metric and window, what a feed saw before classification (the denominator of the unattributed contract; the LLM usage writer also sends the number of calls it could not price as `llm_unpriced_requests`). Nothing could read those rows back one by one, so a caller that must say "N calls had no price" had no number to say it with.
