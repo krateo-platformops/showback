@@ -6,6 +6,8 @@ import (
 	"context"
 	"os"
 	"testing"
+
+	"github.com/krateo-platformops/showback/internal/startup"
 )
 
 // TestRealCollector sends spans to a real collector (REAL_COLLECTOR_ENDPOINT, a bare base address); hack/telemetry/real-collector.sh then
@@ -20,7 +22,9 @@ func TestRealCollector(t *testing.T) {
 	if err != nil || !on {
 		t.Fatalf("on=%v err=%v", on, err)
 	}
-	h := Middleware(testMux())
+	var g startup.Gate
+	g.Open()
+	h := Middleware(g.Wrap(testMux())) // the chain main.go runs
 	call(h, "GET", "/v1/showback?tenant=REALSENTINELTENANT&from=2026-12-01")
 	call(h, "POST", "/v1/usage")
 	call(h, "GET", "/healthz")

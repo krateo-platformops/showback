@@ -17,6 +17,8 @@ import (
 	coltrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	"google.golang.org/protobuf/proto"
+
+	"github.com/krateo-platformops/showback/internal/startup"
 )
 
 const sentinel = "SENTINELTENANTzq81"
@@ -223,5 +225,46 @@ func TestTracesEndpointAloneTurnsItOn(t *testing.T) {
 	t.Setenv(envTracesEndpoint, "http://127.0.0.1:1/v1/traces")
 	if !Enabled() {
 		t.Error("the per-signal endpoint alone must turn tracing on")
+	}
+}
+
+// The chain the program runs (main.go): Middleware around the startup gate around the mux. The route is read from the request the mux served, so the
+// gate must hand on the same request; and a caller that says "not sampled" in its traceparent must still be recorded (every call is a measurement).
+func TestRouteSurvivesTheGateAndEveryCallIsRecorded(t *testing.T) {
+	c := newCollector(t)
+	t.Setenv(envEndpoint, c.srv.URL)
+	t.Setenv(envTracesEndpoint, "")
+	shutdown, on, err := Setup(context.Background())
+	if err != nil || !on {
+		t.Fatalf("setup: on=%v err=%v", on, err)
+	}
+	defer otel.SetTracerProvider(otel.GetTracerProvider())
+	var g startup.Gate
+	g.Open()
+	h := Middleware(g.Wrap(testMux()))
+	send := func(traceparent string) {
+		r := httptest.NewRequest("GET", "/v1/showback?tenant="+sentinel, nil)
+		if traceparent != "" {
+			r.Header.Set("traceparent", traceparent)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	send("")
+	send("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00") // the caller says: not sampled
+	send("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01") // sampled
+	if err := shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	spans, raw := c.spans(t)
+	if len(spans) != 3 {
+		t.Fatalf("%d spans for three calls (one from a caller that sent \"not sampled\"): %v", len(spans), spans)
+	}
+	for _, s := range spans {
+		if s.name != "GET /v1/showback" || s.attrs["http.route"] != "/v1/showback" {
+			t.Errorf("through the gate the route must stay the pattern: %q %v", s.name, s.attrs)
+		}
+	}
+	if bytes.Contains(raw, []byte(sentinel)) {
+		t.Error("the tenant appears in what was sent")
 	}
 }

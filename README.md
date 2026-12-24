@@ -540,6 +540,7 @@ appends `/v1/traces`).
   service name `showback`. The route is the registered PATTERN (`/v1/showback`), never the address with its parameters; a call that matches
   no route is `unmatched`; an unknown method is `_OTHER`. No query string (it holds the tenant), no header, no tenant, composition id or
   person. A 5xx response marks the span as an error.
+- **Every call is recorded**, whatever the caller's `traceparent` says (a caller that sends "not sampled" does not make its calls disappear from the response times: the spans exist to measure). The caller's trace id and span parent are kept, so a call can be followed from the caller.
 - **Not traced:** `/healthz`, `/readyz` and `/metrics`. A call refused while ClickHouse is still being waited for is traced like any other.
 - **A failure to start tracing is logged and never stops the service.** Spans are flushed on shutdown.
 - **Tests.** Against a stand-in collector the batch arrives at `/v1/traces` and contains the route pattern while a tenant's name, an invented

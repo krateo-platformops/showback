@@ -57,7 +57,9 @@ func Setup(ctx context.Context) (shutdown func(context.Context) error, on bool, 
 	if err != nil {
 		return func(context.Context) error { return nil }, false, err
 	}
-	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(exp), sdktrace.WithResource(res))
+	// Every call is recorded, whatever a caller's traceparent says: these spans exist to measure response times, and a caller that sends "not
+	// sampled" must not make its calls disappear from the figures (the SDK's default follows the parent's decision).
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSampler(sdktrace.AlwaysSample()), sdktrace.WithBatcher(exp), sdktrace.WithResource(res))
 	otel.SetTracerProvider(tp)
 	return tp.Shutdown, true, nil
 }
