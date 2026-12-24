@@ -134,14 +134,14 @@ spec:
 {{- $kc := "[month, from, to, tenant, org, blueprint, grain, tag, tagKey]" -}}
 {{- $colsPlain := list
   (dict "valueKey" "period" "title" "Period" "titleKey" "app.showback.costs.col.period")
-  (dict "valueKey" "organization" "title" (include "portal.tenancyText" (list $ "Organization" "Platform")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.costs.org")))
-  (dict "valueKey" "tenant" "title" (include "portal.tenancyText" (list $ "Tenant" "Organization")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.common.tenant")))
-  (dict "valueKey" "service" "title" "Service" "titleKey" "app.showback.costs.service")
-  (dict "valueKey" "metric" "title" "Metric" "titleKey" "app.showback.costs.col.metric")
-  (dict "valueKey" "quantity" "title" "Quantity" "titleKey" "app.showback.costs.col.quantity" "numberFormat" "grouped")
+  (dict "valueKey" "organization" "stackBelow" 640 "title" (include "portal.tenancyText" (list $ "Organization" "Platform")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.costs.org")))
+  (dict "valueKey" "tenant" "stackBelow" 640 "title" (include "portal.tenancyText" (list $ "Tenant" "Organization")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.common.tenant")))
+  (dict "valueKey" "service" "stackBelow" 640 "title" "Service" "titleKey" "app.showback.costs.service")
+  (dict "valueKey" "metric" "stackBelow" 640 "title" "Metric" "titleKey" "app.showback.costs.col.metric")
+  (dict "valueKey" "quantity" "stackBelow" 640 "title" "Quantity" "titleKey" "app.showback.costs.col.quantity" "numberFormat" "grouped")
   (dict "valueKey" "cost" "title" "Cost" "titleKey" "app.showback.costs.col.cost" "numberFormat" "grouped")
   (dict "valueKey" "currency" "title" "Currency" "titleKey" "app.showback.costs.col.currency") -}}
-{{- $colsAll := concat (slice $colsPlain 0 5) (list (dict "valueKey" "tag" "title" "Tag" "titleKey" "app.showback.costs.col.tag")) (slice $colsPlain 5) -}}
+{{- $colsAll := concat (slice $colsPlain 0 5) (list (dict "valueKey" "tag" "stackBelow" 640 "title" "Tag" "titleKey" "app.showback.costs.col.tag")) (slice $colsPlain 5) -}}
 {{ include "showback.costs.viewRESTAction" . }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -380,21 +380,27 @@ spec:
         title: Period
         titleKey: app.showback.costs.col.period
       - valueKey: organization
+        stackBelow: 640
         title: {{ include "portal.tenancyText" (list $ "Organization" "Platform") }}
         titleKey: {{ include "portal.tenancyKey" (list $ "app.showback.costs.org") }}
       - valueKey: tenant
+        stackBelow: 640
         title: {{ include "portal.tenancyText" (list $ "Tenant" "Organization") }}
         titleKey: {{ include "portal.tenancyKey" (list $ "app.showback.common.tenant") }}
       - valueKey: service
+        stackBelow: 640
         title: Service
         titleKey: app.showback.costs.service
       - valueKey: metric
+        stackBelow: 640
         title: Metric
         titleKey: app.showback.costs.col.metric
       - valueKey: tag
+        stackBelow: 640
         title: Tag
         titleKey: app.showback.costs.col.tag
       - valueKey: quantity
+        stackBelow: 640
         title: Quantity
         titleKey: app.showback.costs.col.quantity
         numberFormat: grouped

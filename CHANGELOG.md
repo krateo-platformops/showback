@@ -6,7 +6,8 @@
 
 - The totals table at the top wrote its cost as text ("46.0859" with a dot in every language) while the table below it is a decimal column that the portal formats in the person's language ("20,0000" in Italian): the totals are now decimal cells too.
 - The **Tag column** and its cell are left out while nothing is grouped (it showed a dash in every row); with a grouping the column is there, with a cell in every row, so the export carries it.
-- **Before you upgrade:** nothing.
+- On a narrow table (under 640 px) the **cost stays in view**: the period, the cost and its currency remain columns and the other columns move under the period (`stackBelow`), so the main figure is no longer off screen on a phone.
+- **Before you upgrade:** the frontend and frontend-crds floor of the chart (`krateo.io/requires-frontend`, `requires-frontend-crd`) goes from 1.8.231 to **1.8.236**, the first version that knows `stackBelow`; below it the API server drops the field and the phone view is as before.
 
 ### Added (the pages follow `tenancy.word`: tenant or organization)
 

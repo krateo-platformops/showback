@@ -117,6 +117,7 @@ for grain in ("daily", "monthly"):
     rows_w, _ = L.resolve(tab["sbc-rows"], out)
     tot_w, _ = L.resolve(tab["sbc-totals"], out)
     check([c["valueKey"] for c in rows_w["columns"]] == [k for k in COLS if k != "tag"] and all(len(r) == len(COLS) - 1 for r in rows_w["dataSource"]), f"{grain}: the columns of the table, in order, without the Tag column when nothing is grouped (a cell for each column)")
+    check({c["valueKey"] for c in rows_w["columns"] if "stackBelow" not in c} == {"period", "cost", "currency"} and all(isinstance(c["stackBelow"], int) for c in rows_w["columns"] if "stackBelow" in c), f"{grain}: on a narrow table only the period, the cost and its currency stay as columns, the rest goes under the period (stackBelow)")
     src = rows_w["dataSource"]
     check(len(src) == (6 if grain == "daily" else 4), f"{grain}: one table row per selected row ({len(src)})")
     check(all(c["type"] == "decimal" and isinstance(c["decimalValue"], str) and re.fullmatch(r"-?[0-9]+\.[0-9]{4}", c["decimalValue"]) for r in src for c in r if c["valueKey"] in ("quantity", "cost")), f"{grain}: quantity and cost are decimal cells holding a plain number as text (\"-1.5000\": the type the definitions declare)")
