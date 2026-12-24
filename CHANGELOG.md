@@ -9,11 +9,19 @@
   never a tenant, a query string or a person. `/healthz` and `/readyz` are not traced. New dependencies: the OpenTelemetry SDK and OTLP/HTTP trace exporter.
 - **Before you upgrade:** nothing changes unless `otel.endpoint` is set.
 
+### Added (group the Costs tab by tag)
+
+- **Group by tag** and **Only this tag** in the Costs tab of the admin page. One or several tags (at most 5): a Tag column, the value of the tag or
+  "Untagged" (no value for that tag), `key=value` for several. The cells add up to the page total with or without a grouping; the table's own Export carries the Tag column.
+- **Fixed in the same change:** the quantity and cost cells of the Costs tab wrote `decimalValue` as a JSON number, which the published widget definitions refuse (they declare a string). They are now a plain number written as text (`1234.5000`, a point, no grouping), as on the Tenants tab. The tests now validate every resolved row against the definitions.
+- **Before you upgrade:** nothing is required. A tab text without its translation shows its English text until the frontend takes `hack/portal/costs-texts.json` into its
+  translation files. The Costs RESTAction gains a `tags` stage (`GET /v1/tags`, the admin's own JWT); the Role of the page names the new widgets.
+
 ### Added (a Costs tab with a selection and an export, and an OpenAPI document of the whole API)
 
 - **Before you upgrade:** nothing is required. The chart's frontend floor (1.8.231) is unchanged; the export of the new tab is the Table widget's own Export control, which needs the portal frontend that ships it. Going back to the previous chart removes the tab and the route; nothing is stored.
 - **Costs tab (admin Showback page).** Organization, tenant and service Selects, rows per day or per month, and the period: the page's Month select or a range of days (which wins). Read with the admin's own JWT through the new RESTAction `showback-costs-platform`; the API is always asked at daily grain and a month is the daily rows added in the page, so any range is exact. The Role of the page names the new widgets and the RESTAction (read-only, namespaced). More than 2000 rows are not cut: the page asks to narrow the selection, so the table, its export and the totals always agree. Tests: `hack/portal/test-costs-view.py`.
-- **Export:** the rows table keeps the Table widget's Export control (CSV, JSON, PDF through snowplow's `POST /export`, with the selection, under the person's own rights and snowplow's formula guard); cost and quantity are numeric cells.
+- **Export:** the rows table keeps the Table widget's Export control (CSV, JSON, PDF through snowplow's `POST /export`, with the selection, under the person's own rights and snowplow's formula guard); cost and quantity are decimal cells holding a plain number as text; an export version whose formula guard does not recognise plain numbers puts an apostrophe in front of a negative amount in the CSV.
 - **`GET /openapi.json`**: the OpenAPI 3.1 description of every route (parameters, bodies, answers, and who may call it in `x-access`), embedded in the binary and served with no token (no data in it). The routes are one table; `routes_test.go` compares it with `internal/handlers/openapi.json` in both directions, refuses any registration outside the table, and carries planted controls. No route, rule or answer changed.
 
 ### Added (cost budgets: the `Budget` resource and its loop, part 1 of 3)

@@ -868,11 +868,17 @@ frontend-crds floor of the chart (the widgets used are all declared there).
   the daily rows added in the page, so a range that does not start on the 1st is exact). Organization, tenant and service are Selects whose options are
   the ones found in the data; a value is `@uri`-encoded and can never add a parameter. The read is the admin's own JWT (`exportJwt`), so nobody reads more
   than through `GET /v1/showback` before. Totals are per currency, never added across currencies.
+  **Group by tag** (one or several, at most 5) adds a Tag column: the value of the tag, or "Untagged" where the row has no value for **that** tag (not "has no tag
+  at all"); with several tags each cell reads `key=value`, a dash for no value. The "Untagged" cell of a single tag is a translated (`stringValueKey`), muted cell. The rows of a grouping add up to the same total as without it, so the export carries the Tag column
+  and the same sum. **Only this tag** keeps the rows that carry `key:value` for every choice (one value per tag). The two choices are Selects that write one
+  comma-joined parameter; the RESTAction splits it at the commas that are not escaped and sends `tagKey` and `tag` as repeated, encoded parameters, so a value
+  can never add another parameter. The choices come from `GET /v1/tags` over the same window and selection. The texts of the tab are in
+  `hack/portal/costs-texts.json` (key, English, Italian) for the frontend's translation files.
 - **Export of that view** (CSV, JSON or PDF) is the **Export control of the Table widget** that the chart does not replace: the frontend sends snowplow's
   `POST /export` for the table's own read with the page's selection (`extras`), so the file holds exactly the rows of the selection, read with the
   signed-in person's rights (an export never returns more than the same `/call`), and snowplow writes the audit event and the formula guard (text cells that
   start with `=`, `+`, `-`, `@`, tab or CR get a leading apostrophe). The tab's rows table is `exportable` (not switched off) and its cost and quantity cells
-  are numbers, so a negative cost is never taken for a formula. The table and the totals are written from the same whole ten-thousandths, so the cost
+  are decimal cells holding a plain number written as text (`-1.5000`, the type the widget definitions declare). An export version whose formula guard does not recognise plain numbers puts an apostrophe in front of a negative amount in the CSV (JSON is not affected); see https://github.com/krateo-platformops/snowplow/issues/2008. The table and the totals are written from the same whole ten-thousandths, so the cost
   column of the file adds up to the total the page shows, to the last digit. More than **2000 rows** are neither shown nor exported: a cut list would not
   add up to the total, so the page says "narrow the selection". The tenant page's tables carry the same control, so a tenant exports its own list and no
   more (the RESTAction of that page reads that one tenant). The page needs the portal frontend version that ships the Table export (1.8.232 or later).
