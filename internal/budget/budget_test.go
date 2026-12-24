@@ -405,3 +405,223 @@ func TestStatusIsNotRewrittenWhenNothingChanged(t *testing.T) {
 		t.Errorf("evaluatedAt is refreshed after an hour: %d", patches)
 	}
 }
+
+// setSpec changes the Budget's spec the way an administrator's edit does (status untouched).
+func (g *rig) setSpec(name string, f func(spec map[string]any)) {
+	g.t.Helper()
+	o, err := g.dyn.Resource(crd.Budgets).Namespace(ns).Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	spec, _, _ := unstructured.NestedMap(o.Object, "spec")
+	f(spec)
+	if err := unstructured.SetNestedMap(o.Object, spec, "spec"); err != nil {
+		g.t.Fatal(err)
+	}
+	if _, err := g.dyn.Resource(crd.Budgets).Namespace(ns).Update(context.Background(), o, metav1.UpdateOptions{}); err != nil {
+		g.t.Fatal(err)
+	}
+}
+
+func (g *rig) spend(v float64) {
+	g.src.spend["2026-12"] = []store.CurrencySpend{{Currency: "EUR", Cost: v}}
+}
+
+func noticed(g *rig) []int64 {
+	var out []int64
+	for _, c := range g.not.calls {
+		out = append(out, c.Threshold)
+	}
+	return out
+}
+
+// A raised limit arms the thresholds that are out of reach again: limit 100, 80 and 100 percent reached, the limit goes to 1000, and the 80
+// percent of the new limit (800) is noticed when it is reached. Every notice has a number of its own.
+func TestRaisedLimitArmsThresholdsAgain(t *testing.T) {
+	g := newRig(t, dec1, budgetObj("b", ns, goodSpec()))
+	g.spend(120)
+	g.pass()
+	if !eq(noticed(g), []int64{80, 100}) {
+		t.Fatalf("first: %v", noticed(g))
+	}
+	g.setSpec("b", func(s map[string]any) { s["limit"] = "1000" })
+	g.pass()
+	if got := crossedThresholds(g.status("b")); len(got) != 0 {
+		t.Errorf("neither threshold is reached at the new limit, so neither stays recorded: %v", got)
+	}
+	if len(g.not.calls) != 2 {
+		t.Errorf("raising the limit alone notices nothing: %v", noticed(g))
+	}
+	g.spend(800)
+	g.pass()
+	if !eq(noticed(g), []int64{80, 100, 80}) {
+		t.Fatalf("the 80 percent of the new limit is noticed: %v", noticed(g))
+	}
+	g.pass()
+	if len(g.not.calls) != 3 {
+		t.Errorf("and only once: %v", noticed(g))
+	}
+	if g.not.calls[2].Seq == g.not.calls[0].Seq || g.not.calls[2].Seq <= g.not.calls[1].Seq {
+		t.Errorf("the second notice of 80 must have a number of its own, or an idempotent write swallows it: %+v", g.not.calls)
+	}
+	if EventName("b", "uid-b", "2026-12", 80, g.not.calls[0].Seq) == EventName("b", "uid-b", "2026-12", 80, g.not.calls[2].Seq) {
+		t.Error("the two notices of 80 would be one Event")
+	}
+}
+
+// A threshold still reached at the new limit stays and is not noticed twice.
+func TestThresholdStillReachedAtTheNewLimitStays(t *testing.T) {
+	g := newRig(t, dec1, budgetObj("b", ns, goodSpec()))
+	g.spend(120)
+	g.pass()
+	g.setSpec("b", func(s map[string]any) { s["limit"] = "140" }) // 80 percent of 140 is 112: still reached; 100 percent is 140: not
+	g.pass()
+	if got := crossedThresholds(g.status("b")); !eq(got, []int64{80}) {
+		t.Errorf("80 stays, 100 drops out: %v", got)
+	}
+	g.pass()
+	if len(g.not.calls) != 2 {
+		t.Errorf("nothing is noticed again: %v", noticed(g))
+	}
+	g.spend(140)
+	g.pass()
+	if !eq(noticed(g), []int64{80, 100, 100}) {
+		t.Errorf("100 is noticed when it is reached at the new limit: %v", noticed(g))
+	}
+}
+
+// A lowered limit puts more thresholds in reach: the new ones are noticed, the old ones are not repeated.
+func TestLoweredLimitNoticesTheNewlyReached(t *testing.T) {
+	g := newRig(t, dec1, budgetObj("b", ns, goodSpec()))
+	g.spend(85)
+	g.pass()
+	g.setSpec("b", func(s map[string]any) { s["limit"] = "50" })
+	g.pass()
+	if !eq(noticed(g), []int64{80, 100}) {
+		t.Errorf("80 stays (not repeated), 100 is reached at the lower limit and noticed: %v", noticed(g))
+	}
+	if got := crossedThresholds(g.status("b")); !eq(got, []int64{80, 100}) {
+		t.Errorf("both recorded: %v", got)
+	}
+	g.pass()
+	n := len(g.not.calls)
+	g.pass()
+	if len(g.not.calls) != n {
+		t.Error("repeated")
+	}
+}
+
+// Raised and back: 100 -> 1000 -> 100. At the old limit the thresholds are reached again and are noticed again, with new numbers.
+func TestRaisedAndBackNoticesAgain(t *testing.T) {
+	g := newRig(t, dec1, budgetObj("b", ns, goodSpec()))
+	g.spend(90)
+	g.pass() // 80 noticed (1)
+	g.setSpec("b", func(s map[string]any) { s["limit"] = "1000" })
+	g.pass() // 80 dropped
+	g.setSpec("b", func(s map[string]any) { s["limit"] = "100" })
+	g.pass() // 80 reached again at 100
+	if !eq(noticed(g), []int64{80, 80}) {
+		t.Fatalf("notices: %v", noticed(g))
+	}
+	if g.not.calls[0].Seq == g.not.calls[1].Seq {
+		t.Errorf("the same number twice: %+v", g.not.calls)
+	}
+	g.pass()
+	if len(g.not.calls) != 2 {
+		t.Errorf("repeated: %v", noticed(g))
+	}
+}
+
+// A threshold taken out of the spec drops out of the record; put back, it is noticed when reached.
+func TestThresholdRemovedAndAddedAgain(t *testing.T) {
+	g := newRig(t, dec1, budgetObj("b", ns, goodSpec()))
+	g.spend(120)
+	g.pass()
+	g.setSpec("b", func(s map[string]any) { s["thresholds"] = []any{int64(100)} })
+	g.pass()
+	if got := crossedThresholds(g.status("b")); !eq(got, []int64{100}) {
+		t.Errorf("80 dropped out: %v", got)
+	}
+	g.setSpec("b", func(s map[string]any) { s["thresholds"] = []any{int64(80), int64(100)} })
+	g.pass()
+	if !eq(noticed(g), []int64{80, 100, 80}) {
+		t.Errorf("80 put back and reached: noticed again: %v", noticed(g))
+	}
+}
+
+// Re-rating down and up with an unchanged limit moves no mark: a lower spend withdraws none, and the same spend again repeats none.
+func TestReRatingDownAndUpAtTheSameLimitMovesNoMark(t *testing.T) {
+	g := newRig(t, dec1, budgetObj("b", ns, goodSpec()))
+	g.spend(120)
+	g.pass()
+	g.spend(30)
+	g.pass()
+	if got := crossedThresholds(g.status("b")); !eq(got, []int64{80, 100}) {
+		t.Errorf("a re-rating that lowers the spend withdrew a mark: %v", got)
+	}
+	g.spend(125)
+	g.pass()
+	if len(g.not.calls) != 2 {
+		t.Errorf("repeated: %v", noticed(g))
+	}
+}
+
+// At the turn of the month a notice for the month that ended cannot be sent: Ready says NoticeFailed (not that the spend could not be read),
+// the new month is evaluated all the same, the old notice is kept and tried again, and it is archived once it has gone out.
+func TestNoticeThatKeepsFailingOverTheTurnOfTheMonth(t *testing.T) {
+	g := newRig(t, dec1, budgetObj("b", ns, goodSpec()))
+	g.spend(50)
+	g.pass()
+	// the last day of December ends with 85 spent, unnoticed; then the month turns and the notifier is down
+	g.spend(85)
+	g.now = time.Date(2027, 1, 1, 0, 10, 0, 0, time.UTC)
+	g.src.spend["2027-01"] = []store.CurrencySpend{{Currency: "EUR", Cost: 20}}
+	g.not.fail = true
+	g.pass()
+	st := g.status("b")
+	if st["period"] != "2027-01" || st["spent"] != "20.000000" {
+		t.Errorf("the new month is evaluated although a notice fails: %+v", st)
+	}
+	if condStatus(st, "Ready") != "False" {
+		t.Fatalf("not ready: %+v", st)
+	}
+	for _, c := range st["conditions"].([]any) {
+		m := c.(map[string]any)
+		if m["type"] == "Ready" && m["reason"] != "NoticeFailed" {
+			t.Errorf("wrong reason: %v", m["reason"])
+		}
+	}
+	if _, ok := st["previous"].(map[string]any); !ok {
+		t.Fatalf("the unsent notice must be kept: %+v", st)
+	}
+	if h, _ := st["history"].([]any); len(h) != 0 {
+		t.Errorf("archived before it was sent: %+v", h)
+	}
+	g.pass() // still failing, still kept, still the new month
+	if _, ok := g.status("b")["previous"].(map[string]any); !ok {
+		t.Error("lost while it keeps failing")
+	}
+	// the notifier comes back
+	g.not.fail = false
+	g.pass()
+	st = g.status("b")
+	if condStatus(st, "Ready") != "True" {
+		t.Errorf("ready again: %+v", st)
+	}
+	if _, ok := st["previous"]; ok && st["previous"] != nil {
+		t.Errorf("previous must be cleared: %+v", st["previous"])
+	}
+	h, _ := st["history"].([]any)
+	if len(h) != 1 || h[0].(map[string]any)["period"] != "2026-12" {
+		t.Fatalf("archived: %+v", h)
+	}
+	var dec []Notice
+	for _, c := range g.not.calls {
+		if c.Period == "2026-12" {
+			dec = append(dec, c)
+		}
+	}
+	if len(dec) != 1 || dec[0].Threshold != 80 {
+		t.Errorf("the December notice went out once: %+v", g.not.calls)
+	}
+}

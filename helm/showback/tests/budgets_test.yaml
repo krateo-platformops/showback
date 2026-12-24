@@ -45,7 +45,7 @@ tests:
         documentIndex: 2
 
   - it: renders the admin-only policy, fixed texts, the platform namespace, and refuses without Kyverno
-    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true}
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, rbac.aggregateToKyverno: false}
     capabilities:
       apiVersions: [policies.kyverno.io/v1/ValidatingPolicy]
     template: templates/budgets-policies.yaml
@@ -74,3 +74,26 @@ tests:
     template: templates/deployment.yaml
     asserts:
       - failedTemplate: {}
+
+  - it: rejects an over-long budget name in the admin policy
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, rbac.aggregateToKyverno: false}
+    capabilities:
+      apiVersions: [policies.kyverno.io/v1/ValidatingPolicy]
+    template: templates/budgets-policies.yaml
+    asserts:
+      - matchRegex: {path: 'spec.validations[2].expression', pattern: 'size\(\) <= 200'}
+      - notExists: {path: 'spec.validations[2].messageExpression'}
+
+  - it: lets Kyverno's reports controller read budgets for the admin policy
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true}
+    capabilities:
+      apiVersions: [policies.kyverno.io/v1/ValidatingPolicy]
+    template: templates/budgets-policies.yaml
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: ClusterRole}
+        documentIndex: 1
+      - equal: {path: 'metadata.labels["rbac.kyverno.io/aggregate-to-reports-controller"]', value: "true"}
+        documentIndex: 1
+      - equal: {path: rules, value: [{apiGroups: [showback.krateo.io], resources: [budgets], verbs: [get, list, watch]}]}
+        documentIndex: 1

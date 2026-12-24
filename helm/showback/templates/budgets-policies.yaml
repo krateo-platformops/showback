@@ -43,4 +43,21 @@ spec:
       message: Only platform admins may create, change or delete a budget.
     - expression: variables.cleanup || variables.namespace == {{ .Release.Namespace | toJson }}
       message: A budget belongs in the platform namespace; a budget anywhere else is not evaluated.
+    - expression: request.operation != "CREATE" || object.metadata.name.size() <= 200
+      message: A budget's name is at most 200 characters, because the names of its alerts are built from it.
+{{- if .Values.rbac.aggregateToKyverno }}
+---
+{{- /* Kyverno's reports controller evaluates the policy in the background over the Budgets: it must be able to read them, or the policy is "not ready for reporting". */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: showback-kyverno-budgets-reports
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [showback.krateo.io]
+    resources: [budgets]
+    verbs: [get, list, watch]
+{{- end }}
 {{- end }}

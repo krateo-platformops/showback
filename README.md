@@ -392,9 +392,22 @@ spec:
 - **Status.** `spent`, `percentUsed`, the thresholds reached (`crossed`, each once per month with its time), the last twelve finished months
   (`history`), and the conditions `Ready`, `PriceGap` (usage with no price exists in the scope: the spend is a lower bound, never read as
   "under budget"), `DataStale` (a feed of the scope has not reported recently) and `CurrencyMismatch` (cost in another currency exists and is not added).
-- **Marks.** A threshold reached is recorded once per month and never withdrawn or repeated, also when a re-rate lowers the spend again; a
-  threshold first reached later (after a re-rate, a late row, or a limit or threshold edit) is recorded then. At the turn of the month the
-  month that ended is evaluated one last time and archived in `history`; rows that arrive for it after that are not noticed.
+- **Marks.** A threshold reached is recorded once per month, with the limit it was reached at, and a re-rate that lowers the spend never
+  withdraws or repeats it. Editing the budget re-arms it: a threshold that is no longer in the spec drops out; after a change of the
+  limit, a threshold that the spend no longer reaches at the new limit drops out and is noticed again when it is reached, while one still
+  reached stays and is not noticed twice. A threshold first reached later (a late row, a lowered limit, a threshold added) is recorded
+  then. Every notice has a number of its own within the month, so a threshold noticed a second time is a new notice. At the turn of the
+  month the month that ended is evaluated one last time and archived in `history`; a notice for it that cannot be sent is kept in
+  `status.previous` and tried again every pass beside the new month, which is evaluated all the same. Rows that arrive for a finished
+  month after that are not noticed.
+- **Who reads a budget.** Administrators write budgets and read them with `kubectl` or the API. A tenant has no right on the object, which
+  lives in the platform namespace; the portal page of part 3 shows a tenant the budgets of its own tenant (scope tenant, its name) through
+  showback's own read, filtered to the caller's tenant.
+- **Removing the chart or going back.** The `Budget` CRD is kept when the chart is uninstalled (as the other showback CRDs), so the
+  budgets and their status stay in the cluster and come back with the chart. They are deleted only if the CRD itself is deleted (for
+  example `kubectl delete crd budgets.showback.krateo.io`): to keep them, never delete the CRD, and export them first with
+  `kubectl get budgets -A -o yaml`. A release without the Budget resource (going back to an older chart) leaves the CRD and the objects
+  in place, unused and unevaluated.
 - **Where it runs.** On the platform whose showback holds the cost, which is the main platform. A customer platform (a child) runs no
   showback of its own: its cost is read into the main platform's showback by a read-only identity, so its budgets are budgets of the main
   platform (scope tenant, or a tag). Nothing is evaluated inside a child.

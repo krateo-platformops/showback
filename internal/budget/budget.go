@@ -57,6 +57,10 @@ type Notice struct {
 	Namespace, Name, UID string
 	Period               string
 	Threshold            int64
+	// Seq numbers the notices of a period (1, 2, ...). It is part of a notice's identity, so a threshold noticed again after it was armed
+	// again (the limit was raised, or the threshold removed and added back) is a new notice and not a repeat of the first. A crash between a
+	// notice and the status write repeats it with the same Seq.
+	Seq int64
 }
 
 // Notifier tells the world about a crossed threshold. It must be idempotent for one (budget, period, threshold): it is called again when
@@ -139,9 +143,19 @@ func (r *Runner) Pass(ctx context.Context) error {
 	return first
 }
 
+// crossing is one threshold reached in a period, with the limit it was reached at: a threshold stays recorded only while it is still reached
+// at the limit now in force, so raising the limit arms it again.
 type crossing struct {
 	Threshold int64
 	At        string
+	Limit     string // the limit it was reached at (exact), "" for a mark written before limits were recorded
+}
+
+// previous is a period that has ended but whose notices have not all been sent: it is kept, and tried again every pass, beside the new period.
+type previous struct {
+	Period  string
+	Seq     int64
+	Crossed []crossing
 }
 
 type periodResult struct {
@@ -150,6 +164,7 @@ type periodResult struct {
 	others   int
 	crossed  []crossing // all crossed, old and new, ascending by threshold
 	newly    []int64
+	seq      int64 // the notice sequence after this pass
 	notified bool
 }
 
@@ -173,30 +188,42 @@ func (r *Runner) evaluate(ctx context.Context, obj *unstructured.Unstructured) e
 	oldKey, _ := st["period"].(string)
 	history := readHistory(st)
 	fields := map[string]any{}
+	prev := readPrevious(st)
 
-	// A new month: evaluate the month that ended one last time, archive it, start the new one with no marks.
+	// A new month: the month that ended is kept as `previous` until every notice for it has been sent, then archived. A notice that cannot
+	// be sent holds back nothing else: the new month is evaluated all the same.
 	var prior []crossing
+	seq := int64(0)
 	if oldKey != "" && oldKey != cur.Key() {
-		oldStart, perr := time.Parse("2006-01", oldKey)
-		if perr == nil {
-			op := crd.BudgetPeriod{Start: oldStart.UTC(), End: oldStart.UTC().AddDate(0, 1, 0)}
-			res, err := r.period(ctx, obj, q, parsed, op, readCrossed(st), now)
+		if prev != nil { // a notice that has failed for a whole month: the older period is archived as it stands, never dropped
+			history = appendHistory(history, map[string]any{"period": prev.Period, "spent": "", "crossed": thresholdsOf(prev.Crossed)})
+		}
+		prev = &previous{Period: oldKey, Seq: readSeq(st), Crossed: readCrossed(st)}
+	} else {
+		prior = readCrossed(st)
+		seq = readSeq(st)
+	}
+	prevFailed := false
+	if prev != nil {
+		pStart, perr := time.Parse("2006-01", prev.Period)
+		if perr != nil {
+			prev = nil
+		} else {
+			op := crd.BudgetPeriod{Start: pStart.UTC(), End: pStart.UTC().AddDate(0, 1, 0)}
+			pres, err := r.period(ctx, obj, q, parsed, op, prev.Crossed, prev.Seq, now)
 			if err != nil {
 				return r.fail(ctx, obj, err, now)
 			}
-			if !res.notified && len(res.newly) > 0 {
-				return r.fail(ctx, obj, fmt.Errorf("a notice could not be sent"), now)
-			}
-			history = append(history, map[string]any{"period": oldKey, "spent": ratString(res.spent), "crossed": thresholdsOf(res.crossed)})
-			if len(history) > MaxHistory {
-				history = history[len(history)-MaxHistory:]
+			if pres.notified {
+				history = appendHistory(history, map[string]any{"period": prev.Period, "spent": ratString(pres.spent), "crossed": thresholdsOf(pres.crossed)})
+				prev = nil
+			} else {
+				prev.Crossed, prev.Seq, prevFailed = pres.crossed, pres.seq, true
 			}
 		}
-	} else {
-		prior = readCrossed(st)
 	}
 
-	res, err := r.period(ctx, obj, q, parsed, cur, prior, now)
+	res, err := r.period(ctx, obj, q, parsed, cur, prior, seq, now)
 	if err != nil {
 		return r.fail(ctx, obj, err, now)
 	}
@@ -210,12 +237,18 @@ func (r *Runner) evaluate(ctx context.Context, obj *unstructured.Unstructured) e
 	fields["otherCurrencies"] = res.others
 	fields["crossed"] = crossedMaps(res.crossed)
 	fields["history"] = history
+	fields["noticeSeq"] = res.seq
+	if prev != nil {
+		fields["previous"] = previousMap(prev)
+	} else {
+		fields["previous"] = nil
+	}
 
 	stale, serr := r.stale(ctx, q, now)
 	if serr != nil {
 		return r.fail(ctx, obj, serr, now)
 	}
-	ready := res.notified || len(res.newly) == 0
+	ready := res.notified && !prevFailed
 	rr, rm := "Evaluated", "The budget was evaluated."
 	if !ready {
 		rr, rm = "NoticeFailed", "A crossed threshold could not be noticed; it is tried again."
@@ -240,8 +273,8 @@ func (r *Runner) fail(ctx context.Context, obj *unstructured.Unstructured, cause
 }
 
 // period computes the spend of one period and the thresholds it has crossed, notifying each newly crossed one before it is recorded.
-func (r *Runner) period(ctx context.Context, obj *unstructured.Unstructured, q store.BudgetScopeQuery, p crd.ParsedBudget, per crd.BudgetPeriod, prior []crossing, now time.Time) (periodResult, error) {
-	res := periodResult{spent: new(big.Rat), crossed: append([]crossing(nil), prior...), notified: true}
+func (r *Runner) period(ctx context.Context, obj *unstructured.Unstructured, q store.BudgetScopeQuery, p crd.ParsedBudget, per crd.BudgetPeriod, prior []crossing, seq int64, now time.Time) (periodResult, error) {
+	res := periodResult{spent: new(big.Rat), seq: seq, notified: true}
 	rows, err := r.src.BudgetSpend(ctx, q, per.Start, per.End)
 	if err != nil {
 		return res, fmt.Errorf("spend: %w", err)
@@ -260,29 +293,44 @@ func (r *Runner) period(ctx context.Context, obj *unstructured.Unstructured, q s
 	if res.unrated, err = r.src.BudgetUnrated(ctx, q, per.Start, per.End); err != nil {
 		return res, fmt.Errorf("unrated: %w", err)
 	}
+	// What was recorded still holds only if the threshold is still in the spec and still reached at the limit now in force. A mark made at
+	// another limit is checked again: kept (and now at this limit) when the spend still reaches it, dropped when it does not, so a threshold
+	// that the new limit has put out of reach is noticed again when it is reached. At an unchanged limit nothing is checked: a re-rating that
+	// lowers the spend withdraws no mark.
+	limitNow := p.Limit.RatString()
+	inSpec := map[int64]bool{}
+	for _, t := range p.Thresholds {
+		inSpec[t] = true
+	}
 	have := map[int64]bool{}
 	for _, c := range prior {
+		if !inSpec[c.Threshold] {
+			continue
+		}
+		if c.Limit != "" && c.Limit != limitNow && !reaches(res.spent, p.Limit, c.Threshold) {
+			continue
+		}
+		c.Limit = limitNow
 		have[c.Threshold] = true
+		res.crossed = append(res.crossed, c)
 	}
 	for _, t := range p.Thresholds {
 		if have[t] {
 			continue
 		}
-		// spent * 100 >= limit * t
-		lhs := new(big.Rat).Mul(res.spent, big.NewRat(100, 1))
-		rhs := new(big.Rat).Mul(p.Limit, big.NewRat(t, 1))
-		if lhs.Cmp(rhs) < 0 {
+		if !reaches(res.spent, p.Limit, t) {
 			continue
 		}
 		res.newly = append(res.newly, t)
 		if r.notifier != nil {
-			if err := r.notifier.Notify(ctx, Notice{Namespace: obj.GetNamespace(), Name: obj.GetName(), UID: string(obj.GetUID()), Period: per.Key(), Threshold: t}); err != nil {
+			if err := r.notifier.Notify(ctx, Notice{Namespace: obj.GetNamespace(), Name: obj.GetName(), UID: string(obj.GetUID()), Period: per.Key(), Threshold: t, Seq: res.seq + 1}); err != nil {
 				r.log.Warn("budget notice not sent", slog.String("budget", obj.GetNamespace()+"/"+obj.GetName()), slog.Int64("threshold", t), slog.Any("err", err))
 				res.notified = false
 				break
 			}
 		}
-		res.crossed = append(res.crossed, crossing{Threshold: t, At: now.Format(time.RFC3339)})
+		res.seq++
+		res.crossed = append(res.crossed, crossing{Threshold: t, At: now.Format(time.RFC3339), Limit: limitNow})
 		r.log.Info("showback.budget.crossed", slog.String("budget", obj.GetNamespace()+"/"+obj.GetName()), slog.String("period", per.Key()), slog.Int64("threshold", t))
 	}
 	sortCrossed(res.crossed)
@@ -388,9 +436,56 @@ func readCrossed(st map[string]any) []crossing {
 			continue
 		}
 		at, _ := m["at"].(string)
-		out = append(out, crossing{Threshold: t, At: at})
+		lim, _ := m["limit"].(string)
+		out = append(out, crossing{Threshold: t, At: at, Limit: lim})
 	}
 	return out
+}
+
+// reaches reports spent * 100 >= limit * threshold, exactly.
+func reaches(spent, limit *big.Rat, threshold int64) bool {
+	lhs := new(big.Rat).Mul(spent, big.NewRat(100, 1))
+	rhs := new(big.Rat).Mul(limit, big.NewRat(threshold, 1))
+	return lhs.Cmp(rhs) >= 0
+}
+
+func asInt(v any) (int64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return x, true
+	case float64:
+		return int64(x), true
+	case int:
+		return int64(x), true
+	}
+	return 0, false
+}
+
+func readSeq(st map[string]any) int64 { n, _ := asInt(st["noticeSeq"]); return n }
+
+func readPrevious(st map[string]any) *previous {
+	m, ok := st["previous"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	per, _ := m["period"].(string)
+	if per == "" {
+		return nil
+	}
+	n, _ := asInt(m["noticeSeq"])
+	return &previous{Period: per, Seq: n, Crossed: readCrossed(m)}
+}
+
+func previousMap(p *previous) map[string]any {
+	return map[string]any{"period": p.Period, "noticeSeq": p.Seq, "crossed": crossedMaps(p.Crossed)}
+}
+
+func appendHistory(h []any, e map[string]any) []any {
+	h = append(h, e)
+	if len(h) > MaxHistory {
+		h = h[len(h)-MaxHistory:]
+	}
+	return h
 }
 
 func readHistory(st map[string]any) []any {
@@ -401,7 +496,11 @@ func readHistory(st map[string]any) []any {
 func crossedMaps(c []crossing) []any {
 	out := make([]any, 0, len(c))
 	for _, x := range c {
-		out = append(out, map[string]any{"threshold": x.Threshold, "at": x.At})
+		m := map[string]any{"threshold": x.Threshold, "at": x.At}
+		if x.Limit != "" {
+			m["limit"] = x.Limit
+		}
+		out = append(out, m)
 	}
 	return out
 }

@@ -536,6 +536,24 @@ spec:
                     properties:
                       threshold: {type: integer}
                       at: {type: string, format: date-time}
+                      limit: {type: string, description: The limit it was reached at. A threshold stays recorded only while the spend still reaches it at the limit now in force, so raising the limit arms it again.}
+                noticeSeq:
+                  type: integer
+                  description: How many notices this period has sent (the number is part of a notice's identity, so a threshold noticed again is a new notice).
+                previous:
+                  type: object
+                  description: A period that has ended and whose notices have not all been sent; it is tried again every pass and moves to history when done.
+                  properties:
+                    period: {type: string}
+                    noticeSeq: {type: integer}
+                    crossed:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          threshold: {type: integer}
+                          at: {type: string}
+                          limit: {type: string}
                 history:
                   type: array
                   description: The last finished periods (twelve at most), with the final spend and the thresholds that were crossed.
