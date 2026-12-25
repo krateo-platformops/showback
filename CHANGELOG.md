@@ -55,6 +55,15 @@
 - **Before you upgrade:** nothing changes unless `compositionShowback.budgets.enabled` is set (default false). The chart then needs Kyverno
   for the policy, as for Charges. The CRD is installed with the other three (kept on uninstall). Notices and the pages follow in later changes.
 
+### Added (cost budgets: notices, part 2 of 3)
+
+- **What.** A crossed threshold is written as one Kubernetes Event (a fixed name per budget, period, threshold and notice number: a repeat after a
+  crash is the same Event, a threshold armed again after a change of the limit is a new one) before it is recorded. With
+  `compositionShowback.budgets.alerts.enabled` (default false) a Kyverno `GeneratingPolicy` creates one alert-provider `Alert` per threshold of each
+  Budget, owned by the Budget, with no amount and no budget name in its texts. The controllers may create Events in the platform namespace (a Role). The Alert of a threshold taken out of a budget is deleted by showback (the Alerts carry the budget's UID and the threshold as labels; a Role allows `list` and `delete` on Alerts in the platform namespace, with the Alerts on).
+- **Before you upgrade:** nothing changes with `budgets.enabled` false. With the Alerts on, the chart needs Kyverno (GeneratingPolicy) and the alert-provider
+  CRDs, and fails the render without them. No mail: the portal and the API are the channels.
+
 ### Added (`GET /v1/capabilities` announces `resourceTags`)
 
 - **What.** The capabilities document now also says `"resourceTags": true`: this showback stores the `tags` of a ledger revision (`POST /v1/resources`), returns them in `GET /v1/resources?open=true`, and derives the usage rows of the ledger with them. A writer that sends tags on its revisions (the usage collector's child reader with `tagResources`) waits for this entry before it starts.

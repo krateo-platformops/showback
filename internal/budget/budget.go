@@ -79,6 +79,8 @@ type Config struct {
 	Fresh checker.Config
 	Log   *slog.Logger
 	Now   func() time.Time
+	// Pruner removes the Alerts of thresholds a Budget no longer has. nil: nothing is removed.
+	Pruner Pruner
 }
 
 // Runner evaluates budgets.
@@ -180,6 +182,11 @@ func (r *Runner) evaluate(ctx context.Context, obj *unstructured.Unstructured) e
 	parsed, err := spec.Parse()
 	if err != nil {
 		return r.writeStatus(ctx, obj, map[string]any{"conditions": []any{cond(obj, CondReady, false, "Invalid", err.Error(), now)}}, now)
+	}
+	if r.cfg.Pruner != nil { // a failed prune never stops the budget's own evaluation: it is tried again on the next pass
+		if err := r.cfg.Pruner.Prune(ctx, obj.GetNamespace(), string(obj.GetUID()), parsed.Thresholds); err != nil {
+			r.log.Warn("budget alerts not pruned", slog.String("budget", obj.GetName()), slog.Any("err", err))
+		}
 	}
 	q := store.BudgetScopeQuery{Kind: parsed.Scope.Kind, Name: parsed.Scope.Name, TagKey: parsed.Scope.TagKey, TagValue: parsed.Scope.TagValue}
 	cur := crd.MonthOf(now)
