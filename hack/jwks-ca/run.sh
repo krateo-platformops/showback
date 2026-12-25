@@ -62,7 +62,8 @@ step kind-install bash -c 'curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v
 # node image: the digest the repository's other kind jobs use (the node image must be one the installed kind knows; v0.33.0 does)
 step kind-create sudo kind create cluster --name e2e --image mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 120s
 sudo kind get kubeconfig --name e2e > $W/kubeconfig; export KUBECONFIG=$W/kubeconfig
-step cert-manager bash -c 'kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml && kubectl -n cert-manager rollout status deploy/cert-manager-webhook --timeout=240s'
+# cert-manager SERVES when its three Deployments are Available, the webhook has a ready endpoint and it answers a dry run (hack/wait-cert-manager-ready.sh): the Issuer and Certificate below go through that webhook.
+step cert-manager bash -c "kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml && bash $W/showback/hack/wait-cert-manager-ready.sh kubectl"
 step ca-issuer bash -c 'kubectl create ns krateo-system && cat <<Y | kubectl apply -f -
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
