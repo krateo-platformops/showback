@@ -16,7 +16,7 @@ def stat: if (.evaluated // false) | not then ["pending", "Not evaluated yet", "
 def data: if (.otherCurrency // false) then ["other", "Cost in another currency isn’t counted", "app.showback.budgets.data.other-currency", "warning"] elif (.priceGap // false) then ["gap", "Some usage has no price", "app.showback.budgets.data.gap", "warning"] elif (.dataStale // false) then ["late", "Data is late", "app.showback.budgets.data.late", "warning"] else ["complete", "Complete", "app.showback.budgets.data.complete", "success"] end;
 def tag(k; t): { valueKey: k, kind: "tag", stringValue: t[1], stringValueKey: t[2], color: t[3] };
 def marks: if ((.crossed // []) | length) == 0 then "-" else ((.crossed // []) | map(tostring + " %") | join(", ")) end;
-def kindname: ({org: "{{ include "portal.tenancyText" (list . "org" "platform") }}", tenant: "{{ include "portal.tenancyText" (list . "tenant" "organization") }}"}[.] // .);
+def kindname: ({org: "{{ include "portal.tenancyText" (list . "Organization" "Platform") }}", tenant: "{{ include "portal.tenancyText" (list . "Tenant" "Organization") }}", blueprint: "Blueprint", tag: "Tag"}[.] // .);
 def brow($admin): [ cell("name"; .name) ] + (if $admin then [ cell("scope"; (((.scopeKind // "") | kindname) + ": " + (.scope // ""))) ] else [] end)
   + [ { valueKey: "limit", kind: "jsonSchemaType", type: "decimal", decimalValue: (.limit // "0") }, cell("currency"; (.currency // "")),
       (if (.evaluated // false) then { valueKey: "spent", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.spent // "") | if . == "" then "0" else . end) } else cell("spent"; "-") end),
@@ -234,9 +234,13 @@ spec:
   widgetDataTemplate:
     # A failed read is not "no budget": its own heading, status and key.
     - forPath: title
-      expression: '${ if (.error // "") != "" then "Budgets can''t be read right now" else "No budget yet" end }'
+      expression: '${ if (.error // "") != "" then "Budgets can’t be read right now" else "No budget yet" end }'
     - forPath: titleKey
       expression: '${ if (.error // "") != "" then "app.showback.budgets.error.title" else "app.showback.budgets.empty.title" end }'
+    - forPath: subTitle
+      expression: '${ if (.error // "") != "" then "The budgets couldn’t be read. Try again in a few minutes." else "{{ if .admin }}No budget has been created.{{ else }}No budget counts your cost. An administrator can set one.{{ end }}" end }'
+    - forPath: subTitleKey
+      expression: '${ if (.error // "") != "" then "app.showback.budgets.error.text" else "{{ if .admin }}app.showback.budgets.empty.admin{{ else }}app.showback.budgets.empty.tenant{{ end }}" end }'
     - forPath: status
       expression: '${ if (.error // "") != "" then "warning" else "info" end }'
   resourcesRefs:
@@ -399,9 +403,9 @@ spec:
           type: string
           title: Currency
           titleKey: app.showback.common.currency
-          description: The three-letter code of the currency the limit is in
+          description: The three-letter code of the currency the limit is in, in capitals (for example EUR)
           descriptionKey: app.showback.budgets.form.help.currency
-          default: EUR
+          pattern: '^[A-Z]{3}$'
         thresholds:
           type: string
           title: Thresholds in percent
@@ -420,8 +424,8 @@ spec:
       - name: scopeKind
         options:
           - {value: org, label: {{ include "portal.tenancyText" (list $root "Organization" "Platform") }}, labelKey: {{ include "portal.tenancyKey" (list $root "app.showback.costs.org") }}}
-          - {value: tenant, label: {{ include "portal.tenancyText" (list $root "tenant" "Organization") }}, labelKey: {{ include "portal.tenancyKey" (list $root "app.showback.common.tenant") }}}
-          - {value: blueprint, label: blueprint, labelKey: app.showback.common.blueprint}
+          - {value: tenant, label: {{ include "portal.tenancyText" (list $root "Tenant" "Organization") }}, labelKey: {{ include "portal.tenancyKey" (list $root "app.showback.common.tenant") }}}
+          - {value: blueprint, label: Blueprint, labelKey: app.showback.common.blueprint}
           - {value: tag, label: Tag, labelKey: app.showback.costs.col.tag}
     submitActionId: create-budget
     actions:

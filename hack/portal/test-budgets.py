@@ -108,6 +108,8 @@ check(chosen(out) == ["header", "table"], "with budgets the page shows the heade
 check(chosen({"items": [], "error": None}) == ["header", "empty"], "without a budget: header and the empty widget")
 check(chosen({"items": [], "error": "x"}) == ["header", "empty"], "a failed read: the empty widget, which says it failed")
 empty = next(w for w in tenant if w["kind"] == "Result")
+fe, ok_ = L.resolve(empty, {"items": [], "error": "x"})[0], L.resolve(empty, {"items": [], "error": None})[0]
+check(fe["subTitleKey"] == "app.showback.budgets.error.text" and "couldn’t be read" in fe["subTitle"] and ok_["subTitleKey"] == "app.showback.budgets.empty.tenant", "PLANTED: a failed read has its own subtitle, it does not say there is no budget")
 check(L.resolve(empty, {"items": [], "error": "x"})[0]["titleKey"] == "app.showback.budgets.error.title" and L.resolve(empty, {"items": [], "error": None})[0]["titleKey"] == "app.showback.budgets.empty.title", "a failed read is not 'no budget': its own heading key")
 # the admin filter, over the Kubernetes list
 aft = next(d for d in admin if d["kind"] == "RESTAction")["spec"]["filter"]
@@ -120,13 +122,17 @@ check([i["name"] for i in aout["items"]] == ["a-org", "m-cur", "z-tag"] and aout
 check(aout["items"][1]["otherCurrency"] is True and not aout["items"][0]["otherCurrency"] and not aout["items"][2]["otherCurrency"], "the admin filter reads status.otherCurrencies (planted: m-cur)")
 atbl = next(w for w in admin if w["kind"] == "Table")
 awd, _ = L.resolve(atbl, aout)
-check(len(awd["dataSource"]) == 3 and cell(awd["dataSource"][2], "scope")["stringValue"] == "tag: team=blue", "the admin table has the scope column")
+check(len(awd["dataSource"]) == 3 and cell(awd["dataSource"][2], "scope")["stringValue"] == "Tag: team=blue", "the admin table has the scope column")
 check(cell(awd["dataSource"][1], "data")["stringValue"] == "Cost in another currency isn’t counted" and cell(awd["dataSource"][0], "data")["stringValue"] == "-" and cell(awd["dataSource"][0], "spent")["stringValue"] == "-", "the admin table: another currency is named, a budget not evaluated shows dashes")
 form = next(w for w in admin if w["kind"] == "Form")
 spec = form["spec"]["widgetData"]["actions"]["rest"][0]["payloadToOverride"]
 payload = L.jq(spec[1]["value"], {"json": {"scopeKind": "tag", "tagKey": "team", "tagValue": "blue", "limit": "250.00", "currency": "EUR", "thresholds": "50, 80,100", "description": ""}})
 check(payload == {"scope": {"kind": "tag", "tagKey": "team", "tagValue": "blue"}, "limit": "250.00", "currency": "EUR", "thresholds": [50, 80, 100]}, f"the form's spec: a tag scope, the limit as typed, thresholds as numbers ({payload})")
 props = form["spec"]["widgetData"]["schema"]["properties"]
+cur = props["currency"]
+check("default" not in cur and re.fullmatch(cur["pattern"], "EUR") and not any(re.fullmatch(cur["pattern"], v) for v in ("eur", "EU", "EURO", "")), "the currency has no preset (the chart has no price currency to take) and must be three capital letters")
+labels = {o["value"]: o["label"] for o in form["spec"]["widgetData"]["optionLabels"][0]["options"]}
+check(labels == {"org": "Organization", "tenant": "Tenant", "blueprint": "Blueprint", "tag": "Tag"}, f"the scope choices have capitals ({labels})")
 th, lim = re.compile(props["thresholds"]["pattern"]), re.compile(props["limit"]["pattern"])
 check(all(th.fullmatch(x) for x in ("50,80,100", "50, 80 , 100", " 100 ", "1")) and not any(th.fullmatch(x) for x in ("12.5", "-5", "abc", "50,,80", "1,2,3,4,5,6", "")), "PLANTED: the thresholds field refuses 12.5, -5, abc, an empty item and six items; it accepts spaces")
 check(all(lim.fullmatch(x) for x in ("250", "250.00", "0.5")) and not any(lim.fullmatch(x) for x in ("250,00", "-1", "1e3", "abc", "")), "PLANTED: the limit field refuses 250,00 (a comma), a sign, an exponent and text")
