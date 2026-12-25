@@ -389,8 +389,10 @@ limit:
   type: number
   title: Limit
   titleKey: app.showback.budgets.col.limit
+  {{- if .help }}
   description: The most you want to spend in a month.
   descriptionKey: app.showback.budgets.form.help.limit
+  {{- end }}
   minimum: 0.01
 {{- end }}
 
@@ -568,7 +570,7 @@ spec:
           type: string
           title: Tag value
           titleKey: app.showback.budgets.form.tag-value
-        {{- include "showback.budgets.formlimit" . | nindent 8 }}
+        {{- include "showback.budgets.formlimit" (dict "help" true) | nindent 8 }}
         currency:
           type: string
           title: Currency
@@ -657,13 +659,7 @@ spec:
       type: object
       required: [limit, thresholds]
       properties:
-        {{- /* PROVISIONAL (asked of the frontend): the currency is drawn as a field with one value, so it can be read and not changed; it is not sent. */}}
-        currency:
-          type: string
-          title: Currency
-          titleKey: app.showback.common.currency
-          enum: [""]
-        {{- include "showback.budgets.formlimit" . | nindent 8 }}
+        {{- include "showback.budgets.formlimit" (dict "help" false) | nindent 8 }}
         {{- include "showback.budgets.formthresholds" . | nindent 8 }}
         description:
           type: string
@@ -671,11 +667,6 @@ spec:
           titleKey: app.showback.common.description
           description: {{ include "portal.tenancyText" (list $root "A note for the administrators; the tenant does not see it." "A note for the administrators; the organization does not see it.") | quote }}
           descriptionKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.help.description") }}
-        {{- /* PROVISIONAL (asked of the frontend): the version the budget had when the panel opened, sent with the change so a second change of the same version is refused with 409. */}}
-        resourceVersion:
-          type: string
-          title: Version
-          titleKey: app.showback.budgets.edit.version
     initialValues: {}
     submitDisabledWhenPristine: true
     buttonConfig:
@@ -696,8 +687,7 @@ spec:
               fallback: Someone else changed this budget in the meantime. Close this panel and open it again to see the current values.
           payloadToOverride:
             - name: metadata
-              value: >-
-                ${ if (.json.resourceVersion // "") != "" then { resourceVersion: .json.resourceVersion } else {} end }
+              value: "${ {} }"
             - name: spec
               value: >-
                 ${ { limit: (.json.limit | tostring), thresholds: ((.json.thresholds // "") | tostring | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(. != "") | (tonumber? // .))), description: (.json.description // "") } }
@@ -706,10 +696,19 @@ spec:
   widgetDataTemplate:
     - forPath: initialValues
       expression: >-
-        ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | ({ currency: ($b.currency // ""), resourceVersion: ($b.resourceVersion // ""), limit: (try ($b.limit | tonumber) catch null), thresholds: (($b.thresholds // []) | map(tostring) | join(",")), description: ($b.description // "") } | with_entries(select(.value != null))) }
-    - forPath: schema.properties.currency.enum
+        ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | ({ limit: (try ($b.limit | tonumber) catch null), thresholds: (($b.thresholds // []) | map(tostring) | join(",")), description: ($b.description // "") } | with_entries(select(.value != null))) }
+    # The currency stands in the help line of the limit (the change form has no currency field).
+    - forPath: fieldHelp
       expression: >-
-        ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | [ ($b.currency // "") ] }
+        ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | [ { name: "limit", text: ("The most you want to spend in a month, in " + ($b.currency // "") + "."), textKey: "app.showback.budgets.form.help.limit-in", textParams: { currency: ($b.currency // "") } } ] }
+    # The version of the budget as THIS panel read it (the Form's own read, keyed by the row), sent with the change: the API server then
+    # refuses (409) a change made on an older version. No version: the panel does not save, rather than saving unprotected.
+    - forPath: actions.rest[0].payloadToOverride[0].value
+      expression: >-
+        ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | "${ " + ({ resourceVersion: ($b.resourceVersion // "") } | tojson) + " }" }
+    - forPath: submitDisabled
+      expression: >-
+        ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | (($b.resourceVersion // "") == "") }
   resourcesRefsTemplate:
     - iterator: '${ [ { name: .rowName, ns: {{ $root.Release.Namespace | quote }} } ] }'
       template:

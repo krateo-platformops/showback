@@ -202,15 +202,18 @@ check(all(d["spec"]["api"][0]["path"] == "/v1/showback?granularity=monthly" for 
 fe_ = next(w for w in admin if w["kind"] == "Form" and w["metadata"]["name"] == "budgets-edit")
 bud = [{"name": "b1", "currency": "EUR", "resourceVersion": "11", "limit": "320.50", "thresholds": [50, 80], "description": "x"}, {"name": "b2", "currency": "EUR", "resourceVersion": "22", "limit": "9000", "thresholds": [100], "description": ""}]
 iv = L.resolve(fe_, {"items": bud, "rowName": "b2"})[0]["initialValues"]
-check(iv == {"currency": "EUR", "resourceVersion": "22", "limit": 9000, "thresholds": "100", "description": ""} and L.resolve(fe_, {"items": bud, "rowName": "b1"})[0]["initialValues"] == {"currency": "EUR", "resourceVersion": "11", "limit": 320.5, "thresholds": "50,80", "description": "x"}, f"the change form starts as the budget of the row is now ({iv})")
-check(set(fe_["spec"]["widgetData"]["schema"]["properties"]) == {"currency", "limit", "thresholds", "description", "resourceVersion"} and fe_["spec"]["widgetData"]["submitDisabledWhenPristine"] is True and fe_["spec"]["keyExtras"] == ["rowName"], "the change form offers only the limit, the thresholds and the note (the rest is fixed), and Save stays off until something differs")
+check(iv == {"limit": 9000, "thresholds": "100", "description": ""} and L.resolve(fe_, {"items": bud, "rowName": "b1"})[0]["initialValues"] == {"limit": 320.5, "thresholds": "50,80", "description": "x"}, f"the change form starts as the budget of the row is now ({iv})")
+check(set(fe_["spec"]["widgetData"]["schema"]["properties"]) == {"limit", "thresholds", "description"} and fe_["spec"]["widgetData"]["submitDisabledWhenPristine"] is True and fe_["spec"]["keyExtras"] == ["rowName"], "the change form offers only the limit, the thresholds and the note (the rest is fixed), and Save stays off until something differs")
 pt = fe_["spec"]["widgetData"]["actions"]["rest"][0]
 ptv = L.jq(pt["payloadToOverride"][1]["value"], {"json": {"limit": 120, "thresholds": "60,90", "description": ""}})
-ptm = L.jq(pt["payloadToOverride"][0]["value"], {"json": {"resourceVersion": "22"}})
-check(ptm == {"resourceVersion": "22"} and L.jq(pt["payloadToOverride"][0]["value"], {"json": {"resourceVersion": ""}}) == {} and [p["name"] for p in pt["payloadToOverride"]] == ["metadata", "spec"], f"the change carries the version the budget had when the panel opened, so the API server refuses a second change of the same version ({ptm})")
+rv = lambda row: L.resolve(fe_, {"items": bud, "rowName": row})[0]
+ptm = L.jq(rv("b2")["actions.rest[0].payloadToOverride[0].value"][2:-2], {})
+check(ptm == {"resourceVersion": "22"} and L.jq(rv("b1")["actions.rest[0].payloadToOverride[0].value"][2:-2], {}) == {"resourceVersion": "11"} and [p["name"] for p in pt["payloadToOverride"]] == ["metadata", "spec"], f"the change carries the version of the budget as this panel read it, so the API server refuses a second change of the same version ({ptm})")
+check(rv("b2")["submitDisabled"] is False and L.resolve(fe_, {"items": [{"name": "b2", "resourceVersion": ""}], "rowName": "b2"})[0]["submitDisabled"] is True and L.resolve(fe_, {"items": [], "rowName": "b2"})[0]["submitDisabled"] is True, "PLANTED: without a version the panel does not save (it never saves unprotected)")
 cs = pt["errorMessageCases"]
 check(cs == [{"status": "409", "key": "app.showback.budgets.edit.changed-meanwhile", "fallback": "Someone else changed this budget in the meantime. Close this panel and open it again to see the current values."}], "a 409 is answered with its own sentence")
-check(L.resolve(fe_, {"items": bud, "rowName": "b2"})[0]["schema.properties.currency.enum"] == ["EUR"], "the currency is shown, with one value")
+fh = rv("b2")["fieldHelp"]
+check(fh == [{"name": "limit", "text": "The most you want to spend in a month, in EUR.", "textKey": "app.showback.budgets.form.help.limit-in", "textParams": {"currency": "EUR"}}] and "description" not in fe_["spec"]["widgetData"]["schema"]["properties"]["limit"], "the change form says the currency in the help line of the limit, once")
 check(fe_["spec"]["widgetData"]["buttonConfig"]["primary"]["labelKey"] == "app.showback.budgets.edit.save" and form["spec"]["widgetData"]["buttonConfig"]["primary"]["labelKey"] == "app.showback.budgets.create.button", "the buttons read Save when changing and Create budget when creating")
 check(ptv == {"limit": "120", "thresholds": [60, 90], "description": ""} and pt["headers"] == ["Content-Type: application/merge-patch+json"], f"the change is a merge patch of the spec ({ptv})")
 prefs = {r["id"]: r for r in L.resolve(fe_, {"items": bud, "rowName": "b2"})[1]}
