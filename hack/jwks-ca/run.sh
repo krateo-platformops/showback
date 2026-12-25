@@ -2,14 +2,26 @@
 # The JWKS CA option end to end, on a disposable Linux machine: unit tests, chart tests, then the real call against (A) a small https server
 # with a private CA and (B) authn's https port in kind. Every step prints PASS or FAIL; one FAIL makes the script end red.
 # usage: bash run.sh <dir holding showback.tgz>
+# CI mode (the workflow .github/workflows/jwks-ca-e2e.yml): E2E_ONLY=1 SRC=<checkout> bash run.sh <work dir>. Only the steps that need the private CA and
+# authn run (A, B, D); the unit, chart and arm C steps are the ci workflow's and the OVH run's. Go, helm, docker, kind and kubectl come from the runner.
 set -u
 W=${1:-/tmp/w}; R=$W/results; mkdir -p $R; FAILS=0
-step() { local n=$1; shift; if "$@" >$R/$n.log 2>&1; then echo "PASS $n"; else echo "FAIL $n (see $n.log)"; tail -15 $R/$n.log; FAILS=$((FAILS+1)); fi; }
+LAST=0
+step() { local n=$1; shift; LAST=0; if "$@" >$R/$n.log 2>&1; then echo "PASS $n"; else LAST=1; echo "FAIL $n (see $n.log)"; tail -15 $R/$n.log; FAILS=$((FAILS+1)); fi; }
+# a step the later ones cannot do without: when it is red the script ends there with one line, not with a dozen follow-up FAILs
+need() { step "$@"; [ $LAST = 0 ] || { echo "STOP: $1 is red; every later step needs it"; echo "SUMMARY fails=$FAILS"; exit 1; }; }
 planted() { false; }
 step planted-failure-must-be-red planted   # proves a red step turns the script red; subtracted below
 FAILS=$((FAILS-1)); echo "(the line above is the planted failure: expected FAIL)"
 
-cd $W && tar xzf showback.tgz && cd showback || exit 2
+E2E_ONLY=${E2E_ONLY:-0}
+if [ -n "${SRC:-}" ]; then cd $SRC || exit 2; else cd $W && tar xzf showback.tgz && cd showback || exit 2; fi
+SHB=$(pwd)
+# the test must have RUN once (not skipped, not twice) and passed: the count of its PASS line in the log is exactly 1
+ran_once() { [ "$(grep -c -e '--- PASS: TestJWKSCAEndToEnd' "$1")" = 1 ] && ! grep -q -e '--- SKIP: TestJWKSCAEndToEnd' "$1"; }
+: > $R/empty.log
+step gate-control-empty-log-must-be-red bash -c '! { [ "$(grep -c -e "--- PASS: TestJWKSCAEndToEnd" '$R'/empty.log)" = 1 ]; }'
+if [ $E2E_ONLY = 0 ]; then
 step apt bash -c 'sudo apt-get update -qq && sudo apt-get install -y -qq docker.io python3 openssl git curl'
 # Go and the modules come from go.dev and the module proxy (a region those addresses answer from: EU-WEST-PAR)
 step go-install bash -c 'curl -fsSL https://go.dev/dl/go1.26.12.linux-amd64.tar.gz | sudo tar -C /usr/local -xz'
@@ -24,6 +36,7 @@ step helm-unittest-plugin helm plugin install https://github.com/helm-unittest/h
 cp helm/showback/Chart.yaml /tmp/Chart.bak; sed -i 's/CHART_VERSION/0.0.0-ci/g' helm/showback/Chart.yaml helm/showback/values.yaml
 step helm-unittest helm unittest helm/showback
 step helm-lint helm lint helm/showback -f helm/showback/ci/render-values.yaml
+fi
 
 # ---- A: a small https server with a private CA, same path as authn
 A=$W/a; mkdir -p $A; cd $A
@@ -50,21 +63,22 @@ echo "127.0.0.1 authn.krateo-system.svc" | sudo tee -a /etc/hosts >/dev/null
 nohup python3 srv.py > srv.log 2>&1 &
 SRV=$!
 for i in $(seq 1 20); do curl -sk https://authn.krateo-system.svc:8443/.well-known/jwks.json >/dev/null && break; sleep 0.5; done
-cd $W/showback
+cd $SHB
 export JWKS_E2E_CA=$A/ca.crt JWKS_E2E_WRONG_CA=$A/wrong.crt JWKS_E2E_URL=https://authn.krateo-system.svc:8443/.well-known/jwks.json JWKS_E2E_HTTP_URL=http://authn.krateo-system.svc:8082/.well-known/jwks.json
 step e2e-A-small-https-server go test -count=1 -run TestJWKSCAEndToEnd -v ./internal/auth/
+step e2e-A-test-ran-once ran_once $R/e2e-A-small-https-server.log
 kill $SRV
 step e2e-A-curl-without-ca-fails bash -c '! curl -sf --max-time 3 https://authn.krateo-system.svc:8443/ >/dev/null'
 
 # ---- B: authn 0.95.0 in kind, tls.issuerRef from a cert-manager CA issuer
 unset JWKS_E2E_HTTP_URL
-step kind-install bash -c 'curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 && sudo install /tmp/kind /usr/local/bin/kind && curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v1.36.0/bin/linux/amd64/kubectl && sudo install /tmp/kubectl /usr/local/bin/kubectl'
+need kind-install bash -c 'curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 && sudo install /tmp/kind /usr/local/bin/kind && curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v1.36.0/bin/linux/amd64/kubectl && sudo install /tmp/kubectl /usr/local/bin/kubectl'
 # node image: the digest the repository's other kind jobs use (the node image must be one the installed kind knows; v0.33.0 does)
-step kind-create sudo kind create cluster --name e2e --image mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 120s
+need kind-create sudo kind create cluster --name e2e --image mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 120s
 sudo kind get kubeconfig --name e2e > $W/kubeconfig; export KUBECONFIG=$W/kubeconfig
 # cert-manager SERVES when its three Deployments are Available, the webhook has a ready endpoint and it answers a dry run (hack/wait-cert-manager-ready.sh): the Issuer and Certificate below go through that webhook.
-step cert-manager bash -c "kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml && bash $W/showback/hack/wait-cert-manager-ready.sh kubectl"
-step ca-issuer bash -c 'kubectl create ns krateo-system && cat <<Y | kubectl apply -f -
+need cert-manager bash -c "kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml && bash $SHB/hack/wait-cert-manager-ready.sh kubectl"
+need ca-issuer bash -c 'kubectl create ns krateo-system && cat <<Y | kubectl apply -f -
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
 metadata: {name: selfsigned}
@@ -81,29 +95,39 @@ metadata: {name: e2e-ca}
 spec: {ca: {secretName: e2e-ca}}
 Y
 sleep 5; kubectl -n cert-manager wait certificate/e2e-ca --for=condition=Ready --timeout=60s'
-step authn-signing-key bash -c 'openssl genrsa 2048 2>/dev/null > /tmp/private.pem && kubectl -n krateo-system create secret generic authn-jwt-signing-key --from-file=private.pem=/tmp/private.pem >/dev/null && rm -f /tmp/private.pem'
-step authn-install bash -c 'helm upgrade --install authn-crds oci://ghcr.io/krateo-platformops/charts/authn-crds --version 0.95.0 -n krateo-system && helm upgrade --install authn oci://ghcr.io/krateo-platformops/charts/authn --version 0.95.0 -n krateo-system --set tls.issuerRef.kind=ClusterIssuer --set tls.issuerRef.name=e2e-ca --wait --timeout 240s'
+need authn-signing-key bash -c 'openssl genrsa 2048 2>/dev/null > /tmp/private.pem && kubectl -n krateo-system create secret generic authn-jwt-signing-key --from-file=private.pem=/tmp/private.pem >/dev/null && rm -f /tmp/private.pem'
+need authn-install bash -c 'helm upgrade --install authn-crds oci://ghcr.io/krateo-platformops/charts/authn-crds --version 0.95.0 -n krateo-system && helm upgrade --install authn oci://ghcr.io/krateo-platformops/charts/authn --version 0.95.0 -n krateo-system --set tls.issuerRef.kind=ClusterIssuer --set tls.issuerRef.name=e2e-ca --wait --timeout 240s'
 kubectl -n krateo-system get pods,svc,certificate > $R/authn-state.txt 2>&1; kubectl -n krateo-system logs deploy/authn --tail=40 >> $R/authn-state.txt 2>&1
 kubectl -n krateo-system get secret authn-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > $W/authn-ca.crt 2>/dev/null
-step authn-ca-extracted test -s $W/authn-ca.crt
+need authn-ca-extracted test -s $W/authn-ca.crt
 ( while true; do kubectl -n krateo-system port-forward svc/authn 8443:8443 >> $R/pf.log 2>&1; sleep 1; done ) &
 PF=$!; sleep 5
 export JWKS_E2E_CA=$W/authn-ca.crt JWKS_E2E_URL=https://authn.krateo-system.svc:8443/.well-known/jwks.json
+# the port-forward is restarted by its loop whenever it ends: before each use wait (30 s at most, no fixed sleep) until authn answers TLS with its CA
+tls_up() { for i in $(seq 1 60); do curl -sf --max-time 2 --cacert $W/authn-ca.crt $JWKS_E2E_URL >/dev/null && return 0; sleep 0.5; done; echo "authn did not answer TLS on 8443 within 30 s"; return 1; }
+step wait-tls-before-B tls_up
 step e2e-B-authn-0.95.0 go test -count=1 -run TestJWKSCAEndToEnd -v ./internal/auth/
+step e2e-B-test-ran-once ran_once $R/e2e-B-authn-0.95.0.log
+# planted control against authn itself: the wrong CA must not verify its certificate
+step e2e-B-curl-wrong-ca-fails bash -c '! curl -sf --max-time 5 --cacert '$A'/wrong.crt https://authn.krateo-system.svc:8443/.well-known/jwks.json >/dev/null'
+step wait-tls-before-curl tls_up
+step e2e-B-curl-right-ca-works curl -sf --max-time 5 --cacert $W/authn-ca.crt https://authn.krateo-system.svc:8443/.well-known/jwks.json
 # renewal while a verifier keeps fetching (same process, no restart): serials seen from outside must change, no fetch may fail
 step cmctl-install bash -c 'curl -fsSL https://github.com/cert-manager/cmctl/releases/download/v2.7.0/cmctl_linux_amd64.tar.gz | sudo tar -xz -C /usr/local/bin cmctl'
 POD0=$(kubectl -n krateo-system get pod -l app.kubernetes.io/name=authn -o jsonpath='{.items[0].metadata.uid}.{.items[0].status.containerStatuses[0].restartCount}')
 ( for i in $(seq 1 60); do echo | openssl s_client -connect authn.krateo-system.svc:8443 -servername authn.krateo-system.svc 2>/dev/null | openssl x509 -noout -serial; sleep 3; done > $R/serials.txt ) &
 SER=$!
+step wait-tls-before-watch tls_up
 export JWKS_E2E_WATCH_SECONDS=150
 ( sleep 20; sudo cmctl renew authn-tls -n krateo-system > $R/renew.log 2>&1 ) &
 step e2e-B-renewal-watch go test -count=1 -run TestJWKSCAEndToEnd -v ./internal/auth/
+step e2e-B-renewal-test-ran-once ran_once $R/e2e-B-renewal-watch.log
 wait $SER 2>/dev/null
 unset JWKS_E2E_WATCH_SECONDS
 step renewal-new-serial-served bash -c 'test $(sort -u '$R'/serials.txt | wc -l) -ge 2'
 step authn-pod-not-restarted bash -c 'test "$(kubectl -n krateo-system get pod -l app.kubernetes.io/name=authn -o jsonpath="{.items[0].metadata.uid}.{.items[0].status.containerStatuses[0].restartCount}")" = "'$POD0'"'
 kill $PF
-cp /tmp/Chart.bak $W/showback/helm/showback/Chart.yaml
+[ $E2E_ONLY = 0 ] && cp /tmp/Chart.bak $SHB/helm/showback/Chart.yaml
 
 # ---- D: a changed ConfigMap reaches a running pod that mounts it the way the chart does (a directory, items, no subPath)
 step D-configmap-update-reaches-pod bash -c '
@@ -117,7 +141,7 @@ kind: Pod
 metadata: {name: reader, namespace: cmu}
 spec:
   containers:
-  - {name: r, image: busybox:1.37, command: ["sleep","3600"], volumeMounts: [{name: ca, mountPath: /etc/showback/jwks-ca, readOnly: true}]}
+  - {name: r, image: mirror.gcr.io/library/busybox:1.37@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028, command: ["sleep","3600"], volumeMounts: [{name: ca, mountPath: /etc/showback/jwks-ca, readOnly: true}]}
   volumes: [{name: ca, configMap: {name: ca, items: [{key: ca.crt, path: ca.crt}]}}]
 Y
 kubectl -n cmu wait pod/reader --for=condition=Ready --timeout=120s >/dev/null || exit 1
@@ -136,5 +160,5 @@ done
 '
 
 # ---- C (own verdicts, see arm-c.sh): does agentgateway honour BackendTLSPolicy? wrong CA and wrong name must fail
-cd $W/showback && step C-agentgateway-backendtlspolicy bash hack/jwks-ca/arm-c.sh $A $R
+if [ $E2E_ONLY = 0 ]; then cd $SHB && step C-agentgateway-backendtlspolicy bash hack/jwks-ca/arm-c.sh $A $R; fi
 echo "SUMMARY fails=$FAILS"; [ $FAILS -eq 0 ]
