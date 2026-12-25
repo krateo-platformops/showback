@@ -170,6 +170,26 @@ func main() {
 		opts = append(opts, handlers.WithCredit(src))
 	}
 
+	// GET /v1/budgets: the tenant's own budgets, read from the Budget objects of the platform namespace (the loop below evaluates them).
+	var budgetDyn dynamic.Interface
+	budgetNS := os.Getenv("BUDGET_NAMESPACE")
+	if envBool("BUDGETS_ENABLED", false) {
+		if budgetNS == "" {
+			log.Error("BUDGET_NAMESPACE is required when BUDGETS_ENABLED is true (the platform namespace: the only one whose budgets are evaluated)")
+			os.Exit(1)
+		}
+		rc, err := rest.InClusterConfig()
+		if err != nil {
+			log.Error("budgets need an in-cluster configuration", slog.Any("err", err))
+			os.Exit(1)
+		}
+		if budgetDyn, err = dynamic.NewForConfig(rc); err != nil {
+			log.Error("budgets: dynamic client", slog.Any("err", err))
+			os.Exit(1)
+		}
+		opts = append(opts, handlers.WithBudgets(budget.NewReader(budgetDyn, budgetNS)))
+	}
+
 	mux := http.NewServeMux()
 	handlers.Routes(mux, st, log, az, opts...)
 
@@ -250,27 +270,14 @@ func main() {
 	}
 
 	// Budgets: advisory limits on the cost showback rates, evaluated from the daily rollups (see internal/budget). Needs the Budget CRD.
-	if envBool("BUDGETS_ENABLED", false) {
-		ns := os.Getenv("BUDGET_NAMESPACE")
-		if ns == "" {
-			log.Error("BUDGET_NAMESPACE is required when BUDGETS_ENABLED is true (the platform namespace: the only one whose budgets are evaluated)")
-			os.Exit(1)
-		}
+	if budgetDyn != nil {
+		ns := budgetNS
 		interval, err := envDuration("BUDGET_INTERVAL", 5*time.Minute)
 		if err != nil {
 			log.Error("BUDGET_INTERVAL must be a duration", slog.Any("err", err))
 			os.Exit(1)
 		}
-		rc, err := rest.InClusterConfig()
-		if err != nil {
-			log.Error("budgets need an in-cluster configuration", slog.Any("err", err))
-			os.Exit(1)
-		}
-		dyn, err := dynamic.NewForConfig(rc)
-		if err != nil {
-			log.Error("budgets: dynamic client", slog.Any("err", err))
-			os.Exit(1)
-		}
+		dyn := budgetDyn
 		bcfg := budget.Config{Namespace: ns, Interval: interval, Fresh: cc, Log: log}
 		if envBool("BUDGET_ALERTS_ENABLED", false) { // the chart's Alerts per threshold exist: remove those of a threshold taken out of a budget
 			bcfg.Pruner = budget.NewAlertPruner(dyn)

@@ -834,6 +834,12 @@
                 },
                 "platform": {
                   "$ref": "#/$defs/navEntry"
+                },
+                "budgets": {
+                  "$ref": "#/$defs/navEntry"
+                },
+                "budgetsAdmin": {
+                  "$ref": "#/$defs/navEntry"
                 }
               }
             },
