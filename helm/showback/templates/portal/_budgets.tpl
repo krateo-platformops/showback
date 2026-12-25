@@ -17,11 +17,14 @@ def stat: if (.evaluated // false) | not then ["pending", "Not evaluated yet", "
 def data: if (.otherCurrency // false) then ["other", "Cost in another currency isn’t counted", "app.showback.budgets.data.other-currency", "warning"] elif (.priceGap // false) then ["gap", "Some usage has no price", "app.showback.budgets.data.gap", "warning"] elif (.dataStale // false) then ["late", "Data is late", "app.showback.budgets.data.late", "warning"] else ["complete", "Complete", "app.showback.budgets.data.complete", "success"] end;
 def tag(k; t): { valueKey: k, kind: "tag", stringValue: t[1], stringValueKey: t[2], color: t[3] };
 def marks: if ((.crossed // []) | length) == 0 then "-" else ((.crossed // []) | map(tostring + " %") | join(", ")) end;
-def kindname: ({org: "{{ include "portal.tenancyText" (list . "Organization" "Platform") }}", tenant: "{{ include "portal.tenancyText" (list . "Tenant" "Organization") }}", blueprint: "Blueprint", tag: "Tag"}[.] // .);
-def brow($admin): [ cell("name"; .name) ] + (if $admin then [ cell("scope"; (((.scopeKind // "") | kindname) + ": " + (.scope // ""))) ] else [] end)
-  + [ { valueKey: "limit", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.limit // "0") | tonumber? // 0 | fix2) }, cell("currency"; (.currency // "")),
-      (if (.evaluated // false) then { valueKey: "spent", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.spent // "") | tonumber? // 0 | fix2) } else cell("spent"; "-") end),
-      cell("used"; (if (.evaluated // false) then ((.percentUsed // "0") + " %") else "-" end)), cell("crossed"; marks), tag("status"; stat), (if (.evaluated // false) then tag("data"; data) else cell("data"; "-") end) ];
+def kindinfo: ({org: ["{{ include "portal.tenancyText" (list . "Organization" "Platform") }}", "{{ include "portal.tenancyKey" (list . "app.showback.costs.org") }}"], tenant: ["{{ include "portal.tenancyText" (list . "Tenant" "Organization") }}", "{{ include "portal.tenancyKey" (list . "app.showback.common.tenant") }}"], blueprint: ["Blueprint", "app.showback.common.blueprint"], tag: ["Tag", "app.showback.costs.col.tag"]}[.] // null);
+def kindcell: (.scopeKind // "") as $k | ($k | kindinfo) as $i | if $i == null then cell("kind"; $k) else { valueKey: "kind", kind: "jsonSchemaType", type: "string", stringValue: $i[0], stringValueKey: $i[1] } end;
+def amount: { valueKey: "limit", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.limit // "0") | tonumber? // 0 | fix2) };
+def spentc: if (.evaluated // false) then { valueKey: "spent", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.spent // "") | tonumber? // 0 | fix2) } else cell("spent"; "-") end;
+def datac: if (.evaluated // false) then tag("data"; data) else cell("data"; "-") end;
+def usedc: cell("used"; (if (.evaluated // false) then ((.percentUsed // "0") + " %") else "-" end));
+def brow($admin): if $admin then [ cell("name"; .name), tag("status"; stat), kindcell, cell("scopeName"; (.scope // "")), usedc, spentc, amount, cell("currency"; (.currency // "")), cell("crossed"; marks), datac ]
+  else [ cell("name"; .name), tag("status"; stat), usedc, spentc, amount, cell("currency"; (.currency // "")), cell("crossed"; marks), datac ] end;
 {{- end }}
 
 {{/* Both RESTActions give the page the same normalized items, so the table is one definition. */}}
@@ -181,29 +184,32 @@ spec:
       - valueKey: name
         title: Budget
         titleKey: app.showback.budgets.col.budget
+      - valueKey: status
+        title: Status
+        titleKey: app.showback.common.state
       {{- if .admin }}
-      - valueKey: scope
+      - valueKey: kind
         title: Counts
         titleKey: app.showback.budgets.col.scope
+      - valueKey: scopeName
+        title: Name
+        titleKey: app.showback.budgets.form.name
       {{- end }}
+      - valueKey: used
+        title: Used
+        titleKey: app.showback.budgets.col.used
+      - valueKey: spent
+        title: Spent
+        titleKey: app.showback.budgets.col.spent
       - valueKey: limit
         title: Limit
         titleKey: app.showback.budgets.col.limit
       - valueKey: currency
         title: Currency
         titleKey: app.showback.common.currency
-      - valueKey: spent
-        title: Spent
-        titleKey: app.showback.budgets.col.spent
-      - valueKey: used
-        title: Used
-        titleKey: app.showback.budgets.col.used
       - valueKey: crossed
         title: Thresholds reached
         titleKey: app.showback.budgets.col.crossed
-      - valueKey: status
-        title: Status
-        titleKey: app.showback.common.state
       - valueKey: data
         title: Data
         titleKey: app.showback.budgets.col.data

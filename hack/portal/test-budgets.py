@@ -124,7 +124,12 @@ check([i["name"] for i in aout["items"]] == ["a-org", "m-cur", "z-tag"] and aout
 check(aout["items"][1]["otherCurrency"] is True and not aout["items"][0]["otherCurrency"] and not aout["items"][2]["otherCurrency"], "the admin filter reads status.otherCurrencies (planted: m-cur)")
 atbl = next(w for w in admin if w["kind"] == "Table")
 awd, _ = L.resolve(atbl, aout)
-check(len(awd["dataSource"]) == 3 and cell(awd["dataSource"][2], "scope")["stringValue"] == "Tag: team=blue", "the admin table has the scope column")
+check(len(awd["dataSource"]) == 3 and [(cell(r, "kind")["stringValue"], cell(r, "kind").get("stringValueKey"), cell(r, "scopeName")["stringValue"]) for r in awd["dataSource"]] == [("Organization", "app.showback.costs.org", "acme"), ("Tenant", "app.showback.common.tenant", "t1"), ("Tag", "app.showback.costs.col.tag", "team=blue")], "the admin table has two columns: the kind, a translated cell with the form's option keys, and the real name (key=value for a tag)")
+colkeys = lambda t: [c["valueKey"] for c in t["spec"]["widgetData"]["columns"]]
+check(colkeys(tbl) == ["name", "status", "used", "spent", "limit", "currency", "crossed", "data"], f"tenant table: Budget, Status first, then Used, Spent, Limit, Currency, Thresholds, Data ({colkeys(tbl)})")
+check(colkeys(atbl) == ["name", "status", "kind", "scopeName", "used", "spent", "limit", "currency", "crossed", "data"], f"admin table: Status right after Budget, then Counts, Name and the rest ({colkeys(atbl)})")
+check(all([c["valueKey"] for c in r] == colkeys(atbl) for r in awd["dataSource"]) and all([c["valueKey"] for c in r] == colkeys(tbl) for r in rows), "every row has one cell for each column, in the order of the columns (so the export matches)")
+check(next(c for c in atbl["spec"]["widgetData"]["columns"] if c["valueKey"] == "scopeName")["titleKey"] == "app.showback.budgets.form.name", "the Name column reuses the form's Name key")
 check(cell(awd["dataSource"][1], "data")["stringValue"] == "Cost in another currency isn’t counted" and cell(awd["dataSource"][0], "data")["stringValue"] == "-" and cell(awd["dataSource"][0], "spent")["stringValue"] == "-", "the admin table: another currency is named, a budget not evaluated shows dashes")
 form = next(w for w in admin if w["kind"] == "Form")
 spec = form["spec"]["widgetData"]["actions"]["rest"][0]["payloadToOverride"]
@@ -233,6 +238,8 @@ aft_org = next(d for d in budget_widgets(["--set", "tenancy.word=organization"])
 tb = next(w for w in w_org if w["kind"] == "Table" and w["metadata"]["name"] == "budgets-admin-table")
 rows_org = L.resolve(tb, json.loads(L.run("jq", "-c", aft_org["spec"]["filter"], inp=json.dumps(k8s)).stdout))[0]["dataSource"]
 check(all(not word.search(c.get("stringValue", "")) for r in rows_org for c in r), "the scope cells of the admin table do not say tenant with organization")
+kk = {(cell(r, "kind")["stringValue"], cell(r, "kind")["stringValueKey"]) for r in rows_org}
+check(kk == {("Platform", "app.showback.costs.org-organization"), ("Organization", "app.showback.common.tenant-organization"), ("Tag", "app.showback.costs.col.tag")}, f"with organization the kind cell follows the word and takes the -organization keys ({sorted(kk)})")
 
 print(f"== {len(fails)} failed")
 sys.exit(1 if fails else 0)
