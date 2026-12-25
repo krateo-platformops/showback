@@ -50,6 +50,11 @@ func WithCredit(src credit.Source) Option {
 	return func(h *handler) { h.credit = src }
 }
 
+// WithBudgets sets where GET /v1/budgets reads the budgets from. Without it that endpoint answers 503.
+func WithBudgets(src BudgetSource) Option {
+	return func(h *handler) { h.budgets = src }
+}
+
 // Backend is the part of the store the handlers use.
 type Backend interface {
 	Ping(ctx context.Context) error
@@ -85,13 +90,14 @@ type Backend interface {
 }
 
 type handler struct {
-	st     Backend
-	log    *slog.Logger
-	auth   *auth.Authenticator
-	fresh  checker.Config
-	now    func() time.Time
-	ready  func() error  // nil: always ready; set, a non-nil error keeps /readyz at 503 (the daemon is still waiting for ClickHouse)
-	credit credit.Source // nil: the credit state is not configured (GET /v1/credit answers 503)
+	st      Backend
+	log     *slog.Logger
+	auth    *auth.Authenticator
+	fresh   checker.Config
+	now     func() time.Time
+	ready   func() error  // nil: always ready; set, a non-nil error keeps /readyz at 503 (the daemon is still waiting for ClickHouse)
+	budgets BudgetSource  // nil: budgets are not configured (GET /v1/budgets answers 503)
+	credit  credit.Source // nil: the credit state is not configured (GET /v1/credit answers 503)
 }
 
 func (h *handler) readyz(w http.ResponseWriter, r *http.Request) {

@@ -63,6 +63,15 @@
 - **Before you upgrade:** nothing changes unless `compositionShowback.budgets.enabled` is set (default false). The chart then needs Kyverno
   for the policy, as for Charges. The CRD is installed with the other three (kept on uninstall). Notices and the pages follow in later changes.
 
+### Added (cost budgets: the Budgets pages and `GET /v1/budgets`, part 3 of 3)
+
+- **What.** `GET /v1/budgets?tenant=<t>` answers the budgets whose scope is that tenant (no token, a tenant is required, `{"items":[]}` when it has none, the
+  same for every tenant whether others have budgets or not). With `portal.composition.enabled` and `compositionShowback.budgets.enabled` the chart renders an admin
+  Budgets page (every budget with where it stands, and a form that creates one) and, in every tenant namespace, a read-only Budgets page for the tenant's own budgets,
+  through the generated RESTAction `showback-tenant-budgets` whose one path the guard policy pins to the tenant. Nav entries: `portal.composition.nav.budgets` and
+  `portal.composition.nav.budgetsAdmin`.
+- **Before you upgrade:** nothing changes unless both switches are on. The guard policy gains one allowed RESTAction name and path only with the budgets on.
+
 ### Added (cost budgets: notices, part 2 of 3)
 
 - **What.** A crossed threshold is written as one Kubernetes Event (a fixed name per budget, period, threshold and notice number: a repeat after a

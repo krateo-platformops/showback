@@ -2021,6 +2021,75 @@
      }
     }
    }
+  },
+  "/v1/budgets": {
+   "get": {
+    "summary": "The tenant's own budgets",
+    "description": "Access: The tenant is required (once) and no token is read: a tenant page's RESTAction is pinned to its tenant by the guard policy. Answers only the budgets whose scope is that tenant ({\"items\":[]} when it has none, the same whether other budgets exist or not); never a description, a tag or another tenant.",
+    "x-access": "tenant",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": true,
+      "description": "Required, once.",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "items": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "description": "name, limit, currency, period, periodStart, periodEnd, spent, percentUsed (decimal strings), thresholds, crossed [{threshold, at}], priceGap, dataStale, otherCurrency, evaluated, evaluatedAt."
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "502": {
+      "description": "The budgets cannot be read.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
   }
  },
  "components": {

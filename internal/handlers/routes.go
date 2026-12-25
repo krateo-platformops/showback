@@ -85,6 +85,8 @@ func (h *handler) routes() []route {
 		{"GET", "/v1/utilization", AccessTenantOrAdmin, h.utilization},
 		// The tenant's AI credit, from the credit state ConfigMap (see credit.go): per tenant only, no token, like the reads above.
 		{"GET", "/v1/credit", AccessTenant, h.creditRead},
+		// The tenant's own budgets (see budgets.go): per tenant only, no token, like the credit.
+		{"GET", "/v1/budgets", AccessTenant, h.budgetsRead},
 	}
 }
 

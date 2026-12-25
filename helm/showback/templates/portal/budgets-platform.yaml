@@ -1,0 +1,69 @@
+{{- if and (include "showback.costs.on" .) .Values.compositionShowback.budgets.enabled }}
+{{- include "showback.portal.gate" . }}
+{{- include "showback.costs.gate" . }}
+{{- /*
+The admin Budgets page (the list of every Budget with where it stands, and the form that creates one) and the RESTAction that reads it, in the
+showback namespace. Who may open it: the namespaced Role below, bound to portal.admin.groups, never a ClusterRole and never a tenant. The list is
+read from the Kubernetes API as the signed-in person, so it is what that person's RBAC allows (compositionShowback.admin.groups hold it); the form
+creates a Budget as that person too, and the chart's admin policy refuses anyone else.
+*/}}
+{{ include "showback.budgets.admin" . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "showback.fullname" . }}-budgets-page-reader
+  namespace: {{ .Values.tenantView.namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["flexes"]
+    verbs: ["list"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["flexes"]
+    resourceNames: ["page-budgets-admin"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["pageheaders"]
+    resourceNames: ["budgets-admin-header"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["tables"]
+    resourceNames: ["budgets-admin-table"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["results"]
+    resourceNames: ["budgets-admin-empty"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["paragraphs"]
+    resourceNames: ["budgets-admin-heading-add"]
+    verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["forms"]
+    resourceNames: ["budgets-add"]
+    verbs: ["get"]
+  - apiGroups: ["templates.krateo.io"]
+    resources: ["restactions"]
+    resourceNames: ["showback-budgets-platform"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "showback.fullname" . }}-budgets-page-reader
+  namespace: {{ .Values.tenantView.namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "showback.fullname" . }}-budgets-page-reader
+subjects:
+  {{- range .Values.portal.admin.groups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+  {{- end }}
+{{- end }}

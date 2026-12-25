@@ -55,6 +55,12 @@ spec:
     - name: utilizationPaths
       expression: >-
         {{ include "showback.costs.pathsCEL" "utilization" }}
+{{- if .Values.compositionShowback.budgets.enabled }}
+    # The tenant's own budgets: one path, pinned to the tenant of the namespace.
+    - name: budgetsPaths
+      expression: >-
+        {{ include "showback.costs.pathsCEL" "budgets" }}
+{{- end }}
 {{- end }}
     # The only destinations a RESTAction outside the showback namespace may send the requester's own token to (exportJwt).
     - name: jwtEndpoints
@@ -86,10 +92,14 @@ spec:
             && variables.stages.all(s, s.?path.orValue("") in variables.compositionPaths))
         || (object.metadata.name == "showback-tenant-utilization"
             && variables.stages.all(s, s.?path.orValue("") in variables.utilizationPaths))
+{{- if .Values.compositionShowback.budgets.enabled }}
+        || (object.metadata.name == "showback-tenant-budgets"
+            && variables.stages.all(s, s.?path.orValue("") in variables.budgetsPaths))
+{{- end }}
 {{- end }}
       message: >-
 {{- if include "showback.costs.on" . }}
-        In a tenant namespace only the RESTActions showback-tenant, showback-tenant-costs, showback-tenant-composition and showback-tenant-utilization may use the
+        In a tenant namespace only the RESTActions showback-tenant, showback-tenant-costs, showback-tenant-composition and showback-tenant-utilization{{ if .Values.compositionShowback.budgets.enabled }} (and showback-tenant-budgets){{ end }} may use the
         showback endpoint, each with its query pinned to the tenant of that namespace.
 {{- else }}
         In a tenant namespace only the RESTAction showback-tenant may use the showback

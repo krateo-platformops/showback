@@ -34,6 +34,8 @@ ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/showbac
 /v1/feeds?tenant=__TENANT__
 {{- else if eq . "credit" -}}
 /v1/credit?tenant=__TENANT__
+{{- else if eq . "budgets" -}}
+/v1/budgets?tenant=__TENANT__
 {{- else if eq . "items" -}}
 ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/composition-items?tenant=__TENANT__&composition_id=" + ((.composition // "") | tostring | @uri) + "&from=" + $r[0] + "&to=" + $r[1] }
 {{- else if eq . "resources" -}}
@@ -53,6 +55,7 @@ ${ {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} "/v1/utiliza
 {{- if eq . "costs" }}{{ $names = list "rows" "byComposition" "compositions" "feeds" "credit" }}
 {{- else if eq . "composition" }}{{ $names = list "items" "resources" "compositions" }}
 {{- else if eq . "utilization" }}{{ $names = list "utilization" "utilizationByComposition" "compositions" }}
+{{- else if eq . "budgets" }}{{ $names = list "budgets" }}
 {{- else }}{{ fail (printf "showback.costs.pathsCEL: unknown set %q" .) }}{{ end -}}
 [{{ range $i, $n := $names }}{{ if $i }}, {{ end }}'{{ include "showback.costs.path" $n }}'{{ end }}].map(p, p.replace('__TENANT__', variables.tenant))
 {{- end }}

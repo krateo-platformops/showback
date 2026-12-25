@@ -417,7 +417,8 @@ spec:
   month after that are not noticed.
 - **Who reads a budget.** Administrators write budgets and read them with `kubectl` or the API. A tenant has no right on the object, which
   lives in the platform namespace; the portal page of part 3 shows a tenant the budgets of its own tenant (scope tenant, its name) through
-  showback's own read, filtered to the caller's tenant.
+  showback's own read, filtered to the caller's tenant. A budget does not notify a tenant: the notices (Events and Alerts) are for the administrators, and the tenant's page only
+  shows where its budgets stand.
 - **Removing the chart or going back.** The `Budget` CRD is kept when the chart is uninstalled (as the other showback CRDs), so the
   budgets and their status stay in the cluster and come back with the chart. They are deleted only if the CRD itself is deleted (for
   example `kubectl delete crd budgets.showback.krateo.io`): to keep them, never delete the CRD, and export them first with
@@ -450,7 +451,19 @@ spec:
   platform and none is added here: where HyperDX sends a firing is the alerting stack's setting.
 - **A limit.** One Alert per threshold means up to five Alerts per budget. Above about 100 budgets (500 Alerts) the cost of the Alert side
   has not been measured: measure before going there.
-- **Not in this release.** The portal pages and mail. The status is the record.
+- **Pages (with `portal.composition.enabled` and `compositionShowback.budgets.enabled`).** Two pages, both read-only apart from one form:
+  - *Budgets* (admins, in the showback namespace, `portal.composition.nav.budgetsAdmin`): every Budget of the platform namespace (status first, then what it counts and its name in two columns, translated) with its limit, spend,
+    percent used, the thresholds reached and two tags (status: not evaluated, within, threshold reached, limit reached; data: complete, some usage without a price,
+    cost in another currency that is not counted, feed late; a budget not evaluated yet shows dashes for spent and data), read from the Kubernetes API as the signed-in person; and the form that creates a Budget, as that person (the CRD's own rules and the
+    admin-only policy refuse what is wrong, with their fixed texts; the form only keeps a limit with a point and 1 to 5 whole numbers in the thresholds from being typed, and never rewrites what was typed); the name of what is counted has a field for each choice (organization, tenant, blueprint) and the tag key and value show for a tag, each shown only for its choice and then required; amounts show two decimals. The page only creates: to change or delete a budget, use the Budget resource itself (for example with `kubectl`).
+  - *Budgets* (a tenant, in its own namespace, `portal.composition.nav.budgets`): the tenant's OWN budgets, read-only. Budgets are admin objects in the
+    platform namespace and a tenant has no right there, so the page reads `GET /v1/budgets?tenant=<t>`: the budgets whose scope is that tenant (a budget
+    of an organization, a blueprint or a tag is for the admins), with limit, currency, period, spent (a decimal string), percent used, thresholds, the
+    thresholds reached and when, `priceGap`, `dataStale`, `evaluated`; never the description, never a tag, never another tenant. A tenant with no budget
+    gets `{"items":[]}`, the same answer whether other budgets exist or not. Like `/v1/credit`, the read carries no token: the generated RESTAction
+    `showback-tenant-budgets` has ONE path, `/v1/budgets?tenant=<the tenant of the namespace label>`, which the guard policy admits for that tenant only
+    (another tenant's name, no tenant, two tenants and any other query are refused).
+- **Not in this release.** Mail. The status is the record.
 
 ### In-child telemetry is showback only (`source = 'otel'`)
 
