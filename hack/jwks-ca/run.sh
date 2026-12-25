@@ -59,7 +59,8 @@ step e2e-A-curl-without-ca-fails bash -c '! curl -sf --max-time 3 https://authn.
 # ---- B: authn 0.95.0 in kind, tls.issuerRef from a cert-manager CA issuer
 unset JWKS_E2E_HTTP_URL
 step kind-install bash -c 'curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 && sudo install /tmp/kind /usr/local/bin/kind && curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v1.36.0/bin/linux/amd64/kubectl && sudo install /tmp/kubectl /usr/local/bin/kubectl'
-step kind-create sudo kind create cluster --name e2e --wait 120s
+# node image: the digest the repository's other kind jobs use (the node image must be one the installed kind knows; v0.33.0 does)
+step kind-create sudo kind create cluster --name e2e --image mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 120s
 sudo kind get kubeconfig --name e2e > $W/kubeconfig; export KUBECONFIG=$W/kubeconfig
 step cert-manager bash -c 'kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml && kubectl -n cert-manager rollout status deploy/cert-manager-webhook --timeout=240s'
 step ca-issuer bash -c 'kubectl create ns krateo-system && cat <<Y | kubectl apply -f -
