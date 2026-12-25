@@ -61,7 +61,7 @@ func (s *Store) dropStaleRollupViews(ctx context.Context) error {
 			continue
 		}
 		// A rollup that still reads showback_records directly (before the lease-epoch fence, migration 023) is recreated too, to read showback_rated.
-		if m := viewRetention.FindStringSubmatch(q); m != nil && m[1] == strconv.Itoa(s.rawMonths) && strings.Contains(q, "showback_rated") {
+		if m := viewRetention.FindStringSubmatch(q); m != nil && m[1] == strconv.Itoa(s.rawMonths) && strings.Contains(q, "showback_rated") && leavesOutEveryReservedName(v, q) {
 			continue
 		}
 		if err := s.conn.Exec(ctx, fmt.Sprintf("DROP VIEW IF EXISTS %s.%s", s.db, v)); err != nil {
@@ -100,4 +100,19 @@ func (s *Store) applyRawTTL(ctx context.Context) error {
 		s.log.Info("raw retention applied", "table", t, "rawMonths", s.rawMonths)
 	}
 	return nil
+}
+
+// leavesOutEveryReservedName is true when the per-tag-set rollup names every reserved tag key in its filter (ddl/026), or when the view is
+// another one. A view created before a key joined the list is dropped and recreated, so that key stays out of the tag catalogue and the
+// tag-set rollup; the rollup table, and so every rolled-up day, is kept.
+func leavesOutEveryReservedName(view, query string) bool {
+	if view != "mv_showback_daily_by_tags" {
+		return true
+	}
+	for k := range ReservedTagNames {
+		if !strings.Contains(query, "'"+k+"'") {
+			return false
+		}
+	}
+	return true
 }
