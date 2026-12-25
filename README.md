@@ -565,6 +565,24 @@ closes it: the driver's connection lifetime, `ConnMaxLifetime`, one hour by defa
 
 Requires **ClickHouse ≥ 24.12** (refreshable materialized views). Migrations also replace the rating view's query in place with `ALTER TABLE ... MODIFY QUERY` on a view with a `TO` table, which needs no setting from ClickHouse 23.11 (up to 23.10 it required the experimental `allow_experimental_alter_materialized_view_structure`; showback sends none).
 
+## Response times (OpenTelemetry spans)
+
+Showback records one OpenTelemetry server span per HTTP call, so the response time of every route can be measured. Off by default: it starts
+only when an OTLP/HTTP endpoint is set (`otel.endpoint` in the chart, the key and shape authn's chart uses; the service reads
+`OTEL_EXPORTER_OTLP_ENDPOINT`, or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`). A base address is enough (`http://<collector>:4318`: the exporter
+appends `/v1/traces`).
+
+- **What a span holds, and nothing more:** the name `METHOD route`, `http.request.method`, `http.route`, `http.response.status_code`, and the
+  service name `showback`. The route is the registered PATTERN (`/v1/showback`), never the address with its parameters; a call that matches
+  no route is `unmatched`; an unknown method is `_OTHER`. No query string (it holds the tenant), no header, no tenant, composition id or
+  person. A 5xx response marks the span as an error.
+- **Every call is recorded**, whatever the caller's `traceparent` says (a caller that sends "not sampled" does not make its calls disappear from the response times: the spans exist to measure). The caller's trace id and span parent are kept, so a call can be followed from the caller.
+- **Not traced:** `/healthz`, `/readyz` and `/metrics`. A call refused while ClickHouse is still being waited for is traced like any other.
+- **A failure to start tracing is logged and never stops the service.** Spans are flushed on shutdown.
+- **Tests.** Against a stand-in collector the batch arrives at `/v1/traces` and contains the route pattern while a tenant's name, an invented
+  path and an invented method appear nowhere in the bytes sent (with a control that the capture sees the route); against a real
+  OpenTelemetry collector (`hack/telemetry/real-collector.sh`) the span arrives and the same holds for what the collector wrote.
+
 ## Retention
 
 Raw rows are kept for a configurable time, the daily rollups forever.
@@ -886,11 +904,17 @@ frontend-crds floor of the chart (the widgets used are all declared there).
   the daily rows added in the page, so a range that does not start on the 1st is exact). Organization, tenant and service are Selects whose options are
   the ones found in the data; a value is `@uri`-encoded and can never add a parameter. The read is the admin's own JWT (`exportJwt`), so nobody reads more
   than through `GET /v1/showback` before. Totals are per currency, never added across currencies.
+  **Group by tag** (one or several, at most 5) adds a Tag column: the value of the tag, or "Untagged" where the row has no value for **that** tag (not "has no tag
+  at all"); with several tags each cell reads `key=value`, a dash for no value. The "Untagged" cell of a single tag is a translated (`stringValueKey`), muted cell. The rows of a grouping add up to the same total as without it, so the export carries the Tag column
+  and the same sum. **Only this tag** keeps the rows that carry `key:value` for every choice (one value per tag). The two choices are Selects that write one
+  comma-joined parameter; the RESTAction splits it at the commas that are not escaped and sends `tagKey` and `tag` as repeated, encoded parameters, so a value
+  can never add another parameter. The choices come from `GET /v1/tags` over the same window and selection. The texts of the tab are in
+  `hack/portal/costs-texts.json` (key, English, Italian) for the frontend's translation files.
 - **Export of that view** (CSV, JSON or PDF) is the **Export control of the Table widget** that the chart does not replace: the frontend sends snowplow's
   `POST /export` for the table's own read with the page's selection (`extras`), so the file holds exactly the rows of the selection, read with the
   signed-in person's rights (an export never returns more than the same `/call`), and snowplow writes the audit event and the formula guard (text cells that
   start with `=`, `+`, `-`, `@`, tab or CR get a leading apostrophe). The tab's rows table is `exportable` (not switched off) and its cost and quantity cells
-  are numbers, so a negative cost is never taken for a formula. The table and the totals are written from the same whole ten-thousandths, so the cost
+  are decimal cells holding a plain number written as text (`-1.5000`, the type the widget definitions declare). An export version whose formula guard does not recognise plain numbers puts an apostrophe in front of a negative amount in the CSV (JSON is not affected); see https://github.com/krateo-platformops/snowplow/issues/2008. The table and the totals are written from the same whole ten-thousandths, so the cost
   column of the file adds up to the total the page shows, to the last digit. More than **2000 rows** are neither shown nor exported: a cut list would not
   add up to the total, so the page says "narrow the selection". The tenant page's tables carry the same control, so a tenant exports its own list and no
   more (the RESTAction of that page reads that one tenant). The page needs the portal frontend version that ships the Table export (1.8.232 or later).

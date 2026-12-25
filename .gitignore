@@ -3,3 +3,5 @@
 dist/
 .DS_Store
 /hack/.work/
+__pycache__/
+*.pyc

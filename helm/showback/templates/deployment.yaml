@@ -82,6 +82,15 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .Values.otel.endpoint }}
+            {{- /* HOST_IP first: Kubernetes expands $(HOST_IP) only from a variable declared before it (as in authn's chart). */}}
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ . | quote }}
+            {{- end }}
             - name: MIGRATE
               value: {{ .Values.migrate | quote }}
             - name: RAW_RETENTION_MONTHS

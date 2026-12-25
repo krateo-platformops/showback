@@ -2,11 +2,46 @@
 
 ## Unreleased
 
+### Added (response times: one OpenTelemetry server span per HTTP call)
+
+- **Why.** Response times are measured for the platform's services; showback recorded no timing of its calls.
+- **What.** With `otel.endpoint` set (default empty = off), one span per call with the route pattern, method and status code, service name `showback`;
+  never a tenant, a query string or a person. `/healthz` and `/readyz` are not traced. New dependencies: the OpenTelemetry SDK and OTLP/HTTP trace exporter.
+- **Fixed in the same change:** requests in flight are finished and spans are sent before the process ends (on a stop it waits for both, at most 10 seconds, below the 30 seconds Kubernetes gives a pod by default).
+- **Before you upgrade:** nothing changes unless `otel.endpoint` is set.
+
+### Changed (frontend floor 1.8.242)
+
+- **Before you upgrade:** the frontend and frontend-crds floor of the chart (`krateo.io/requires-frontend`, `requires-frontend-crd`) goes from 1.8.236 to **1.8.242**, the first frontend whose translation files carry the texts of the Costs tab (`app.showback.costs.*`, Italian and English, with the translated "Untagged" cell). Below it the tab still works and shows its English texts. The installer refuses a pin below the floor.
+
+### Fixed (the Costs tab: one number format, no empty Tag column)
+
+- The totals table at the top wrote its cost as text ("46.0859" with a dot in every language) while the table below it is a decimal column that the portal formats in the person's language ("20,0000" in Italian): the totals are now decimal cells too.
+- The **Tag column** and its cell are left out while nothing is grouped (it showed a dash in every row); with a grouping the column is there, with a cell in every row, so the export carries it.
+- On a narrow table (under 640 px) the **cost stays in view**: the period, the cost and its currency remain columns and the other columns move under the period (`stackBelow`), so the main figure is no longer off screen on a phone.
+- **Before you upgrade:** the frontend and frontend-crds floor of the chart (`krateo.io/requires-frontend`, `requires-frontend-crd`) goes from 1.8.231 to **1.8.236**, the first version that knows `stackBelow`; below it the API server drops the field and the phone view is as before.
+
+### Added (the pages follow `tenancy.word`: tenant or organization)
+
+- **Why.** On a main platform each customer is shown as an "Organization", but every showback page said "Tenant". The portal chart already has the value `tenancy.word` (`tenant`, the default, or `organization`); showback now reads the same value, with the same name and the same default.
+- **What.** With `tenancy.word: organization` every visible text that names the customer says organization: the Tenants tab, the select and the column "Tenant", "All tenants", the page subtitle, the charges table and the Add charge form, "By composition (pick a tenant)". Only texts change: labels, object names, API fields and query parameters keep their names. Each text has a second translation key with the ending `-organization` and the English text beside it, chosen together by the helper `portal.tenancyKey` / `portal.tenancyText` (`templates/portal/_tenancy-word.tpl`, the same file as in the portal chart). An unknown word fails the render.
+- **The Costs tab, a special case.** It has two filters: `org` (the fixed name the collector writes on every record of an installation) and `tenant` (the customer). With the word organization the customer filter, the column and the export heading say "Organization", and the `org` filter says "Platform" ("All platforms"). The API fields and query parameters do not change.
+- **The alert messages** `-unattributed` and `-feed-stale` follow the word too ("tenant" / "An organization's feed").
+- **Before you upgrade:** nothing; unset renders what it rendered before (`hack/portal/test-tenancy-word.py` checks that unset equals `tenancy.word: tenant`). Three `-organization` keys are not in the frontend catalogs yet and are in `hack/portal/tenancy-organization-texts.json` (English and Italian); until the frontend carries them the English text shows.
+
+### Added (group the Costs tab by tag)
+
+- **Group by tag** and **Only this tag** in the Costs tab of the admin page. One or several tags (at most 5): a Tag column, the value of the tag or
+  "Untagged" (no value for that tag), `key=value` for several. The cells add up to the page total with or without a grouping; the table's own Export carries the Tag column.
+- **Fixed in the same change:** the quantity and cost cells of the Costs tab wrote `decimalValue` as a JSON number, which the published widget definitions refuse (they declare a string). They are now a plain number written as text (`1234.5000`, a point, no grouping), as on the Tenants tab. The tests now validate every resolved row against the definitions.
+- **Before you upgrade:** nothing is required. A tab text without its translation shows its English text until the frontend takes `hack/portal/costs-texts.json` into its
+  translation files. The Costs RESTAction gains a `tags` stage (`GET /v1/tags`, the admin's own JWT); the Role of the page names the new widgets.
+
 ### Added (a Costs tab with a selection and an export, and an OpenAPI document of the whole API)
 
 - **Before you upgrade:** nothing is required. The chart's frontend floor (1.8.231) is unchanged; the export of the new tab is the Table widget's own Export control, which needs the portal frontend that ships it. Going back to the previous chart removes the tab and the route; nothing is stored.
 - **Costs tab (admin Showback page).** Organization, tenant and service Selects, rows per day or per month, and the period: the page's Month select or a range of days (which wins). Read with the admin's own JWT through the new RESTAction `showback-costs-platform`; the API is always asked at daily grain and a month is the daily rows added in the page, so any range is exact. The Role of the page names the new widgets and the RESTAction (read-only, namespaced). More than 2000 rows are not cut: the page asks to narrow the selection, so the table, its export and the totals always agree. Tests: `hack/portal/test-costs-view.py`.
-- **Export:** the rows table keeps the Table widget's Export control (CSV, JSON, PDF through snowplow's `POST /export`, with the selection, under the person's own rights and snowplow's formula guard); cost and quantity are numeric cells.
+- **Export:** the rows table keeps the Table widget's Export control (CSV, JSON, PDF through snowplow's `POST /export`, with the selection, under the person's own rights and snowplow's formula guard); cost and quantity are decimal cells holding a plain number as text; an export version whose formula guard does not recognise plain numbers puts an apostrophe in front of a negative amount in the CSV.
 - **`GET /openapi.json`**: the OpenAPI 3.1 description of every route (parameters, bodies, answers, and who may call it in `x-access`), embedded in the binary and served with no token (no data in it). The routes are one table; `routes_test.go` compares it with `internal/handlers/openapi.json` in both directions, refuses any registration outside the table, and carries planted controls. No route, rule or answer changed.
 
 ### Added (cost budgets: the `Budget` resource and its loop, part 1 of 3)
