@@ -417,7 +417,8 @@ spec:
   month after that are not noticed.
 - **Who reads a budget.** Administrators write budgets and read them with `kubectl` or the API. A tenant has no right on the object, which
   lives in the platform namespace; the portal page of part 3 shows a tenant the budgets of its own tenant (scope tenant, its name) through
-  showback's own read, filtered to the caller's tenant.
+  showback's own read, filtered to the caller's tenant. A budget does not notify a tenant: the notices (Events and Alerts) are for the administrators, and the tenant's page only
+  shows where its budgets stand.
 - **Removing the chart or going back.** The `Budget` CRD is kept when the chart is uninstalled (as the other showback CRDs), so the
   budgets and their status stay in the cluster and come back with the chart. They are deleted only if the CRD itself is deleted (for
   example `kubectl delete crd budgets.showback.krateo.io`): to keep them, never delete the CRD, and export them first with

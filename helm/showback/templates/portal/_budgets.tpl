@@ -101,7 +101,7 @@ spec:
     {{- if eq $nav.label "Budgets" }}
     titleKey: app.showback.budgets.nav
     {{- end }}
-    subtitle: Your budget and how far it is. A budget is a notice; nothing is blocked when it is reached.
+    subtitle: Your budget and how far it is. A budget only raises a notice for the administrators; nothing is stopped when it is reached.
     subtitleKey: app.showback.budgets.tenant.subtitle
   resourcesRefs:
     items: []
