@@ -71,7 +71,7 @@ check(not [d for d in gen_page_blocked if d["kind"] in ("Role", "RoleBinding")] 
 check(not [d for d in gen_ra if d["kind"] in ("Role", "RoleBinding")] and len(pol["spec"]["generate"]) == 1, "the RESTAction policy generates no Role and no RoleBinding, so it needs no access label")
 tw = [d for d in gen if d["apiVersion"].startswith(L.GROUP)]
 ras = {d["metadata"]["name"]: d for d in gen if d["kind"] == "RESTAction"}
-check(len(tw) == 30 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs", "showback-tenant-utilization"] and len(gen_ra) == 3, f"tenant page: 30 widgets, 3 RESTActions ({len(tw)}, {sorted(ras)})")
+check(len(tw) == 31 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs", "showback-tenant-utilization"] and len(gen_ra) == 3, f"tenant page: 31 widgets, 3 RESTActions ({len(tw)}, {sorted(ras)})")
 check(all(d["apiVersion"].startswith(L.GROUP) or d["kind"] in ("Role", "RoleBinding") for d in gen_page) and all(d["kind"] == "RESTAction" for d in gen_ra), "one policy carries the RESTActions, the other the widgets and the tenant's Role and RoleBinding")
 for d in admin + tw:
     errs = L.validate(d, schemas)
@@ -532,7 +532,7 @@ def waits(widgets, name, flt, base, extra):
 for what, widgets, secs, flt, base in (("tenant", tw, ("costs-util-section", "costs-util-comps-section"), UF, UT), ("admin", admin, ("sba-tab-utilization",), AUF, AU)):
     for sec in secs:
         check(waits(widgets, sec, flt, base, {"range": "custom"}), f"{what} {sec}: own dates without dates show the line 'pick the dates; until then the last day is shown'")
-        check(waits(widgets, sec, flt, base, {"range": "custom", "from": "1764547200"}), f"{what} {sec}: a lone from is still waiting for the other date")
+        check(not waits(widgets, sec, flt, base, {"range": "custom", "from": "1764547200"}), f"{what} {sec}: a lone from is not 'no dates': the API refuses it and the page shows why, no waiting line")
         check(not waits(widgets, sec, flt, base, {"range": "custom", **FS}), f"{what} {sec}: own dates with both dates: no line")
         check(not any(waits(widgets, sec, flt, base, {"range": r}) for r in ("1h", "1d", "7d", "30d", "")), f"{what} {sec}: a preset (or none): no line")
         check(not waits(widgets, sec, flt, base, {"range": "7d", **FS}), f"{what} {sec}: switching back to a preset with dates still in the address: no line")
