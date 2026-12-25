@@ -84,6 +84,151 @@ tests:
       - matchRegex: {path: 'spec.validations[2].expression', pattern: 'size\(\) <= 200'}
       - notExists: {path: 'spec.validations[2].messageExpression'}
 
+  - it: lets the controllers write the notice Event in the platform namespace only (a Role, create only)
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.policies.enabled: false}
+    template: templates/composition-rbac.yaml
+    asserts:
+      - isKind: {of: Role}
+        documentIndex: 2
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 2
+      - equal: {path: rules, value: [{apiGroups: [""], resources: [events], verbs: [create]}]}
+        documentIndex: 2
+      - isKind: {of: RoleBinding}
+        documentIndex: 3
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 3
+
+  - it: lets showback list and delete the Alerts in the platform namespace, only with the Alerts on (a Role, no other verb)
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.policies.enabled: false, compositionShowback.budgets.alerts.enabled: true}
+    capabilities:
+      apiVersions: [policies.kyverno.io/v1/GeneratingPolicy, observability.krateo.io/v1alpha1/Alert]
+    template: templates/composition-rbac.yaml
+    asserts:
+      - isKind: {of: Role}
+        documentIndex: 4
+      - equal: {path: metadata.namespace, value: krateo-system}
+        documentIndex: 4
+      - equal: {path: rules, value: [{apiGroups: [observability.krateo.io], resources: [alerts], verbs: [list, delete]}]}
+        documentIndex: 4
+      - isKind: {of: RoleBinding}
+        documentIndex: 5
+
+  - it: has no Alert Role while the Alerts are off
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.policies.enabled: false}
+    template: templates/composition-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 6}
+
+  - it: tells the controller to remove the Alerts of removed thresholds only with the Alerts on
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.policies.enabled: false, compositionShowback.budgets.alerts.enabled: true}
+    capabilities:
+      apiVersions: [policies.kyverno.io/v1/GeneratingPolicy, observability.krateo.io/v1alpha1/Alert]
+    template: templates/deployment.yaml
+    asserts:
+      - contains: {path: 'spec.template.spec.containers[0].env', content: {name: BUDGET_ALERTS_ENABLED, value: "true"}}
+
+  - it: does not, with the Alerts off
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.policies.enabled: false}
+    template: templates/deployment.yaml
+    asserts:
+      - notContains: {path: 'spec.template.spec.containers[0].env', content: {name: BUDGET_ALERTS_ENABLED, value: "true"}}
+
+  - it: renders no Event Role while budgets are off
+    set: {compositionShowback.enabled: true}
+    template: templates/composition-rbac.yaml
+    asserts:
+      - hasDocuments: {count: 4}
+
+  - it: generates no Alerts by default
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.policies.enabled: false}
+    template: templates/budgets-alerts-policy.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: renders the one-Alert-per-threshold policy and the right Kyverno needs to write Alerts
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.policies.enabled: false, compositionShowback.budgets.alerts.enabled: true, compositionShowback.budgets.alerts.severity: Medium}
+    capabilities:
+      apiVersions: [policies.kyverno.io/v1/GeneratingPolicy, observability.krateo.io/v1alpha1/Alert]
+    template: templates/budgets-alerts-policy.yaml
+    asserts:
+      - hasDocuments: {count: 3}
+      - isKind: {of: GeneratingPolicy}
+        documentIndex: 0
+      - equal: {path: metadata.name, value: showback-budget-alerts}
+        documentIndex: 0
+      - equal: {path: spec.evaluation.synchronize.enabled, value: true}
+        documentIndex: 0
+      - equal: {path: spec.evaluation.skipBackgroundRequests, value: false}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.matchConditions[0].expression', pattern: '== "krateo-system"'}
+        documentIndex: 0
+      # one Alert per threshold: the list is built from the thresholds, one element each
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: 'object\.spec\.thresholds\.map\(t,'}
+        documentIndex: 0
+      # an Alert is bound to its own Budget (UID) and its own threshold, and to nothing a person typed
+      - matchRegex: {path: 'spec.variables[0].expression', pattern: "involvedObject', 'uid'\\) = '\" \\+ string\\(object.metadata.uid\\)"}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.variables[0].expression', pattern: "annotations', 'showback.krateo.io/threshold'\\) = '\"$"}
+        documentIndex: 0
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: 'object\.spec\.(scope|description|limit)'}
+        documentIndex: 0
+      # the labels showback's pruner finds the Alerts by: the Budget's UID and the threshold
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"showback.krateo.io/budget-uid": dyn\(string\(object.metadata.uid\)\)'}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"labels": dyn\(\{[^}]*"showback.krateo.io/threshold": dyn\(string\(t\)\)'}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"interval": dyn\("5m"\)'}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"aggregation": dyn\("sum"\)'}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"ownerReferences": dyn\(\[\{'}
+        documentIndex: 0
+      - notMatchRegex: {path: 'spec.variables[1].expression', pattern: '"(displayName|description)": dyn\([^)]*object\.metadata\.name'}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"severity": dyn\("Medium"\)'}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.variables[1].expression', pattern: '"maintenancePolicy": dyn\("Ignore"\)'}
+        documentIndex: 0
+      - matchRegex: {path: 'spec.generate[0].expression', pattern: 'generator\.Apply\('}
+        documentIndex: 0
+      - isKind: {of: ClusterRole}
+        documentIndex: 1
+      - equal: {path: 'metadata.labels["rbac.kyverno.io/aggregate-to-background-controller"]', value: "true"}
+        documentIndex: 1
+      - equal: {path: rules, value: [{apiGroups: [observability.krateo.io], resources: [alerts], verbs: [get, list, watch, create, update, patch, delete]}, {apiGroups: [showback.krateo.io], resources: [budgets], verbs: [get, list, watch]}]}
+        documentIndex: 1
+      - equal: {path: 'metadata.labels["rbac.kyverno.io/aggregate-to-reports-controller"]', value: "true"}
+        documentIndex: 2
+
+  - it: grants Kyverno nothing for Alerts when the aggregate rights are off
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.policies.enabled: false, compositionShowback.budgets.alerts.enabled: true, rbac.aggregateToKyverno: false}
+    capabilities:
+      apiVersions: [policies.kyverno.io/v1/GeneratingPolicy, observability.krateo.io/v1alpha1/Alert]
+    template: templates/budgets-alerts-policy.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: GeneratingPolicy}
+
+  - it: fails the alerts render without Kyverno or without the Alert CRD
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.policies.enabled: false, compositionShowback.budgets.alerts.enabled: true}
+    template: templates/budgets-alerts-policy.yaml
+    asserts:
+      - failedTemplate: {errorPattern: needs Kyverno}
+  - it: fails the alerts render without the Alert CRD
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.policies.enabled: false, compositionShowback.budgets.alerts.enabled: true}
+    capabilities:
+      apiVersions: [policies.kyverno.io/v1/GeneratingPolicy]
+    template: templates/budgets-alerts-policy.yaml
+    asserts:
+      - failedTemplate: {errorPattern: needs the alert-provider CRDs}
+
+  - it: refuses a severity that is not one of the four
+    set: {compositionShowback.budgets.alerts.severity: Urgent}
+    template: templates/deployment.yaml
+    asserts:
+      - failedTemplate: {}
+
   - it: lets Kyverno's reports controller read budgets for the admin policy
     set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true}
     capabilities:

@@ -138,6 +138,10 @@ spec:
               value: {{ $.Release.Namespace | quote }}
             - name: BUDGET_INTERVAL
               value: {{ .interval | quote }}
+            {{- if .alerts.enabled }}
+            - name: BUDGET_ALERTS_ENABLED
+              value: "true"
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- end }}
