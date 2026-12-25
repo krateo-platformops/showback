@@ -10,7 +10,7 @@ import (
 )
 
 // Runs only when JWKS_E2E_URL (an https JWKS URL) and JWKS_E2E_CA (the PEM file of the CA that signs it) are set: the real call against a real
-// server (hack/jwks-ca-e2e.sh). JWKS_E2E_WRONG_CA is a PEM file of another CA, JWKS_E2E_HTTP_URL an http JWKS URL of a cluster-local Service host.
+// server (hack/jwks-ca/run.sh). JWKS_E2E_WRONG_CA is a PEM file of another CA, JWKS_E2E_HTTP_URL an http JWKS URL of a cluster-local Service host.
 func TestJWKSCAEndToEnd(t *testing.T) {
 	url, ca := os.Getenv("JWKS_E2E_URL"), os.Getenv("JWKS_E2E_CA")
 	if url == "" || ca == "" {

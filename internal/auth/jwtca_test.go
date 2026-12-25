@@ -333,6 +333,51 @@ func TestJWKSPlainHTTPUnchanged(t *testing.T) {
 	}
 }
 
+// With a CA set, a redirect from https to http is refused (and names the target); https to https with the same CA is followed.
+func TestJWKSCARedirects(t *testing.T) {
+	ca := newTestCA(t, "ca")
+	dir := t.TempDir()
+	writeCA(t, dir, 0, ca.pem)
+	good := newCAServer(t, ca.leaf(t))
+	plainHits := atomic.Int64{}
+	plain := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { plainHits.Add(1) }))
+	defer plain.Close()
+	toHTTP := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/jwks", http.StatusFound)
+	}))
+	toHTTP.TLS = &tls.Config{Certificates: []tls.Certificate{ca.leaf(t)}}
+	toHTTP.StartTLS()
+	defer toHTTP.Close()
+	toHTTPS := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, good.URL+"/jwks", http.StatusFound)
+	}))
+	toHTTPS.TLS = &tls.Config{Certificates: []tls.Certificate{ca.leaf(t)}}
+	toHTTPS.StartTLS()
+	defer toHTTPS.Close()
+
+	v, err := NewJWTVerifier(caConfig(toHTTP.URL, filepath.Join(dir, "ca.crt")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = v.fetchJWKS(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "not https") || !strings.Contains(err.Error(), plain.URL) {
+		t.Fatalf("a redirect from https to http must be refused, naming the target %s; got %v", plain.URL, err)
+	}
+	if plainHits.Load() != 0 {
+		t.Fatalf("the plain http server was called %d times", plainHits.Load())
+	}
+	v, err = NewJWTVerifier(caConfig(toHTTPS.URL, filepath.Join(dir, "ca.crt")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.fetchJWKS(context.Background()); err != nil {
+		t.Fatalf("a redirect from https to https signed by the same CA must be followed: %v", err)
+	}
+	if good.hits.Load() != 1 {
+		t.Fatalf("the target answered %d times, want 1", good.hits.Load())
+	}
+}
+
 // The pool is the system roots plus the file, and the lowest protocol version is TLS 1.2.
 func TestJWKSCAPoolAndMinVersion(t *testing.T) {
 	ca := newTestCA(t, "ca")

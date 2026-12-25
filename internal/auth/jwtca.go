@@ -120,5 +120,17 @@ func newJWKSClient(path string, timeout time.Duration, log *slog.Logger) (*http.
 			return conn, err
 		},
 	}
-	return &http.Client{Timeout: timeout, Transport: tr}, nil
+	return &http.Client{Timeout: timeout, Transport: tr, CheckRedirect: httpsOnlyRedirect}, nil
+}
+
+// httpsOnlyRedirect refuses every redirect that does not lead to an https URL, so a call that started on https with a CA configured
+// can never be sent on to plain http (the default client would follow it). A redirect to another https URL is followed as usual, up to ten.
+func httpsOnlyRedirect(req *http.Request, via []*http.Request) error {
+	if req.URL.Scheme != "https" {
+		return fmt.Errorf("jwt: the key endpoint redirected to %s, which is not https: refused", req.URL.Redacted())
+	}
+	if len(via) >= 10 {
+		return errors.New("jwt: stopped after 10 redirects")
+	}
+	return nil
 }

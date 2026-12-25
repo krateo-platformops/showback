@@ -11,16 +11,16 @@ FAILS=$((FAILS-1)); echo "(the line above is the planted failure: expected FAIL)
 
 cd $W && tar xzf showback.tgz && cd showback || exit 2
 step apt bash -c 'sudo apt-get update -qq && sudo apt-get install -y -qq docker.io python3 openssl git curl'
-# Go and the modules come uploaded (no go.dev, no proxy): /tmp/gomodcache.tgz
-step go-install bash -c 'sudo tar -C /usr/local -xzf /tmp/go1.26.10.linux-amd64.tar.gz && mkdir -p /tmp/mc && tar -xzf /tmp/gomodcache.tgz -C /tmp/mc'
-export PATH=/usr/local/go/bin:$PATH:$HOME/go/bin GOTOOLCHAIN=local GOMODCACHE=/tmp/mc GOPROXY=off GOFLAGS=-mod=mod GOSUMDB=off
+# Go and the modules come from go.dev and the module proxy (a region those addresses answer from: EU-WEST-PAR)
+step go-install bash -c 'curl -fsSL https://go.dev/dl/go1.26.12.linux-amd64.tar.gz | sudo tar -C /usr/local -xz'
+export PATH=/usr/local/go/bin:$PATH:$HOME/go/bin GOTOOLCHAIN=local GOPROXY=https://proxy.golang.org
 step go-version go version
 step go-build go build ./...
 step go-vet go vet ./...
 step go-test-auth go test -count=1 -run 'JWKS|JWT' -v ./internal/auth/
 step go-test-all go test -count=1 ./...
-step helm-install bash -c 'curl -fsSL https://get.helm.sh/helm-v3.17.0-linux-amd64.tar.gz | sudo tar -xz -C /usr/local/bin --strip-components=1 linux-amd64/helm'
-step helm-unittest-plugin helm plugin install https://github.com/helm-unittest/helm-unittest --version v0.8.2
+step helm-install bash -c 'curl -fsSL https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz | sudo tar -xz -C /usr/local/bin --strip-components=1 linux-amd64/helm'
+step helm-unittest-plugin helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.2.1
 cp helm/showback/Chart.yaml /tmp/Chart.bak; sed -i 's/CHART_VERSION/0.0.0-ci/g' helm/showback/Chart.yaml helm/showback/values.yaml
 step helm-unittest helm unittest helm/showback
 step helm-lint helm lint helm/showback -f helm/showback/ci/render-values.yaml
@@ -58,7 +58,7 @@ step e2e-A-curl-without-ca-fails bash -c '! curl -sf --max-time 3 https://authn.
 
 # ---- B: authn 0.95.0 in kind, tls.issuerRef from a cert-manager CA issuer
 unset JWKS_E2E_HTTP_URL
-step kind-install bash -c 'curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.31.0/kind-linux-amd64 && sudo install /tmp/kind /usr/local/bin/kind && curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v1.36.0/bin/linux/amd64/kubectl && sudo install /tmp/kubectl /usr/local/bin/kubectl'
+step kind-install bash -c 'curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 && sudo install /tmp/kind /usr/local/bin/kind && curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v1.36.0/bin/linux/amd64/kubectl && sudo install /tmp/kubectl /usr/local/bin/kubectl'
 step kind-create sudo kind create cluster --name e2e --wait 120s
 sudo kind get kubeconfig --name e2e > $W/kubeconfig; export KUBECONFIG=$W/kubeconfig
 step cert-manager bash -c 'kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml && kubectl -n cert-manager rollout status deploy/cert-manager-webhook --timeout=240s'
@@ -89,7 +89,7 @@ PF=$!; sleep 5
 export JWKS_E2E_CA=$W/authn-ca.crt JWKS_E2E_URL=https://authn.krateo-system.svc:8443/.well-known/jwks.json
 step e2e-B-authn-0.95.0 go test -count=1 -run TestJWKSCAEndToEnd -v ./internal/auth/
 # renewal while a verifier keeps fetching (same process, no restart): serials seen from outside must change, no fetch may fail
-step cmctl-install bash -c 'curl -fsSL https://github.com/cert-manager/cmctl/releases/latest/download/cmctl_linux_amd64.tar.gz | sudo tar -xz -C /usr/local/bin cmctl'
+step cmctl-install bash -c 'curl -fsSL https://github.com/cert-manager/cmctl/releases/download/v2.7.0/cmctl_linux_amd64.tar.gz | sudo tar -xz -C /usr/local/bin cmctl'
 POD0=$(kubectl -n krateo-system get pod -l app.kubernetes.io/name=authn -o jsonpath='{.items[0].metadata.uid}.{.items[0].status.containerStatuses[0].restartCount}')
 ( for i in $(seq 1 60); do echo | openssl s_client -connect authn.krateo-system.svc:8443 -servername authn.krateo-system.svc 2>/dev/null | openssl x509 -noout -serial; sleep 3; done > $R/serials.txt ) &
 SER=$!
