@@ -18,9 +18,7 @@ def data: if (.otherCurrency // false) then ["other", "Cost in another currency 
 def tag(k; t): { valueKey: k, kind: "tag", stringValue: t[1], stringValueKey: t[2], color: t[3] };
 def marks: if ((.crossed // []) | length) == 0 then "-" else ((.crossed // []) | map(tostring + " %") | join(", ")) end;
 def kindname: ({org: "{{ include "portal.tenancyText" (list . "Organization" "Platform") }}", tenant: "{{ include "portal.tenancyText" (list . "Tenant" "Organization") }}", blueprint: "Blueprint", tag: "Tag"}[.] // .);
-def alln: ({org: ["{{ include "portal.tenancyText" (list . "All organizations" "All platforms") }}", "{{ include "portal.tenancyKey" (list . "app.showback.budgets.scope.all-orgs") }}"], tenant: ["{{ include "portal.tenancyText" (list . "All tenants" "All organizations") }}", "{{ include "portal.tenancyKey" (list . "app.showback.budgets.scope.all-tenants") }}"], blueprint: ["All blueprints", "app.showback.budgets.scope.all-blueprints"]}[.] // null);
-def scopecell: (.scopeKind // "") as $k | (.scope // "") as $n | ($k | alln) as $a | if $n == "" and $a != null then { valueKey: "scope", kind: "jsonSchemaType", type: "string", stringValue: $a[0], stringValueKey: $a[1] } else cell("scope"; (($k | kindname) + ": " + $n)) end;
-def brow($admin): [ cell("name"; .name) ] + (if $admin then [ scopecell ] else [] end)
+def brow($admin): [ cell("name"; .name) ] + (if $admin then [ cell("scope"; (((.scopeKind // "") | kindname) + ": " + (.scope // ""))) ] else [] end)
   + [ { valueKey: "limit", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.limit // "0") | tonumber? // 0 | fix2) }, cell("currency"; (.currency // "")),
       (if (.evaluated // false) then { valueKey: "spent", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.spent // "") | tonumber? // 0 | fix2) } else cell("spent"; "-") end),
       cell("used"; (if (.evaluated // false) then ((.percentUsed // "0") + " %") else "-" end)), cell("crossed"; marks), tag("status"; stat), (if (.evaluated // false) then tag("data"; data) else cell("data"; "-") end) ];
@@ -348,7 +346,7 @@ spec:
 The form creates a Budget in the platform namespace as the signed-in person. The cluster's own rules refuse a wrong value with a fixed text (the
 Budget CRD) and anyone who is not an admin (the chart's admin policy); this form adds no check of its own. The thresholds are typed as numbers
 separated by commas ("50,80,100") and become the list. The name of what is counted has one field for each choice (an organization, a tenant, a blueprint), and the tag key and value
-only show for a tag; a field shows only when its choice is picked, and is then required, so the person is asked for it before anything is sent.
+only show for a tag (they need no help text); a field shows only when its choice is picked, and is then required, so the person is asked for it before anything is sent.
 */}}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
@@ -382,32 +380,28 @@ spec:
           type: string
           title: {{ include "portal.tenancyText" (list $root "Organization name" "Platform name") | quote }}
           titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.org-name") }}
-          description: Needed because of what is chosen under Counts
+          description: Which one this budget counts.
           descriptionKey: app.showback.budgets.form.help.scope-name
         tenantName:
           type: string
           title: {{ include "portal.tenancyText" (list $root "Tenant name" "Organization name") | quote }}
           titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.tenant-name") }}
-          description: Needed because of what is chosen under Counts
+          description: Which one this budget counts.
           descriptionKey: app.showback.budgets.form.help.scope-name
         blueprintName:
           type: string
           title: Blueprint name
           titleKey: app.showback.budgets.form.blueprint-name
-          description: Needed because of what is chosen under Counts
+          description: Which one this budget counts.
           descriptionKey: app.showback.budgets.form.help.scope-name
         tagKey:
           type: string
           title: Tag key
           titleKey: app.showback.budgets.form.tag-key
-          description: Only for Tag
-          descriptionKey: app.showback.budgets.form.help.tag
         tagValue:
           type: string
           title: Tag value
           titleKey: app.showback.budgets.form.tag-value
-          description: Only for Tag
-          descriptionKey: app.showback.budgets.form.help.tag
         limit:
           type: string
           title: Limit

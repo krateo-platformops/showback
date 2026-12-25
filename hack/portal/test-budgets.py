@@ -126,12 +126,6 @@ atbl = next(w for w in admin if w["kind"] == "Table")
 awd, _ = L.resolve(atbl, aout)
 check(len(awd["dataSource"]) == 3 and cell(awd["dataSource"][2], "scope")["stringValue"] == "Tag: team=blue", "the admin table has the scope column")
 check(cell(awd["dataSource"][1], "data")["stringValue"] == "Cost in another currency isn’t counted" and cell(awd["dataSource"][0], "data")["stringValue"] == "-" and cell(awd["dataSource"][0], "spent")["stringValue"] == "-", "the admin table: another currency is named, a budget not evaluated shows dashes")
-kall = {"budgets": {"items": [{"metadata": {"name": n}, "spec": {"scope": {"kind": k}, "limit": "9", "currency": "USD", "thresholds": [50]}} for n, k in (("a-org", "org"), ("b-ten", "tenant"), ("c-bp", "blueprint"))]
-        + [{"metadata": {"name": "d-named"}, "spec": {"scope": {"kind": "tenant", "name": "t1"}, "limit": "9", "currency": "USD", "thresholds": [50]}}]}}
-rall = L.resolve(atbl, json.loads(L.run("jq", "-c", aft, inp=json.dumps(kall)).stdout))[0]["dataSource"]
-sc = [(cell(r, "scope")["stringValue"], cell(r, "scope").get("stringValueKey")) for r in rall]
-check(sc == [("All organizations", "app.showback.budgets.scope.all-orgs"), ("All tenants", "app.showback.budgets.scope.all-tenants"), ("All blueprints", "app.showback.budgets.scope.all-blueprints"), ("Tenant: t1", None)],
-      f"a scope with an empty name reads All organizations / All tenants / All blueprints, never 'Organization: ' ({sc})")
 form = next(w for w in admin if w["kind"] == "Form")
 spec = form["spec"]["widgetData"]["actions"]["rest"][0]["payloadToOverride"]
 payload = L.jq(spec[1]["value"], {"json": {"scopeKind": "tag", "tagKey": "team", "tagValue": "blue", "limit": "250.00", "currency": "EUR", "thresholds": "50, 80,100", "description": ""}})
@@ -159,7 +153,7 @@ deps = {d["name"]: (d["dependsOn"]["name"], d["dependsOn"]["value"]["stringValue
 check(deps == {"orgName": ("scopeKind", "org"), "tenantName": ("scopeKind", "tenant"), "blueprintName": ("scopeKind", "blueprint"), "tagKey": ("scopeKind", "tag"), "tagValue": ("scopeKind", "tag")}, f"each name field shows only for its choice ({deps})")
 check({"orgName", "tenantName", "blueprintName", "tagKey", "tagValue"} <= set(sch["required"]) and "scopeName" not in sch["properties"], "the name and tag fields are required, so none sits under the optional settings; a hidden one is not asked for")
 check(list(sch["properties"])[:2] == ["name", "scopeKind"] and list(sch["properties"])[2:7] == ["orgName", "tenantName", "blueprintName", "tagKey", "tagValue"], "they sit right below Counts")
-check(sch["properties"]["tenantName"]["descriptionKey"] == "app.showback.budgets.form.help.scope-name" and sch["properties"]["tagKey"]["description"] == "Only for Tag", "help texts are set")
+check(sch["properties"]["tenantName"]["descriptionKey"] == "app.showback.budgets.form.help.scope-name" and "description" not in sch["properties"]["tagKey"] and "description" not in sch["properties"]["tagValue"], "the name fields have help, the tag fields (shown only for Tag) have none")
 check(payload_missing := L.jq(spec[1]["value"], {"json": {"scopeKind": "tenant", "tenantName": "", "limit": "1", "currency": "EUR", "thresholds": "100"}})["scope"] == {"kind": "tenant"}, "a tenant without a name is sent without one (so the cluster refuses it)")
 crds_text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "helm", "showback", "templates", "crds.yaml")).read()
 check("An org, tenant or blueprint scope needs a name and no tag fields." in " ".join(crds_text.split()) or "an org, tenant or blueprint scope needs a name and no tag fields." in " ".join(crds_text.split()), "the cluster's own sentence for a missing name is in the Budget CRD")
