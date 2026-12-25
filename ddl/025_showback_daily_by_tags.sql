@@ -4,7 +4,7 @@
 -- not have simply reads as '' (untagged). Several tags at once (environment=prod AND owner=x), and the untagged remainder of every key, come
 -- from this one table.
 --
--- The platform's own keys (composition_id, blueprint_version, class, basis, registry, storage_class, sandbox_run_id, charge, charge_type)
+-- The platform's own keys (composition_id, blueprint_version, class, basis, registry, storage_class, sandbox_run_id, charge, charge_type, krateo.io/request-defaults)
 -- are not tags of the owner and are left out of the map (the list is in ddl/026 and in store.ReservedTagNames; a test keeps them equal).
 -- Plain MergeTree, content replaced atomically by the refreshable view (ddl/026), as ddl/008.
 CREATE TABLE IF NOT EXISTS {{database}}.showback_daily_by_tags
