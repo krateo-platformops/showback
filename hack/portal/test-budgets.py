@@ -95,6 +95,8 @@ rows = wd["dataSource"]
 cell = lambda r, k: next(c for c in r if c["valueKey"] == k)
 check(len(rows) == 6 and all(isinstance(cell(r, "limit").get("decimalValue"), str) for r in rows) and all(isinstance(cell(r, "spent").get("decimalValue"), str) for i, r in enumerate(rows) if i != 3), "every number cell is a decimal STRING")
 check(all(re.fullmatch(r"\d+(\.\d+)?", cell(r, k)["decimalValue"]) for i, r in enumerate(rows) for k in ("limit", "spent") if not (k == "spent" and i == 3)), "and a valid decimal (no exponent, no sign)")
+check([(cell(r, "limit")["decimalValue"], cell(r, "spent").get("decimalValue")) for r in rows] == [("100.50", "120.25"), ("100.00", "85.00"), ("100.00", "10.00"), ("100.00", None), ("100.00", "5.00"), ("100.00", "100.40")], "amounts show two decimals, like the other cost tables, and are rounded (100.5 -> 100.50, 120.250000 -> 120.25)")
+check(not re.fullmatch(r"\d+\.\d{2}", "320.500000"), "PLANTED CONTROL: six decimals are not two")
 check("decimalValue" not in cell(rows[3], "spent") and cell(rows[3], "spent")["stringValue"] == "-", "a budget not evaluated yet shows a dash for spent, not 0")
 check([cell(r, "status")["stringValueKey"] for r in rows] == ["app.showback.budgets.status.limit-reached", "app.showback.budgets.status.reached", "app.showback.budgets.status.ok", "app.showback.budgets.status.pending", "app.showback.budgets.status.ok", "app.showback.budgets.status.limit-reached"], "the status tags: limit reached (also at exactly 100 %), threshold reached, within, not evaluated")
 check([cell(r, "data").get("stringValueKey") for r in rows] == ["app.showback.budgets.data.complete", "app.showback.budgets.data.gap", "app.showback.budgets.data.late", None, "app.showback.budgets.data.other-currency", "app.showback.budgets.data.complete"], "the data tags: complete, price gap, late, a dash while not evaluated, cost in another currency")
@@ -124,6 +126,12 @@ atbl = next(w for w in admin if w["kind"] == "Table")
 awd, _ = L.resolve(atbl, aout)
 check(len(awd["dataSource"]) == 3 and cell(awd["dataSource"][2], "scope")["stringValue"] == "Tag: team=blue", "the admin table has the scope column")
 check(cell(awd["dataSource"][1], "data")["stringValue"] == "Cost in another currency isn’t counted" and cell(awd["dataSource"][0], "data")["stringValue"] == "-" and cell(awd["dataSource"][0], "spent")["stringValue"] == "-", "the admin table: another currency is named, a budget not evaluated shows dashes")
+kall = {"budgets": {"items": [{"metadata": {"name": n}, "spec": {"scope": {"kind": k}, "limit": "9", "currency": "USD", "thresholds": [50]}} for n, k in (("a-org", "org"), ("b-ten", "tenant"), ("c-bp", "blueprint"))]
+        + [{"metadata": {"name": "d-named"}, "spec": {"scope": {"kind": "tenant", "name": "t1"}, "limit": "9", "currency": "USD", "thresholds": [50]}}]}}
+rall = L.resolve(atbl, json.loads(L.run("jq", "-c", aft, inp=json.dumps(kall)).stdout))[0]["dataSource"]
+sc = [(cell(r, "scope")["stringValue"], cell(r, "scope").get("stringValueKey")) for r in rall]
+check(sc == [("All organizations", "app.showback.budgets.scope.all-orgs"), ("All tenants", "app.showback.budgets.scope.all-tenants"), ("All blueprints", "app.showback.budgets.scope.all-blueprints"), ("Tenant: t1", None)],
+      f"a scope with an empty name reads All organizations / All tenants / All blueprints, never 'Organization: ' ({sc})")
 form = next(w for w in admin if w["kind"] == "Form")
 spec = form["spec"]["widgetData"]["actions"]["rest"][0]["payloadToOverride"]
 payload = L.jq(spec[1]["value"], {"json": {"scopeKind": "tag", "tagKey": "team", "tagValue": "blue", "limit": "250.00", "currency": "EUR", "thresholds": "50, 80,100", "description": ""}})
@@ -140,9 +148,21 @@ for typed, bad in (("12.5", [12.5]), ("-5", [-5]), ("abc", ["abc"])):
     got = L.jq(spec[1]["value"], {"json": {"scopeKind": "org", "limit": "1", "currency": "EUR", "thresholds": typed}})["thresholds"]
     check(got == bad and got not in ([125], [5], []), f"wrong thresholds {typed!r} are handed on unchanged, so the cluster refuses them with its own text ({got})")
 check(L.jq(spec[1]["value"], {"json": {"scopeKind": "org", "limit": "250,00", "currency": "EUR", "thresholds": "100"}})["limit"] == "250,00", "a limit typed with a comma is not reinterpreted")
-payload2 = L.jq(spec[1]["value"], {"json": {"scopeKind": "tenant", "scopeName": "acme", "limit": "1", "currency": "EUR", "thresholds": "100", "description": "note", "tagKey": "", "tagValue": ""}})
-payload3 = L.jq(spec[1]["value"], {"json": {"scopeKind": "org", "scopeName": "", "tagKey": "", "tagValue": "", "limit": "1", "currency": "EUR", "thresholds": "100", "description": ""}})
+payload2 = L.jq(spec[1]["value"], {"json": {"scopeKind": "tenant", "tenantName": "acme", "orgName": "x", "blueprintName": "y", "limit": "1", "currency": "EUR", "thresholds": "100", "description": "note", "tagKey": "", "tagValue": ""}})
+payload3 = L.jq(spec[1]["value"], {"json": {"scopeKind": "org", "orgName": "", "tagKey": "", "tagValue": "", "limit": "1", "currency": "EUR", "thresholds": "100", "description": ""}})
 check(payload3 == {"scope": {"kind": "org"}, "limit": "1", "currency": "EUR", "thresholds": [100]}, f"an empty optional field is left out completely, not sent as an empty string ({payload3})")
+for kind, field in (("org", "orgName"), ("tenant", "tenantName"), ("blueprint", "blueprintName")):
+    pk = L.jq(spec[1]["value"], {"json": {"scopeKind": kind, "orgName": "O", "tenantName": "T", "blueprintName": "B", "limit": "1", "currency": "EUR", "thresholds": "100"}})
+    check(pk["scope"] == {"kind": kind, "name": {"org": "O", "tenant": "T", "blueprint": "B"}[kind]}, f"the {kind} choice sends the name from its own field ({pk['scope']})")
+sch = form["spec"]["widgetData"]["schema"]
+deps = {d["name"]: (d["dependsOn"]["name"], d["dependsOn"]["value"]["stringValue"]) for d in form["spec"]["widgetData"]["displayingDependencies"]}
+check(deps == {"orgName": ("scopeKind", "org"), "tenantName": ("scopeKind", "tenant"), "blueprintName": ("scopeKind", "blueprint"), "tagKey": ("scopeKind", "tag"), "tagValue": ("scopeKind", "tag")}, f"each name field shows only for its choice ({deps})")
+check({"orgName", "tenantName", "blueprintName", "tagKey", "tagValue"} <= set(sch["required"]) and "scopeName" not in sch["properties"], "the name and tag fields are required, so none sits under the optional settings; a hidden one is not asked for")
+check(list(sch["properties"])[:2] == ["name", "scopeKind"] and list(sch["properties"])[2:7] == ["orgName", "tenantName", "blueprintName", "tagKey", "tagValue"], "they sit right below Counts")
+check(sch["properties"]["tenantName"]["descriptionKey"] == "app.showback.budgets.form.help.scope-name" and sch["properties"]["tagKey"]["description"] == "Only for Tag", "help texts are set")
+check(payload_missing := L.jq(spec[1]["value"], {"json": {"scopeKind": "tenant", "tenantName": "", "limit": "1", "currency": "EUR", "thresholds": "100"}})["scope"] == {"kind": "tenant"}, "a tenant without a name is sent without one (so the cluster refuses it)")
+crds_text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "helm", "showback", "templates", "crds.yaml")).read()
+check("An org, tenant or blueprint scope needs a name and no tag fields." in " ".join(crds_text.split()) or "an org, tenant or blueprint scope needs a name and no tag fields." in " ".join(crds_text.split()), "the cluster's own sentence for a missing name is in the Budget CRD")
 check(payload2["scope"] == {"kind": "tenant", "name": "acme"} and payload2["description"] == "note" and payload2["thresholds"] == [100], "a tenant scope has a name and no tag; a description is kept")
 check(L.jq(spec[0]["value"], {"json": {"name": "b1"}}) == {"name": "b1", "namespace": "krateo-system"}, "the Budget is created in the platform namespace")
 
@@ -186,6 +206,8 @@ VIS = {"title", "label", "text", "subtitle", "subTitle", "description", "placeho
 def visible(node, out):
     if isinstance(node, dict):
         for k, v in node.items():
+            if k == "displayingDependencies":
+                continue  # the values a rule compares with, not text
             if k in VIS and isinstance(v, str):
                 out.append(v)
             else:
@@ -210,7 +232,7 @@ said = lambda ws: [t for w in ws for t in visible(w["spec"].get("widgetData", {}
 check(said(w_default), "PLANTED CONTROL: with the default word the detector finds the texts that say tenant")
 check(not said(w_org), f"with organization no visible text of the Budgets pages says tenant {said(w_org)}")
 okeys = set(re.findall(r"app\.showback\.[a-z0-9.\-]+-organization", json.dumps(w_org)))
-check({"app.showback.budgets.form.help.scope-kind-organization", "app.showback.budgets.form.scope-name-organization", "app.showback.budgets.form.help.description-organization",
+check({"app.showback.budgets.form.help.scope-kind-organization", "app.showback.budgets.form.org-name-organization", "app.showback.budgets.form.tenant-name-organization", "app.showback.budgets.form.help.description-organization",
        "app.showback.costs.org-organization", "app.showback.common.tenant-organization"} <= okeys, f"the changed texts carry their -organization keys ({sorted(okeys)})")
 check(not re.search(r"-organization", json.dumps(w_default)), "the default render has no -organization key")
 aft_org = next(d for d in budget_widgets(["--set", "tenancy.word=organization"])[0] if d["kind"] == "RESTAction" and d["metadata"]["name"] == "showback-budgets-platform")

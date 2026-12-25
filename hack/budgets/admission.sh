@@ -63,6 +63,9 @@ try tenant-no-name refused "  scope: {kind: tenant}
   limit: \"100\"
   currency: EUR
   thresholds: [50]"
+# the sentence the cluster gives for a missing name (the portal form asks for it first, but the API is open to other clients)
+msg=$(printf 'apiVersion: showback.krateo.io/v1alpha1\nkind: Budget\nmetadata: {name: tenant-no-name-msg, namespace: krateo-system}\nspec:\n  scope: {kind: tenant}\n  limit: "100"\n  currency: EUR\n  thresholds: [50]\n' | kubectl apply -f - 2>&1)
+if printf '%s' "$msg" | grep -qF "an org, tenant or blueprint scope needs a name and no tag fields."; then echo "PASS tenant without a name: the cluster says 'A tag scope needs tagKey and tagValue and no name; an org, tenant or blueprint scope needs a name and no tag fields.'"; else echo "FAIL tenant without a name: unexpected sentence :: $msg"; fails=$((fails+1)); fi
 try tenant-with-tag refused "  scope: {kind: tenant, name: acme, tagKey: $SENT, tagValue: v}
   limit: \"100\"
   currency: EUR

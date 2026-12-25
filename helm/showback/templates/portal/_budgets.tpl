@@ -10,6 +10,7 @@ Call: include "showback.budgets.tenantObjects" (dict "ns" <namespace> "user" <us
 */}}
 
 {{- define "showback.budgets.defs" -}}
+def fix2: (. * 100 | round) as $c | (($c / 100 | floor) | tostring) + "." + (($c % 100) | tostring | if length < 2 then "0" + . else . end);
 def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
 def used: ((.percentUsed // "") | tostring | tonumber? // 0);
 def stat: if (.evaluated // false) | not then ["pending", "Not evaluated yet", "app.showback.budgets.status.pending", "gray"] elif used >= 100 then ["limit", "Limit reached", "app.showback.budgets.status.limit-reached", "error"] elif ((.crossed // []) | length) > 0 then ["reached", "Threshold reached", "app.showback.budgets.status.reached", "warning"] else ["ok", "Within the limit", "app.showback.budgets.status.ok", "success"] end;
@@ -17,9 +18,11 @@ def data: if (.otherCurrency // false) then ["other", "Cost in another currency 
 def tag(k; t): { valueKey: k, kind: "tag", stringValue: t[1], stringValueKey: t[2], color: t[3] };
 def marks: if ((.crossed // []) | length) == 0 then "-" else ((.crossed // []) | map(tostring + " %") | join(", ")) end;
 def kindname: ({org: "{{ include "portal.tenancyText" (list . "Organization" "Platform") }}", tenant: "{{ include "portal.tenancyText" (list . "Tenant" "Organization") }}", blueprint: "Blueprint", tag: "Tag"}[.] // .);
-def brow($admin): [ cell("name"; .name) ] + (if $admin then [ cell("scope"; (((.scopeKind // "") | kindname) + ": " + (.scope // ""))) ] else [] end)
-  + [ { valueKey: "limit", kind: "jsonSchemaType", type: "decimal", decimalValue: (.limit // "0") }, cell("currency"; (.currency // "")),
-      (if (.evaluated // false) then { valueKey: "spent", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.spent // "") | if . == "" then "0" else . end) } else cell("spent"; "-") end),
+def alln: ({org: ["{{ include "portal.tenancyText" (list . "All organizations" "All platforms") }}", "{{ include "portal.tenancyKey" (list . "app.showback.budgets.scope.all-orgs") }}"], tenant: ["{{ include "portal.tenancyText" (list . "All tenants" "All organizations") }}", "{{ include "portal.tenancyKey" (list . "app.showback.budgets.scope.all-tenants") }}"], blueprint: ["All blueprints", "app.showback.budgets.scope.all-blueprints"]}[.] // null);
+def scopecell: (.scopeKind // "") as $k | (.scope // "") as $n | ($k | alln) as $a | if $n == "" and $a != null then { valueKey: "scope", kind: "jsonSchemaType", type: "string", stringValue: $a[0], stringValueKey: $a[1] } else cell("scope"; (($k | kindname) + ": " + $n)) end;
+def brow($admin): [ cell("name"; .name) ] + (if $admin then [ scopecell ] else [] end)
+  + [ { valueKey: "limit", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.limit // "0") | tonumber? // 0 | fix2) }, cell("currency"; (.currency // "")),
+      (if (.evaluated // false) then { valueKey: "spent", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.spent // "") | tonumber? // 0 | fix2) } else cell("spent"; "-") end),
       cell("used"; (if (.evaluated // false) then ((.percentUsed // "0") + " %") else "-" end)), cell("crossed"; marks), tag("status"; stat), (if (.evaluated // false) then tag("data"; data) else cell("data"; "-") end) ];
 {{- end }}
 
@@ -344,7 +347,8 @@ spec:
 {{- /*
 The form creates a Budget in the platform namespace as the signed-in person. The cluster's own rules refuse a wrong value with a fixed text (the
 Budget CRD) and anyone who is not an admin (the chart's admin policy); this form adds no check of its own. The thresholds are typed as numbers
-separated by commas ("50,80,100") and become the list.
+separated by commas ("50,80,100") and become the list. The name of what is counted has one field for each choice (an organization, a tenant, a blueprint), and the tag key and value
+only show for a tag; a field shows only when its choice is picked, and is then required, so the person is asked for it before anything is sent.
 */}}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
@@ -358,7 +362,7 @@ spec:
   widgetData:
     schema:
       type: object
-      required: [name, scopeKind, limit, currency, thresholds]
+      required: [name, scopeKind, orgName, tenantName, blueprintName, tagKey, tagValue, limit, currency, thresholds]
       properties:
         name:
           type: string
@@ -374,23 +378,35 @@ spec:
           descriptionKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.help.scope-kind") }}
           enum: [org, tenant, blueprint, tag]
           default: tenant
-        scopeName:
+        orgName:
           type: string
-          title: {{ include "portal.tenancyText" (list $root "Name of the organization, tenant or blueprint" "Name of the platform, organization or blueprint") | quote }}
-          titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.scope-name") }}
-          description: Leave empty for a tag
+          title: {{ include "portal.tenancyText" (list $root "Organization name" "Platform name") | quote }}
+          titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.org-name") }}
+          description: Needed because of what is chosen under Counts
+          descriptionKey: app.showback.budgets.form.help.scope-name
+        tenantName:
+          type: string
+          title: {{ include "portal.tenancyText" (list $root "Tenant name" "Organization name") | quote }}
+          titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.tenant-name") }}
+          description: Needed because of what is chosen under Counts
+          descriptionKey: app.showback.budgets.form.help.scope-name
+        blueprintName:
+          type: string
+          title: Blueprint name
+          titleKey: app.showback.budgets.form.blueprint-name
+          description: Needed because of what is chosen under Counts
           descriptionKey: app.showback.budgets.form.help.scope-name
         tagKey:
           type: string
           title: Tag key
           titleKey: app.showback.budgets.form.tag-key
-          description: Only for a tag
+          description: Only for Tag
           descriptionKey: app.showback.budgets.form.help.tag
         tagValue:
           type: string
           title: Tag value
           titleKey: app.showback.budgets.form.tag-value
-          description: Only for a tag
+          description: Only for Tag
           descriptionKey: app.showback.budgets.form.help.tag
         limit:
           type: string
@@ -420,6 +436,12 @@ spec:
           titleKey: app.showback.common.description
           description: {{ include "portal.tenancyText" (list $root "A note for the admins; the tenant does not see it" "A note for the admins; the organization does not see it") | quote }}
           descriptionKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.help.description") }}
+    displayingDependencies:
+      - {name: orgName, dependsOn: {name: scopeKind, conditionType: value, value: {type: string, stringValue: org}}}
+      - {name: tenantName, dependsOn: {name: scopeKind, conditionType: value, value: {type: string, stringValue: tenant}}}
+      - {name: blueprintName, dependsOn: {name: scopeKind, conditionType: value, value: {type: string, stringValue: blueprint}}}
+      - {name: tagKey, dependsOn: {name: scopeKind, conditionType: value, value: {type: string, stringValue: tag}}}
+      - {name: tagValue, dependsOn: {name: scopeKind, conditionType: value, value: {type: string, stringValue: tag}}}
     optionLabels:
       - name: scopeKind
         options:
@@ -441,7 +463,7 @@ spec:
                 ${ { name: .json.name, namespace: {{ $root.Release.Namespace | quote }} } }
             - name: spec
               value: >-
-                ${ { scope: ({ kind: .json.scopeKind } + (if .json.scopeKind == "tag" then ({} + (if (.json.tagKey // "") != "" then { tagKey: .json.tagKey } else {} end) + (if (.json.tagValue // "") != "" then { tagValue: .json.tagValue } else {} end)) else (if (.json.scopeName // "") != "" then { name: .json.scopeName } else {} end) end)), limit: (.json.limit | tostring), currency: .json.currency, thresholds: ((.json.thresholds // "") | tostring | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(. != "") | (tonumber? // .))) } + (if (.json.description // "") != "" then { description: .json.description } else {} end) }
+                ${ { scope: ({ kind: .json.scopeKind } + (if .json.scopeKind == "tag" then ({} + (if (.json.tagKey // "") != "" then { tagKey: .json.tagKey } else {} end) + (if (.json.tagValue // "") != "" then { tagValue: .json.tagValue } else {} end)) else (({org: .json.orgName, tenant: .json.tenantName, blueprint: .json.blueprintName}[.json.scopeKind] // "") as $n | if $n != "" then { name: $n } else {} end) end)), limit: (.json.limit | tostring), currency: .json.currency, thresholds: ((.json.thresholds // "") | tostring | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(. != "") | (tonumber? // .))) } + (if (.json.description // "") != "" then { description: .json.description } else {} end) }
           headers:
             - "Content-Type: application/json"
   resourcesRefsTemplate:
