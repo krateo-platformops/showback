@@ -115,7 +115,9 @@ empty = next(w for w in tenant if w["kind"] == "Result")
 fe, ok_ = L.resolve(empty, {"items": [], "error": "x"})[0], L.resolve(empty, {"items": [], "error": None})[0]
 check(fe["subTitle"] == "" and fe["subTitleKey"] == "" and ok_["subTitleKey"] == "app.showback.budgets.empty.tenant", "PLANTED: a failed read is a title only, no second sentence; an empty list keeps its sentence")
 retry = next(w for w in tenant if w["kind"] == "Button")
-check(retry["spec"]["widgetData"]["labelKey"] == "app.showback.budgets.error.retry" and retry["spec"]["widgetData"]["actions"]["navigate"][0]["path"] == "/budgets", "the failed state has a Try again button that opens the same page again")
+rw = retry["spec"]["widgetData"]
+rr = retry["spec"]["resourcesRefs"]["items"][0]
+check(rw["labelKey"] == "app.common.action.retry" and rw["type"] == "default" and "navigate" not in rw["actions"] and rw["actions"]["rest"][0]["resourceRefId"] == rr["id"] and rr["verb"] == "GET" and rr["resource"] == "restactions" and rr["name"] == "showback-tenant-budgets", "the failed state has a Try again button that reads the page's own RESTAction again (a GET; opening the page again would show the answer kept for 30 seconds)")
 check(L.resolve(empty, {"items": [], "error": "x"})[0]["titleKey"] == "app.showback.budgets.error.title" and L.resolve(empty, {"items": [], "error": None})[0]["titleKey"] == "app.showback.budgets.empty.title", "a failed read is not 'no budget': its own heading key")
 # the admin filter, over the Kubernetes list
 aft = next(d for d in admin if d["kind"] == "RESTAction")["spec"]["filter"]
@@ -163,7 +165,7 @@ deps = {d["name"]: (d["dependsOn"]["name"], d["dependsOn"]["value"]["stringValue
 check(deps == {"orgName": ("scopeKind", "org"), "tenantName": ("scopeKind", "tenant"), "blueprintName": ("scopeKind", "blueprint"), "tagKey": ("scopeKind", "tag"), "tagValue": ("scopeKind", "tag")}, f"each name field shows only for its choice ({deps})")
 check({"budgetName", "orgName", "tenantName", "blueprintName", "tagKey", "tagValue"} <= set(sch["required"]) and "scopeName" not in sch["properties"], "the name and tag fields are required, so none sits under the optional settings; a hidden one is not asked for")
 check(list(sch["properties"])[:2] == ["budgetName", "scopeKind"] and list(sch["properties"])[2:7] == ["orgName", "tenantName", "blueprintName", "tagKey", "tagValue"] and "name" not in sch["properties"], "they sit right below Counts, and no field is called name (it would be drawn as a section of its own: the form is one section)")
-check(sch["properties"]["tenantName"]["descriptionKey"] == "app.showback.budgets.form.help.scope-name" and sch["properties"]["tagKey"]["descriptionKey"] == "app.showback.budgets.form.help.tag" and sch["properties"]["tagValue"]["descriptionKey"] == "app.showback.budgets.form.help.tag", "the name fields and the tag fields have help; the tag help says no list is offered")
+check(sch["properties"]["tenantName"]["descriptionKey"] == "app.showback.budgets.form.help.scope-name" and sch["properties"]["tagKey"]["descriptionKey"] == "app.showback.budgets.form.help.tag" and "descriptionKey" not in sch["properties"]["tagValue"] and "description" not in sch["properties"]["tagValue"], "the name fields and the tag key have help; the tag help (no list is offered) stands under the tag key only")
 check(payload_missing := L.jq(spec[1]["value"], {"json": {"scopeKind": "tenant", "tenantName": "", "limit": 1, "currency": "EUR", "thresholds": "100"}})["scope"] == {"kind": "tenant"}, "a tenant without a name is sent without one (so the cluster refuses it)")
 crds_text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "helm", "showback", "templates", "crds.yaml")).read()
 check("An org, tenant or blueprint scope needs a name and no tag fields." in " ".join(crds_text.split()) or "an org, tenant or blueprint scope needs a name and no tag fields." in " ".join(crds_text.split()), "the cluster's own sentence for a missing name is in the Budget CRD")
@@ -198,12 +200,18 @@ check(got == {"org": [{"label": "o1", "value": "o1"}], "tenant": [{"label": "t1"
 check(all(d["spec"]["api"][0].get("exportJwt") is True and d["spec"]["api"][0]["endpointRef"]["namespace"] == NS and d["spec"]["api"][0].get("verb") == "GET" for d in opts.values()), "each list reads as the signed-in person, a GET to the showback endpoint from the showback namespace (the guard's rule)")
 check(all(d["spec"]["api"][0]["path"] == "/v1/showback?granularity=monthly" for d in opts.values()), "PLANTED: none of the lists reads a tenant's data by a path of its own")
 fe_ = next(w for w in admin if w["kind"] == "Form" and w["metadata"]["name"] == "budgets-edit")
-bud = [{"name": "b1", "limit": "320.50", "thresholds": [50, 80], "description": "x"}, {"name": "b2", "limit": "9000", "thresholds": [100], "description": ""}]
+bud = [{"name": "b1", "currency": "EUR", "resourceVersion": "11", "limit": "320.50", "thresholds": [50, 80], "description": "x"}, {"name": "b2", "currency": "EUR", "resourceVersion": "22", "limit": "9000", "thresholds": [100], "description": ""}]
 iv = L.resolve(fe_, {"items": bud, "rowName": "b2"})[0]["initialValues"]
-check(iv == {"limit": 9000, "thresholds": "100", "description": ""} and L.resolve(fe_, {"items": bud, "rowName": "b1"})[0]["initialValues"] == {"limit": 320.5, "thresholds": "50,80", "description": "x"}, f"the change form starts as the budget of the row is now ({iv})")
-check(set(fe_["spec"]["widgetData"]["schema"]["properties"]) == {"limit", "thresholds", "description"} and fe_["spec"]["widgetData"]["submitDisabledWhenPristine"] is True and fe_["spec"]["keyExtras"] == ["rowName"], "the change form offers only the limit, the thresholds and the note (the rest is fixed), and Save stays off until something differs")
+check(iv == {"currency": "EUR", "resourceVersion": "22", "limit": 9000, "thresholds": "100", "description": ""} and L.resolve(fe_, {"items": bud, "rowName": "b1"})[0]["initialValues"] == {"currency": "EUR", "resourceVersion": "11", "limit": 320.5, "thresholds": "50,80", "description": "x"}, f"the change form starts as the budget of the row is now ({iv})")
+check(set(fe_["spec"]["widgetData"]["schema"]["properties"]) == {"currency", "limit", "thresholds", "description", "resourceVersion"} and fe_["spec"]["widgetData"]["submitDisabledWhenPristine"] is True and fe_["spec"]["keyExtras"] == ["rowName"], "the change form offers only the limit, the thresholds and the note (the rest is fixed), and Save stays off until something differs")
 pt = fe_["spec"]["widgetData"]["actions"]["rest"][0]
-ptv = L.jq(pt["payloadToOverride"][0]["value"], {"json": {"limit": 120, "thresholds": "60,90", "description": ""}})
+ptv = L.jq(pt["payloadToOverride"][1]["value"], {"json": {"limit": 120, "thresholds": "60,90", "description": ""}})
+ptm = L.jq(pt["payloadToOverride"][0]["value"], {"json": {"resourceVersion": "22"}})
+check(ptm == {"resourceVersion": "22"} and L.jq(pt["payloadToOverride"][0]["value"], {"json": {"resourceVersion": ""}}) == {} and [p["name"] for p in pt["payloadToOverride"]] == ["metadata", "spec"], f"the change carries the version the budget had when the panel opened, so the API server refuses a second change of the same version ({ptm})")
+cs = pt["errorMessageCases"]
+check(cs == [{"status": "409", "key": "app.showback.budgets.edit.changed-meanwhile", "fallback": "Someone else changed this budget in the meantime. Close this panel and open it again to see the current values."}], "a 409 is answered with its own sentence")
+check(L.resolve(fe_, {"items": bud, "rowName": "b2"})[0]["schema.properties.currency.enum"] == ["EUR"], "the currency is shown, with one value")
+check(fe_["spec"]["widgetData"]["buttonConfig"]["primary"]["labelKey"] == "app.showback.budgets.edit.save" and form["spec"]["widgetData"]["buttonConfig"]["primary"]["labelKey"] == "app.showback.budgets.create.button", "the buttons read Save when changing and Create budget when creating")
 check(ptv == {"limit": "120", "thresholds": [60, 90], "description": ""} and pt["headers"] == ["Content-Type: application/merge-patch+json"], f"the change is a merge patch of the spec ({ptv})")
 prefs = {r["id"]: r for r in L.resolve(fe_, {"items": bud, "rowName": "b2"})[1]}
 check(prefs["budget-to-patch"]["name"] == "b2" and prefs["budget-to-patch"]["namespace"] == "krateo-system" and prefs["budget-to-patch"]["verb"] == "PATCH", "the change goes to the budget of the row, in the platform namespace, as a PATCH")
