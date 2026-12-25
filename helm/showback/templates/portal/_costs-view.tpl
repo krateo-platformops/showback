@@ -134,14 +134,15 @@ spec:
 {{- $kc := "[month, from, to, tenant, org, blueprint, grain, tag, tagKey]" -}}
 {{- $colsPlain := list
   (dict "valueKey" "period" "title" "Period" "titleKey" "app.showback.costs.col.period")
-  (dict "valueKey" "organization" "stackBelow" 640 "title" (include "portal.tenancyText" (list $ "Organization" "Platform")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.costs.org")))
-  (dict "valueKey" "tenant" "stackBelow" 640 "title" (include "portal.tenancyText" (list $ "Tenant" "Organization")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.common.tenant")))
-  (dict "valueKey" "service" "stackBelow" 640 "title" "Service" "titleKey" "app.showback.costs.service")
-  (dict "valueKey" "metric" "stackBelow" 640 "title" "Metric" "titleKey" "app.showback.costs.col.metric")
-  (dict "valueKey" "quantity" "stackBelow" 640 "title" "Quantity" "titleKey" "app.showback.costs.col.quantity" "numberFormat" "grouped")
   (dict "valueKey" "cost" "title" "Cost" "titleKey" "app.showback.costs.col.cost" "numberFormat" "grouped")
-  (dict "valueKey" "currency" "title" "Currency" "titleKey" "app.showback.costs.col.currency") -}}
-{{- $colsAll := concat (slice $colsPlain 0 5) (list (dict "valueKey" "tag" "stackBelow" 640 "title" "Tag" "titleKey" "app.showback.costs.col.tag")) (slice $colsPlain 5) -}}
+  (dict "valueKey" "currency" "title" "Currency" "titleKey" "app.showback.costs.col.currency")
+  (dict "valueKey" "organization" "title" (include "portal.tenancyText" (list $ "Organization" "Platform")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.costs.org")))
+  (dict "valueKey" "tenant" "title" (include "portal.tenancyText" (list $ "Tenant" "Organization")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.common.tenant")))
+  (dict "valueKey" "service" "title" "Service" "titleKey" "app.showback.costs.service")
+  (dict "valueKey" "metric" "title" "Metric" "titleKey" "app.showback.costs.col.metric")
+  (dict "valueKey" "quantity" "title" "Quantity" "titleKey" "app.showback.costs.col.quantity" "numberFormat" "grouped") -}}
+{{- /* the cost and its currency come right after the period: on a phone the table scrolls sideways and the main figure must be in view without it */ -}}
+{{- $colsAll := concat (slice $colsPlain 0 7) (list (dict "valueKey" "tag" "title" "Tag" "titleKey" "app.showback.costs.col.tag")) (slice $colsPlain 7) -}}
 {{ include "showback.costs.viewRESTAction" . }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -379,31 +380,6 @@ spec:
       - valueKey: period
         title: Period
         titleKey: app.showback.costs.col.period
-      - valueKey: organization
-        stackBelow: 640
-        title: {{ include "portal.tenancyText" (list $ "Organization" "Platform") }}
-        titleKey: {{ include "portal.tenancyKey" (list $ "app.showback.costs.org") }}
-      - valueKey: tenant
-        stackBelow: 640
-        title: {{ include "portal.tenancyText" (list $ "Tenant" "Organization") }}
-        titleKey: {{ include "portal.tenancyKey" (list $ "app.showback.common.tenant") }}
-      - valueKey: service
-        stackBelow: 640
-        title: Service
-        titleKey: app.showback.costs.service
-      - valueKey: metric
-        stackBelow: 640
-        title: Metric
-        titleKey: app.showback.costs.col.metric
-      - valueKey: tag
-        stackBelow: 640
-        title: Tag
-        titleKey: app.showback.costs.col.tag
-      - valueKey: quantity
-        stackBelow: 640
-        title: Quantity
-        titleKey: app.showback.costs.col.quantity
-        numberFormat: grouped
       - valueKey: cost
         title: Cost
         titleKey: app.showback.costs.col.cost
@@ -411,11 +387,30 @@ spec:
       - valueKey: currency
         title: Currency
         titleKey: app.showback.costs.col.currency
+      - valueKey: organization
+        title: {{ include "portal.tenancyText" (list $ "Organization" "Platform") }}
+        titleKey: {{ include "portal.tenancyKey" (list $ "app.showback.costs.org") }}
+      - valueKey: tenant
+        title: {{ include "portal.tenancyText" (list $ "Tenant" "Organization") }}
+        titleKey: {{ include "portal.tenancyKey" (list $ "app.showback.common.tenant") }}
+      - valueKey: service
+        title: Service
+        titleKey: app.showback.costs.service
+      - valueKey: metric
+        title: Metric
+        titleKey: app.showback.costs.col.metric
+      - valueKey: tag
+        title: Tag
+        titleKey: app.showback.costs.col.tag
+      - valueKey: quantity
+        title: Quantity
+        titleKey: app.showback.costs.col.quantity
+        numberFormat: grouped
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} (.grouped // false) as $grouped | [ (.rows // [])[] | [ cell("period"; .period), cell("organization"; .organization), cell("tenant"; .tenant), cell("service"; .service), cell("metric"; .metric), (if $grouped then tcell(.) else empty end), num("quantity"; .q), num("cost"; .c), cell("currency"; .currency) ] ] }
+        ${ {{ $defs }} (.grouped // false) as $grouped | [ (.rows // [])[] | [ cell("period"; .period), num("cost"; .c), cell("currency"; .currency), cell("organization"; .organization), cell("tenant"; .tenant), cell("service"; .service), cell("metric"; .metric), (if $grouped then tcell(.) else empty end), num("quantity"; .q) ] ] }
     - forPath: columns
       expression: >-
         ${ if (.grouped // false) then {{ $colsAll | toJson }} else {{ $colsPlain | toJson }} end }
