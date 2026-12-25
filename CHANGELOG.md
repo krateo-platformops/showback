@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added (the Costs pages say when part of the period was not measured)
+
+- **What.** The tenant Costs page and the admin Costs tab show one line under the period filters when the compute feed did not measure part of the period ("Compute usage was not measured for 10 minutes of this period; the costs shown are too low by that amount."; over two hours it says hours and minutes), and a quieter line when the start of the period is before the first measurement. Nothing is shown when nothing is missing. It reads the coverage stage of `showback-tenant-costs` and `showback-costs-platform` (a stage of its own: a failed read never takes the cost page with it).
+- **A failed read is not "0 missing".** When the coverage read fails, or its own figures say they are inconsistent, the page says it could not be worked out right now; the error's text is never shown. Across tenants the API serves at most 31 days: a longer range with no tenant picked shows neither line nor failure.
+- **Before you upgrade:** nothing to switch on. Four new text keys (`app.showback.costs.not-measured`, `-long`, `-unknown`, `-failed`) are in `hack/portal/costs-texts.json`; three new Paragraph widgets on each page and in the tenant Role (reviewed in `hack/grants/tenant-grants.expected.yaml`: three names on paragraphs, nothing else).
+
 ### Added (coverage: how much of a period the compute feed measured)
 
 - **Why.** A window the collector never measured leaves no row and no zero, so the customer's day is simply cheaper and nothing said so (the stale limits do not see a gap that closed).

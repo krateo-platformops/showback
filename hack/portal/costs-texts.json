@@ -159,5 +159,36 @@
   "it": "Senza tag",
   "where": "Costs tab, rows table, Tag column: cell of a row that has no value for the tag grouped by (one tag chosen)",
   "params": []
+ },
+ "app.showback.costs.not-measured": {
+  "en": "Compute usage was not measured for {n} minutes of this period; the costs shown are too low by that amount.",
+  "it": "Per {n} minuti di questo periodo l’uso di calcolo non è stato misurato; i costi mostrati sono quindi troppo bassi.",
+  "where": "Tenant Costs page and admin Costs tab: one line under the period filters, shown only when part of the period was not measured (up to 120 minutes)",
+  "params": [
+   "n"
+  ]
+ },
+ "app.showback.costs.not-measured-long": {
+  "en": "Compute usage was not measured for {h} h {m} min of this period; the costs shown are too low by that amount.",
+  "it": "Per {h} h {m} min di questo periodo l’uso di calcolo non è stato misurato; i costi mostrati sono quindi troppo bassi.",
+  "where": "Same line when the unmeasured time is more than 120 minutes: hours and minutes",
+  "params": [
+   "h",
+   "m"
+  ]
+ },
+ "app.showback.costs.not-measured-unknown": {
+  "en": "Before {date} it is not known whether compute usage was measured.",
+  "it": "Prima del {date} non è noto se l’uso di calcolo sia stato misurato.",
+  "where": "Quieter line, shown only when the start of the period is before the first measurement; date is written as year-month-day",
+  "params": [
+   "date"
+  ]
+ },
+ "app.showback.costs.not-measured-failed": {
+  "en": "It could not be worked out right now whether compute usage was measured for this period.",
+  "it": "Al momento non è stato possibile stabilire se l’uso di calcolo sia stato misurato in questo periodo.",
+  "where": "Shown instead of the two lines above when the read of the measurement coverage failed or its figures are inconsistent; never shown as no gap",
+  "params": []
  }
 }

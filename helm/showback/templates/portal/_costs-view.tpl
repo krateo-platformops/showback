@@ -63,6 +63,7 @@ def tcell(r): if r.tagun then { valueKey: "tag", kind: "jsonSchemaType", type: "
 {{ include "showback.costs.viewDefs" . }}
 {{ include "showback.costs.viewPrelude" . }}
 | 2000 as $cap
+| (($t == "") and ((($w[1] + "T00:00:00Z") | fromdateiso8601) - (($w[0] + "T00:00:00Z") | fromdateiso8601) > 2678400)) as $covwide
 | ([ (.costs.items // [])[] | { period: (if $g == "monthly" then .period[0:7] else .period[0:10] end), organization: (.org // ""), tenant: (.tenant // ""), service: (.blueprint // ""), metric: (.metric // ""), currency: (.currency // ""), tag: tl($tk | length), tagun: tun($tk | length), q: ((.quantity // 0) | c4), c: ((.cost // 0) | c4) } ]
    | group_by([.period, .organization, .tenant, .service, .metric, .currency, .tag, .tagun])
    | map(.[0] + { q: (map(.q) | add), c: (map(.c) | add) })) as $rows
@@ -81,7 +82,8 @@ def tcell(r): if r.tagun then { valueKey: "tag", kind: "jsonSchemaType", type: "
     grouped: (($tk | length) > 0), tagLimit: $bad,
     count: $n, cap: $cap, tooMany: $many,
     rows: $shown, totals: $totals,
-    error: (.costsError // .overviewError // .tagsError) }
+    error: (.costsError // .overviewError // .tagsError),
+    {{ include "showback.costs.coverageFields" . }} }
 {{- end }}
 
 {{- define "showback.costs.viewRESTAction" -}}
@@ -177,7 +179,7 @@ spec:
     # a failed read: the notice instead of a table that would say "no rows" for data that was not read; too many rows: no table, no file
     - forPath: items
       expression: >-
-        ${ [ { resourceRefId: "filters" }, { resourceRefId: "note" } ]
+        ${ {{ include "showback.costs.coveragePlanDef" "sbc" | replace "\n" " " }} [ { resourceRefId: "filters" }, { resourceRefId: "note" } ] + (if .error == null then (covitems | map({ resourceRefId: .id })) else [] end)
            + (if .error != null then [ { resourceRefId: "errors" } ]
               elif .tagLimit then [ { resourceRefId: "taglimit" } ]
               elif .tooMany then [ { resourceRefId: "narrow" } ]
@@ -187,6 +189,9 @@ spec:
     items:
       - {id: filters, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sbc-filters, namespace: {{ $ns }}}
       - {id: note, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sbc-note, namespace: {{ $ns }}}
+      - {id: coverage, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sbc-coverage, namespace: {{ $ns }}}
+      - {id: coverage-unknown, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sbc-coverage-unknown, namespace: {{ $ns }}}
+      - {id: coverage-failed, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sbc-coverage-failed, namespace: {{ $ns }}}
       - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: sba-error-notice, namespace: {{ $ns }}}
       - {id: taglimit, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: sbc-taglimit, namespace: {{ $ns }}}
       - {id: tagnote, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sbc-tagnote, namespace: {{ $ns }}}
@@ -429,4 +434,6 @@ spec:
         ${ if (.grouped // false) then {{ $colsAll | toJson }} else {{ $colsPlain | toJson }} end }
   resourcesRefs:
     items: []
+---
+{{ include "showback.costs.coverageWidgets" (dict "ns" $ns "ke" $kc "api" "showback-costs-platform" "prefix" "sbc") }}
 {{- end }}

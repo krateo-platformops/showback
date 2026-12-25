@@ -42,7 +42,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["paragraphs"]
-    resourceNames: ["sba-heading-add-charge", "sba-heading-util-compositions", "sba-own-dates-wait", "sbc-note", "sbc-tagnote"]
+    resourceNames: ["sba-heading-add-charge", "sba-heading-util-compositions", "sba-own-dates-wait", "sbc-note", "sbc-tagnote", "sbc-coverage", "sbc-coverage-unknown", "sbc-coverage-failed"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["tables"]

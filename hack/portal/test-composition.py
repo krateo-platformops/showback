@@ -54,7 +54,7 @@ check(all(gates.values()), f"portal.composition.enabled is refused without porta
 
 # 2. widgets
 admin = [d for d in on if d["apiVersion"].startswith(L.GROUP) and d["metadata"]["namespace"] == NS and (d["metadata"]["name"].startswith(("sba-", "sbc-")) or d["metadata"]["name"] == "page-showback-admin")]
-check(len(admin) == 40, f"admin page: 40 widgets (the error notice included, the utilization tab and its date picker, the Costs tab with its own date picker, 14 of its own) ({len(admin)})")
+check(len(admin) == 43, f"admin page: 43 widgets (the error notice included, the utilization tab and its date picker, the Costs tab with its own date picker, 17 of its own: 3 are the coverage lines) ({len(admin)})")
 def carried(name):
     """The JSON document a generating policy carries, with its placeholders substituted as the policy does."""
     pol = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
@@ -71,7 +71,7 @@ check(not [d for d in gen_page_blocked if d["kind"] in ("Role", "RoleBinding")] 
 check(not [d for d in gen_ra if d["kind"] in ("Role", "RoleBinding")] and len(pol["spec"]["generate"]) == 1, "the RESTAction policy generates no Role and no RoleBinding, so it needs no access label")
 tw = [d for d in gen if d["apiVersion"].startswith(L.GROUP)]
 ras = {d["metadata"]["name"]: d for d in gen if d["kind"] == "RESTAction"}
-check(len(tw) == 31 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs", "showback-tenant-utilization"] and len(gen_ra) == 3, f"tenant page: 31 widgets, 3 RESTActions ({len(tw)}, {sorted(ras)})")
+check(len(tw) == 34 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs", "showback-tenant-utilization"] and len(gen_ra) == 3, f"tenant page: 34 widgets (3 are the coverage lines), 3 RESTActions ({len(tw)}, {sorted(ras)})")
 check(all(d["apiVersion"].startswith(L.GROUP) or d["kind"] in ("Role", "RoleBinding") for d in gen_page) and all(d["kind"] == "RESTAction" for d in gen_ra), "one policy carries the RESTActions, the other the widgets and the tenant's Role and RoleBinding")
 for d in admin + tw:
     errs = L.validate(d, schemas)
@@ -240,6 +240,19 @@ wd, refs = resolve(tw, "page-costs", out)
 check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "tiles", "heading", "compositions", "util"] and [x["id"] for x in refs] == [i["resourceRefId"] for i in wd["items"]], "list view: header, filters, tiles, compositions, utilization")
 wd, refs = resolve(tw, "page-costs", nodata)
 check([i["resourceRefId"] for i in wd["items"]] == ["header", "filters", "empty", "util"], "no data: header, filters, the empty result, and utilization (which has its own data)")
+# the coverage line of the tenant page: one line under the filters, only when something is missing; a failed read is never "0 missing"
+tp = lambda data: [i["resourceRefId"] for i in resolve(tw, "page-costs", data)[0]["items"]]
+cov0 = jqf(cf, {**STAGES, "coverage": {"missingSeconds": 0, "inconsistent": False, "tenants": []}})
+check(cov0["coverage"] == {"missingSeconds": 0, "unknownBefore": ""} and cov0["coverageError"] is None and tp(cov0) == ["header", "filters", "tiles", "heading", "compositions", "util"], "coverage: nothing missing, nothing said")
+cov1 = jqf(cf, {**STAGES, "coverage": {"missingSeconds": 600, "unknownBefore": "2026-12-03T00:00:00Z", "inconsistent": False, "tenants": []}})
+check(tp(cov1) == ["header", "filters", "coverage", "coverage-unknown", "tiles", "heading", "compositions", "util"], f"coverage: both lines, right under the filters ({tp(cov1)})")
+c1w, c2w = resolve(tw, "costs-coverage", cov1)[0], resolve(tw, "costs-coverage-unknown", cov1)[0]
+check(c1w["textKey"] == "app.showback.costs.not-measured" and c1w["textParams"] == {"n": 10} and "10 minutes" in c1w["text"] and c2w["textParams"] == {"date": "2026-12-03"} and c2w["textKey"] == "app.showback.costs.not-measured-unknown", f"coverage: the minutes and the date are parameters of their keys ({c1w['text']} / {c2w['text']})")
+lw = resolve(tw, "costs-coverage", jqf(cf, {**STAGES, "coverage": {"missingSeconds": 9000}}))[0]
+check(lw["textKey"] == "app.showback.costs.not-measured-long" and lw["textParams"] == {"h": 2, "m": 30}, "coverage: over two hours it says hours and minutes")
+covf = jqf(cf, {**STAGES, "coverageError": {"status": 500, "message": "internal detail"}, "coverage": {"missingSeconds": 0}})
+check(covf["coverageError"] == "failed" and "internal detail" not in json.dumps(covf) and covf["error"] is None and covf["lines"] and tp(covf) == ["header", "filters", "coverage-failed", "tiles", "heading", "compositions", "util"], "coverage: a failed read says so (never '0 minutes', never the error's text) and the cost page stays")
+check(jqf(cf, {**STAGES, "coverage": {"missingSeconds": 0, "inconsistent": True}})["coverageError"] == "failed", "coverage: inconsistent figures are a failed read")
 wd, refs = resolve(tw, "page-costs", {**out, "composition": "c1"})
 check([i["resourceRefId"] for i in wd["items"]] == ["detail-header", "filters", "back", "items-heading", "items", "resources-heading", "resources", "util-comps"], "detail view: header, back, items, resources, the composition's utilization")
 check(all(x["name"] in {d["metadata"]["name"] for d in tw} for x in refs), "every ref the root resolves is a rendered widget")

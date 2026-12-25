@@ -106,6 +106,9 @@ showback-tenant-costs-page:
     - apiGroups:
       - widgets.templates.krateo.io
       resourceNames:
+      - costs-coverage
+      - costs-coverage-failed
+      - costs-coverage-unknown
       - costs-heading-compositions
       - costs-heading-items
       - costs-heading-resources
