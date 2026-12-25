@@ -111,13 +111,13 @@ def cells(table):
 
 
 tab = {n: by(widgets, n) for n in ("sbc-rows", "sbc-totals", "sbc-tab", "sbc-org", "sbc-tenant", "sbc-service", "sbc-tagkey", "sbc-tagonly")}
-COLS = ("period", "organization", "tenant", "service", "metric", "tag", "quantity", "cost", "currency")
+COLS = ("period", "cost", "currency", "organization", "tenant", "service", "metric", "tag", "quantity")   # the cost and its currency come right after the period: on a phone it is in view
 for grain in ("daily", "monthly"):
     out = filt({"month": "2026-12", "grain": grain, "costs": {"items": ITEMS}, "overview": OVER})
     rows_w, _ = L.resolve(tab["sbc-rows"], out)
     tot_w, _ = L.resolve(tab["sbc-totals"], out)
     check([c["valueKey"] for c in rows_w["columns"]] == [k for k in COLS if k != "tag"] and all(len(r) == len(COLS) - 1 for r in rows_w["dataSource"]), f"{grain}: the columns of the table, in order, without the Tag column when nothing is grouped (a cell for each column)")
-    check({c["valueKey"] for c in rows_w["columns"] if "stackBelow" not in c} == {"period", "cost", "currency"} and all(isinstance(c["stackBelow"], int) for c in rows_w["columns"] if "stackBelow" in c), f"{grain}: on a narrow table only the period, the cost and its currency stay as columns, the rest goes under the period (stackBelow)")
+    check(not any("stackBelow" in c for c in rows_w["columns"]) and [c["valueKey"] for c in rows_w["columns"]][:3] == ["period", "cost", "currency"] and [[c["valueKey"] for c in r] for r in rows_w["dataSource"]] == [[c["valueKey"] for c in rows_w["columns"]]] * len(rows_w["dataSource"]), f"{grain}: the cost and its currency are the 2nd and 3rd column, no column moves away, and every row writes its cells in the column order (so the export has the same order)")
     src = rows_w["dataSource"]
     check(len(src) == (6 if grain == "daily" else 4), f"{grain}: one table row per selected row ({len(src)})")
     check(all(c["type"] == "decimal" and isinstance(c["decimalValue"], str) and re.fullmatch(r"-?[0-9]+\.[0-9]{4}", c["decimalValue"]) for r in src for c in r if c["valueKey"] in ("quantity", "cost")), f"{grain}: quantity and cost are decimal cells holding a plain number as text (\"-1.5000\": the type the definitions declare)")
