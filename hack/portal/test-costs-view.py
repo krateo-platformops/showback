@@ -73,6 +73,17 @@ p = path({"month": "2026-12", "dayFrom": "2026-12-05T00:00:00Z", "dayTo": "2026-
 check(p.endswith("from=2026-12-05&to=2026-12-06"), "one day picked twice is one day")
 for bad_range in ({"dayFrom": "x", "dayTo": "y"}, {"dayFrom": "2026-12-09T00:00:00Z", "dayTo": "2026-12-01T23:59:59Z"}, {"dayFrom": "2026-12-09T00:00:00Z"}):
     check(path({"month": "2026-12", **bad_range}).endswith("from=2026-12-01&to=2027-01-01"), f"a bad range falls back to the month: {bad_range}")
+# the coverage stage (GET /v1/coverage): the same window as the cost read, as RFC 3339 midnights; a tenant picked is named and encoded
+from urllib.parse import parse_qs as _pq, urlsplit as _us
+cov = next(st for st in ra["spec"]["api"] if st["name"] == "coverage")
+cpath = lambda extras: L.run("jq", "-r", cov["path"].strip()[2:-1], inp=json.dumps(extras)).stdout.strip()
+check(cov["verb"] == "GET" and cov.get("continueOnError") is True and cov.get("errorKey") == "coverageError" and cov.get("exportJwt") is True, "the coverage stage is a GET that cannot fail the page, has its own error key and forwards the admin's JWT")
+check(cpath({"month": "2026-12"}) == "/v1/coverage?from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z", f"coverage: the month window ({cpath({'month': '2026-12'})})")
+check(cpath({"month": "2026-12", "dayFrom": "2026-12-03T00:00:00+01:00", "dayTo": "2026-12-05T23:59:59+01:00"}) == "/v1/coverage?from=2026-12-03T00:00:00Z&to=2026-12-06T00:00:00Z", "coverage: the picked days, end exclusive, the same as the cost read")
+check(cpath({"month": "2026-12", "tenant": "acme"}).endswith("&tenant=acme") and cpath({"month": "2026-12", "tenant": "*"}) == cpath({"month": "2026-12"}), "coverage: a tenant picked is named, the cleared Select reads every tenant")
+hq = _pq(_us(cpath({"month": "2026-12", "tenant": "a&tenant=b c"})).query)
+check(hq["tenant"] == ["a&tenant=b c"] and set(hq) == {"from", "to", "tenant"}, "coverage: a hostile tenant stays one encoded value")
+check(cpath({"month": "2026-12", "from": "2026-12-03T00:00:00Z", "to": "2026-12-05T23:59:59Z"}) == cpath({"month": "2026-12"}), "coverage: the Utilization tab's from/to left in the address change nothing")
 # the two admin tabs never read what the other wrote: the Utilization tab leaves range=custom and from/to in SECONDS in the address, the Costs tab
 # leaves dayFrom/dayTo; each ignores the other's
 left = {"month": "2026-12", "range": "custom", "from": "1764547200", "to": "1765843199"}
@@ -93,7 +104,7 @@ check(p.endswith("&org=a%20b%26tenant%3Dother&tenant=t%2F1&blueprint=web%20app")
       f"a value is encoded and can never add a parameter ({p})")
 p = path({"month": "2026-12", "org": "*", "tenant": "*", "blueprint": "*"})
 check("org=" not in p and "tenant=" not in p and "blueprint=" not in p, "\"*\" and empty mean all: no filter is sent")
-check(ra["spec"]["api"][2]["path"] == "/v1/showback?granularity=monthly", "the option lists come from the all-time monthly overview")
+check(next(st for st in ra["spec"]["api"] if st["name"] == "overview")["path"] == "/v1/showback?granularity=monthly", "the option lists come from the all-time monthly overview")
 
 # ---- 3, 4, 5. the numbers, the CSV, the notices
 FILT = ra["spec"]["filter"]
@@ -190,7 +201,7 @@ for extras in ({"tagKey": "a,b,c,d,e,f"}, {"tag": "a:1,b:1,c:1,d:1,e:1,f:1"}):
 check(len(q({"month": "2026-12", "tagKey": "a,b,c,d,e"})["tagKey"]) == 5, "5 tags are the most and are sent")
 tp = urlsplit(L.run("jq", "-r", ra["spec"]["api"][1]["path"].strip()[2:-1], inp=json.dumps({"month": "2026-12", "org": "a&b", "tagKey": "env"})).stdout.strip())
 check(tp.path == "/v1/tags" and parse_qs(tp.query) == {"from": ["2026-12-01"], "to": ["2027-01-01"], "org": ["a&b"]}, "the tag choices are read from /v1/tags for the same window and selection (and no tag parameter)")
-check(all(s.get("exportJwt") is True for s in ra["spec"]["api"]) and [s["name"] for s in ra["spec"]["api"]] == ["costs", "tags", "overview"], "the tag read is the admin's own JWT too")
+check(all(s.get("exportJwt") is True for s in ra["spec"]["api"]) and [s["name"] for s in ra["spec"]["api"]] == ["costs", "tags", "coverage", "overview"], "the tag read is the admin's own JWT too")
 for n in ("sbc-tagkey", "sbc-tagonly"):
     w = tab[n]["spec"]["widgetData"]
     check(w.get("mode") == "multiple" and "defaultValue" not in w and w["queryParam"] == {"sbc-tagkey": "tagKey", "sbc-tagonly": "tag"}[n], f"{n}: several values, URL-bound, no default")
