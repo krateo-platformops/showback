@@ -43,15 +43,15 @@ const (
 
 // coverageIn is what the arithmetic needs for one tenant.
 type coverageIn struct {
-	From, To   time.Time // the period asked for (From already no earlier than the oldest day kept)
-	Now        time.Time
-	FirstSeen  time.Time // feed_state.first_seen_at of (compute, tenant); the zero time when the tenant has no feed state
-	LastWindow time.Time // feed_state.last_window_end; used only when Retired
-	Retired    bool
-	Counts     []store.CoverageCount // the tenant's distinct windows per length
+	From, To  time.Time // the period asked for (From already no earlier than the oldest day kept)
+	Now       time.Time
+	FirstSeen time.Time // feed_state.first_seen_at of (compute, tenant): the time of the FIRST HEARTBEAT, which may come after the first window; the zero time when there is no feed state
+	Retired   bool
+	Counts    []store.CoverageCount // the tenant's distinct windows per length, with the first start and last end of each
 }
 
-// tenantCoverage is the answer for one tenant.
+// tenantCoverage is the answer for one tenant. Inconsistent is set (and the figures are zero) when the tenant's rows cannot be reconciled with
+// its feed state: it is reported, never clipped, and never takes the other tenants' answers away.
 type tenantCoverage struct {
 	Tenant         string          `json:"tenant"`
 	WindowSeconds  int64           `json:"windowSeconds"`
@@ -59,6 +59,7 @@ type tenantCoverage struct {
 	Measured       int64           `json:"measured"`
 	MissingSeconds int64           `json:"missingSeconds"`
 	Lengths        []coverageCount `json:"lengths,omitempty"`
+	Inconsistent   bool            `json:"inconsistent,omitempty"`
 }
 
 type coverageCount struct {
@@ -82,35 +83,63 @@ func slots(s, e, step int64) int64 {
 }
 
 // coverageOf is the arithmetic. It returns an error when more was measured than was expected.
+//
+// The slots are counted on the grid of the SMALLEST window length present (a longer window is a whole number of them; counted on the longer
+// length, a window that starts off that grid would make the expected seconds smaller than the measured ones). The tenant's start is the
+// earlier of its first heartbeat (rounded down to a window) and its first measured window: the first heartbeat may come after the first
+// window. A retired tenant's end is the end of its newest measured window (the feed state's last_window_end is never written), so a gap right
+// before the removal is not seen.
 func coverageOf(in coverageIn) (tenantCoverage, error) {
 	out := tenantCoverage{WindowSeconds: defaultCoverageWindow}
-	// The current length is the one that covers most measured seconds (a change of length leaves the newer one in the majority only once it
-	// has been running longer; either way every length is counted in seconds below).
-	var measuredSeconds, best int64
+	var measuredSeconds int64
+	var first, last time.Time
+	ws := int64(0)
 	for _, c := range in.Counts {
 		measuredSeconds += c.Seconds * c.Windows
 		out.Lengths = append(out.Lengths, coverageCount{WindowSeconds: c.Seconds, Windows: c.Windows})
-		if cover := c.Seconds * c.Windows; cover >= best && c.Seconds > 0 {
-			best, out.WindowSeconds = cover, c.Seconds
+		if c.Seconds > 0 && (ws == 0 || c.Seconds < ws) {
+			ws = c.Seconds
+		}
+		if first.IsZero() || c.FirstStart.Before(first) {
+			first = c.FirstStart
+		}
+		if c.LastEnd.After(last) {
+			last = c.LastEnd
 		}
 	}
 	if len(out.Lengths) < 2 {
-		out.Lengths = nil // one length is the windowSeconds above
+		out.Lengths = nil // one length is the windowSeconds
 	}
-	ws := out.WindowSeconds
+	if ws == 0 {
+		ws = defaultCoverageWindow
+	}
+	out.WindowSeconds = ws
 	start, end := in.From.Unix(), in.To.Unix()
 	if g := in.Now.Add(-coverageGrace).Unix(); g < end {
 		end = g
 	}
 	if in.Retired {
-		if lw := in.LastWindow.Unix(); lw < end {
-			end = lw
+		if last.IsZero() {
+			end = start
+		} else if l := last.Unix(); l < end {
+			end = l
 		}
 	}
-	if in.FirstSeen.IsZero() || in.FirstSeen.Unix() <= 0 {
-		end = start // a tenant with no feed state has no first window: nothing is expected (any row found is the inconsistency below)
-	} else if fs := in.FirstSeen.Unix() / ws * ws; fs > start {
-		start = fs
+	if len(in.Counts) > 1 && !last.IsZero() && last.Unix() > end {
+		end = last.Unix() // a longer window that starts before the end may finish after it: its seconds were measured
+	}
+	// The tenant's own beginning: the earlier of the first heartbeat and the first window. Neither (no feed state, no row): nothing is expected.
+	begin, have := int64(0), false
+	if !in.FirstSeen.IsZero() && in.FirstSeen.Unix() > 0 {
+		begin, have = in.FirstSeen.Unix()/ws*ws, true
+	}
+	if !first.IsZero() && (!have || first.Unix() < begin) {
+		begin, have = first.Unix(), true
+	}
+	if !have {
+		end = start
+	} else if begin > start {
+		start = begin
 	}
 	n := slots(start, end, ws)
 	out.Expected = n
@@ -234,22 +263,26 @@ func (h *handler) coverage(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(list)
 
 	items := make([]tenantCoverage, 0, len(list))
-	var totalMissing, totalExpected, totalMeasured int64
+	var totalMissing, inconsistent int64
 	for _, t := range list {
 		fs := byTenant[t]
-		c, err := coverageOf(coverageIn{From: from, To: to, Now: now, FirstSeen: fs.FirstSeenAt, LastWindow: fs.LastWindowEnd, Retired: fs.Retired, Counts: counts[t]})
+		c, err := coverageOf(coverageIn{From: from, To: to, Now: now, FirstSeen: fs.FirstSeenAt, Retired: fs.Retired, Counts: counts[t]})
 		if err != nil {
 			h.log.Error("coverage is inconsistent", slog.String("tenant", t), slog.Any("err", err))
-			writeErr(w, http.StatusInternalServerError, errors.New("coverage is inconsistent: more usage was measured than the feed state expects"))
-			return
+			if tenant != "" {
+				writeErr(w, http.StatusInternalServerError, errors.New("coverage is inconsistent: more usage was measured than the feed state expects"))
+				return
+			}
+			// Across tenants one tenant that cannot be reconciled does not take the answer away from the others.
+			items = append(items, tenantCoverage{Tenant: t, Inconsistent: true})
+			inconsistent++
+			continue
 		}
 		c.Tenant = t
 		items = append(items, c)
 		totalMissing += c.MissingSeconds
-		totalExpected += c.Expected
-		totalMeasured += c.Measured
 	}
-	out := map[string]any{"missingSeconds": totalMissing, "tenants": items}
+	out := map[string]any{"missingSeconds": totalMissing, "inconsistent": inconsistent, "tenants": items}
 	if unknownBefore != "" {
 		out["unknownBefore"] = unknownBefore
 	}

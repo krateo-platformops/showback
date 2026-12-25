@@ -65,6 +65,16 @@ func TestCoverageWindows_CountsDistinctWindows(t *testing.T) {
 	if want := "acme:300=9 globex:300=1 wide:300=3 wide:600=2"; covLine(got) != want {
 		t.Errorf("all tenants: %s, want %s", covLine(got), want)
 	}
+	// Where each tenant's windows begin and end, from the rows themselves (the feed state's first_seen_at is the first heartbeat and its
+	// last_window_end is never written).
+	for _, c := range got {
+		switch {
+		case c.Tenant == "acme" && (!c.FirstStart.Equal(at(0)) || !c.LastEnd.Equal(at(11).Add(5*time.Minute))):
+			t.Errorf("acme first start %v last end %v, want %v and %v", c.FirstStart, c.LastEnd, at(0), at(11).Add(5*time.Minute))
+		case c.Tenant == "wide" && c.Seconds == 600 && (!c.FirstStart.Equal(at(3)) || !c.LastEnd.Equal(at(5).Add(10*time.Minute))):
+			t.Errorf("wide (600 s) first start %v last end %v, want %v and %v", c.FirstStart, c.LastEnd, at(3), at(5).Add(10*time.Minute))
+		}
+	}
 	one, err := st.CoverageWindows(ctx, "acme", from, to)
 	if err != nil || covLine(one) != "acme:300=9" {
 		t.Errorf("one tenant: %s %v, want acme:300=9", covLine(one), err)

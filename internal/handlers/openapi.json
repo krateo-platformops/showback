@@ -1965,7 +1965,7 @@
   "/v1/coverage": {
    "get": {
     "summary": "How much of a period the compute feed measured",
-    "description": "Counts, for the COMPUTE feed only (fixed windows; the external ledger is event based and the llm feed is per call), the windows of a period that were measured (distinct window starts of compute.cpu: a window made of two pieces is one, a re-posted row is not counted twice) against the window slots expected: from the latest of from, the tenant's first window and the oldest day the raw retention keeps, to the earliest of to and now minus 15 minutes (a retired tenant: the end of its last window). missingSeconds = expected minus measured. Nothing is estimated and no cost changes. A tenant whose window length changed is counted per length, in seconds (lengths). Before the oldest day kept nothing is counted and unknownBefore names that day. A measured count above the expected one is a 500, never clipped. Not a feed state: it says nothing of the time after now minus 15 minutes. Access: A request that names exactly one tenant (tenant given once) needs no token: the guard policy pins a tenant page's RESTAction to its tenant and the network policy restricts who can connect. A request that names no tenant reads every tenant and needs the signed-in person's JWT (Authorization: Bearer) with a group in auth.adminGroups; a ServiceAccount token, a token with an act claim and a token whose principal is not the required one are refused with 403.",
+    "description": "Counts, for the COMPUTE feed only (fixed windows; the external ledger is event based and the llm feed is per call), the windows of a period that were measured (distinct window starts of compute.cpu: a window made of two pieces is one, a re-posted row is not counted twice) against the window slots expected: from the latest of from, the tenant's first window and the oldest day the raw retention keeps, to the earliest of to and now minus 15 minutes (a retired tenant: the end of its last window). missingSeconds = expected minus measured. The tenant starts at the earlier of its first heartbeat (rounded down to a window) and its first measured window, and a retired tenant ends at the end of its newest measured window (so a gap right before its removal is not seen). Nothing is estimated and no cost changes. A tenant whose window length changed is counted per length, in seconds, on the grid of the smallest length (lengths). Before the oldest day kept nothing is counted and unknownBefore names that day. A measured count above the expected one is never clipped: with a tenant named it is a 500, across tenants that tenant is marked inconsistent (no figures), the others keep theirs and the top level counts them. Not a feed state: it says nothing of the time after now minus 15 minutes. Access: A request that names exactly one tenant (tenant given once) needs no token: the guard policy pins a tenant page's RESTAction to its tenant and the network policy restricts who can connect. A request that names no tenant reads every tenant and needs the signed-in person's JWT (Authorization: Bearer) with a group in auth.adminGroups; a ServiceAccount token, a token with an act claim and a token whose principal is not the required one are refused with 403.",
     "x-access": "tenant-or-admin-token",
     "parameters": [
      {
@@ -2008,7 +2008,11 @@
          "properties": {
           "missingSeconds": {
            "type": "integer",
-           "description": "The sum over the tenants."
+           "description": "The sum over the tenants that are not inconsistent."
+          },
+          "inconsistent": {
+           "type": "integer",
+           "description": "How many tenants could not be reconciled (rows against feed state): each carries inconsistent: true and no figures. Always 0 with a tenant named (that is a 500)."
           },
           "unknownBefore": {
            "type": "string",
@@ -2065,6 +2069,10 @@
                 }
                }
               }
+             },
+             "inconsistent": {
+              "type": "boolean",
+              "description": "Present (true) when this tenant's rows cannot be reconciled with its feed state; its figures are then zero and not to be shown."
              }
             }
            }
@@ -2105,7 +2113,7 @@
       }
      },
      "500": {
-      "description": "The store failed, or more was measured than the feed state expects (the rows and the feed state disagree: reported, never clipped).",
+      "description": "The store failed, or (with a tenant named) more was measured than expected: the rows and the feed state disagree, reported, never clipped.",
       "content": {
        "application/json": {
         "schema": {

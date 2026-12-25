@@ -17,8 +17,14 @@ var (
 	cvTo   = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 )
 
-func cnt(secs, n int64) []store.CoverageCount {
-	return []store.CoverageCount{{Tenant: "acme", Seconds: secs, Windows: n}}
+// mk is the counts of one tenant at one length: n windows, the first starting at first, the last ending at last.
+func mk(secs, n int64, first, last time.Time) store.CoverageCount {
+	return store.CoverageCount{Tenant: "acme", Seconds: secs, Windows: n, FirstStart: first, LastEnd: last}
+}
+
+// run of n consecutive windows of secs seconds from first.
+func run(secs, n int64, first time.Time) store.CoverageCount {
+	return mk(secs, n, first, first.Add(time.Duration(secs*n)*time.Second))
 }
 
 type covCase struct {
@@ -31,40 +37,49 @@ type covCase struct {
 }
 
 func cvBase() coverageIn {
-	return coverageIn{From: cvFrom, To: cvTo, Now: readNow, FirstSeen: cvFrom.Add(-48 * time.Hour), LastWindow: readNow}
+	return coverageIn{From: cvFrom, To: cvTo, Now: readNow, FirstSeen: cvFrom.Add(-48 * time.Hour)}
 }
 
 func covCases() []covCase {
 	with := func(f func(*coverageIn)) coverageIn { in := cvBase(); f(&in); return in }
+	at := func(h, m int) time.Time { return time.Date(2026, 12, 14, h, m, 0, 0, time.UTC) }
 	return []covCase{
-		{name: "every window measured", in: with(func(in *coverageIn) { in.Counts = cnt(300, 21) }), wantExp: 21, wantMeas: 21, wantMissing: 0},
-		{name: "windows deleted from the middle are counted", in: with(func(in *coverageIn) { in.Counts = cnt(300, 18) }), wantExp: 21, wantMeas: 18, wantMissing: 900},
+		{name: "every window measured", in: with(func(in *coverageIn) { in.Counts = []store.CoverageCount{run(300, 21, cvFrom)} }), wantExp: 21, wantMeas: 21, wantMissing: 0},
+		{name: "windows deleted from the middle are counted", in: with(func(in *coverageIn) { in.Counts = []store.CoverageCount{mk(300, 18, cvFrom, at(11, 45))} }), wantExp: 21, wantMeas: 18, wantMissing: 900},
 		{name: "a tenant first seen in the middle misses nothing before", in: with(func(in *coverageIn) {
-			in.FirstSeen = cvFrom.Add(30 * time.Minute) // 10:30: 15 slots from 10:30 to 11:40
-			in.Counts = cnt(300, 15)
+			in.FirstSeen = at(10, 30) // 15 slots from 10:30 to 11:40
+			in.Counts = []store.CoverageCount{run(300, 15, at(10, 30))}
 		}), wantExp: 15, wantMeas: 15, wantMissing: 0},
 		{name: "first seen inside a window starts at that window", in: with(func(in *coverageIn) {
-			in.FirstSeen = cvFrom.Add(32 * time.Minute) // rounded down to 10:30
-			in.Counts = cnt(300, 15)
+			in.FirstSeen = at(10, 32) // rounded down to 10:30
+			in.Counts = []store.CoverageCount{run(300, 15, at(10, 30))}
 		}), wantExp: 15, wantMeas: 15, wantMissing: 0},
-		{name: "a retired tenant misses nothing after its last window", in: with(func(in *coverageIn) {
-			in.Retired, in.LastWindow = true, cvFrom.Add(time.Hour) // 11:00: 12 slots
-			in.Counts = cnt(300, 12)
-		}), wantExp: 12, wantMeas: 12, wantMissing: 0},
+		{name: "the first heartbeat after the first window: the window starts the tenant", in: with(func(in *coverageIn) {
+			in.FirstSeen = at(12, 0) // the heartbeat came late (or its first post failed)
+			in.Counts = []store.CoverageCount{run(300, 21, cvFrom)}
+		}), wantExp: 21, wantMeas: 21, wantMissing: 0},
+		{name: "a retired tenant misses nothing after its newest window", in: with(func(in *coverageIn) {
+			in.Retired = true
+			in.Counts = []store.CoverageCount{run(300, 13, cvFrom)} // newest window 11:00-11:05
+		}), wantExp: 13, wantMeas: 13, wantMissing: 0},
+		{name: "a retired tenant with no window in the period misses nothing", in: with(func(in *coverageIn) { in.Retired = true }), wantExp: 0, wantMeas: 0, wantMissing: 0},
 		{name: "a paused collector: the tail up to now minus 15 minutes is missing", in: with(func(in *coverageIn) {
-			in.Counts = cnt(300, 12) // measured until 11:00, nothing since
+			in.Counts = []store.CoverageCount{run(300, 12, cvFrom)} // measured until 11:00, nothing since
 		}), wantExp: 21, wantMeas: 12, wantMissing: 2700},
 		{name: "a window that is merely late is not missing", in: with(func(in *coverageIn) {
-			in.Counts = cnt(300, 21) // the slots 11:45 and 11:50, 11:55 are inside the grace and not expected
+			in.Counts = []store.CoverageCount{run(300, 21, cvFrom)} // 11:45 to 11:55 are inside the grace and not expected
 		}), wantExp: 21, wantMeas: 21, wantMissing: 0},
-		{name: "a changed window length is counted in seconds, not as a gap", in: with(func(in *coverageIn) {
-			// 12 windows of 5 minutes (3600 s) and 3 of 10 minutes (1800 s): 5400 s of 6300 expected
-			in.Counts = []store.CoverageCount{{Tenant: "acme", Seconds: 300, Windows: 12}, {Tenant: "acme", Seconds: 600, Windows: 3}}
-		}), wantExp: 21, wantMeas: 18, wantMissing: 900},
+		{name: "a changed window length is counted in seconds on the smallest grid, not as a gap", in: with(func(in *coverageIn) {
+			// seven windows of 5 minutes from 10:00, then seven of 10 minutes from 10:35 (off the 10-minute grid): 2100 + 4200 s of 6300
+			in.Counts = []store.CoverageCount{run(300, 7, cvFrom), run(600, 7, at(10, 35))}
+		}), wantExp: 21, wantMeas: 21, wantMissing: 0},
 		{name: "nothing measured at all", in: with(func(in *coverageIn) {}), wantExp: 21, wantMeas: 0, wantMissing: 6300},
-		{name: "no feed state: nothing is expected", in: with(func(in *coverageIn) { in.FirstSeen = time.Time{} }), wantExp: 0, wantMeas: 0, wantMissing: 0},
-		{name: "more measured than expected is an error, never clipped", in: with(func(in *coverageIn) { in.Counts = cnt(300, 22) }), wantErr: true},
-		{name: "rows without a feed state are an error too", in: with(func(in *coverageIn) { in.FirstSeen = time.Time{}; in.Counts = cnt(300, 3) }), wantErr: true},
+		{name: "no feed state and no row: nothing is expected", in: with(func(in *coverageIn) { in.FirstSeen = time.Time{} }), wantExp: 0, wantMeas: 0, wantMissing: 0},
+		{name: "rows without a feed state start the tenant at its first window", in: with(func(in *coverageIn) {
+			in.FirstSeen = time.Time{}
+			in.Counts = []store.CoverageCount{mk(300, 3, cvFrom, at(10, 15))}
+		}), wantExp: 21, wantMeas: 3, wantMissing: 5400},
+		{name: "more measured than expected is an error, never clipped", in: with(func(in *coverageIn) { in.Counts = []store.CoverageCount{run(300, 22, cvFrom)} }), wantErr: true},
 	}
 }
 
@@ -85,20 +100,42 @@ func TestCoverageOf_Cases(t *testing.T) {
 			t.Errorf("%s: expected %d measured %d missing %d s, want %d %d %d s", c.name, got.Expected, got.Measured, got.MissingSeconds, c.wantExp, c.wantMeas, c.wantMissing)
 		}
 	}
-	// One window of five minutes and one of ten minutes: both lengths are listed, the current one is the one that covers most seconds.
-	got, _ := coverageOf(covCases()[7].in)
-	if got.WindowSeconds != 300 || len(got.Lengths) != 2 {
-		t.Errorf("a changed length: %+v, want windowSeconds 300 and both lengths listed", got)
+	// Two lengths: both are listed and the grid is the smaller one.
+	for _, c := range covCases() {
+		if strings.HasPrefix(c.name, "a changed window length") {
+			got, _ := coverageOf(c.in)
+			if got.WindowSeconds != 300 || len(got.Lengths) != 2 {
+				t.Errorf("a changed length: %+v, want windowSeconds 300 and both lengths listed", got)
+			}
+		}
 	}
 }
 
-// naive is the arithmetic of the same cases with ONE fault planted each. Every variant must give another answer than the right one on the case
-// that is meant to catch it, otherwise the case would not notice that fault. (The planted controls of the arithmetic.)
-func naive(in coverageIn, fault string) (expected, measured, missing int64) {
-	ws := int64(300)
-	var measuredSeconds int64
+// naive is the arithmetic of the OLD behaviour (and of other plausible faults) on the same inputs, one fault at a time: it returns the answer
+// and whether it ended in an error. Every case that is meant to catch a fault must show another answer here, otherwise the case would not
+// notice that fault. (The planted controls of the arithmetic.)
+func naive(in coverageIn, fault string) (expected, missing int64, errored bool) {
+	var measuredSeconds, majority, best int64
+	var last time.Time
 	for _, c := range in.Counts {
 		measuredSeconds += c.Seconds * c.Windows
+		if cover := c.Seconds * c.Windows; cover >= best {
+			best, majority = cover, c.Seconds
+		}
+		if c.LastEnd.After(last) {
+			last = c.LastEnd
+		}
+	}
+	ws := int64(300)
+	if majority > 0 {
+		ws = majority // the old grid: the length that covers most seconds
+	}
+	if fault != "majority grid" {
+		for _, c := range in.Counts {
+			if c.Seconds > 0 && c.Seconds < ws {
+				ws = c.Seconds
+			}
+		}
 	}
 	start, end := in.From.Unix(), in.To.Unix()
 	if fault != "no grace" {
@@ -106,19 +143,32 @@ func naive(in coverageIn, fault string) (expected, measured, missing int64) {
 			end = g
 		}
 	}
-	if fault != "ignore retirement" && in.Retired && in.LastWindow.Unix() < end {
-		end = in.LastWindow.Unix()
+	if in.Retired {
+		if fault == "last_window_end" {
+			end = 0 // the old behaviour: the feed state's last_window_end is the epoch, it is never written
+		} else if !last.IsZero() && last.Unix() < end {
+			end = last.Unix()
+		}
 	}
-	if fault != "ignore first seen" {
+	if fault == "first heartbeat only" {
 		if fs := in.FirstSeen.Unix() / ws * ws; fs > start {
 			start = fs
+		}
+	} else if fault == "ignore first seen" {
+		// start stays at from
+	} else {
+		begin := in.FirstSeen.Unix() / ws * ws
+		for _, c := range in.Counts {
+			if !c.FirstStart.IsZero() && (in.FirstSeen.IsZero() || c.FirstStart.Unix() < begin) {
+				begin = c.FirstStart.Unix()
+			}
+		}
+		if begin > start {
+			start = begin
 		}
 	}
 	expected = slots(start, end, ws)
 	missing = expected*ws - measuredSeconds
-	if fault == "clip" && missing < 0 {
-		missing = 0
-	}
 	if fault == "count windows not seconds" {
 		var n int64
 		for _, c := range in.Counts {
@@ -126,17 +176,23 @@ func naive(in coverageIn, fault string) (expected, measured, missing int64) {
 		}
 		missing = (expected - n) * ws
 	}
-	return expected, measuredSeconds / ws, missing
+	if missing < 0 {
+		if fault == "clip" {
+			return expected, 0, false
+		}
+		return expected, missing, true
+	}
+	return expected, missing, false
 }
 
 func TestCoverageOf_PlantedFaultsAreCaught(t *testing.T) {
 	cases := map[string]string{
-		"a tenant first seen in the middle misses nothing before":            "ignore first seen",
-		"a retired tenant misses nothing after its last window":              "ignore retirement",
-		"a window that is merely late is not missing":                        "no grace",
-		"a paused collector: the tail up to now minus 15 minutes is missing": "no grace",
-		"a changed window length is counted in seconds, not as a gap":        "count windows not seconds",
-		"more measured than expected is an error, never clipped":             "clip",
+		"a tenant first seen in the middle misses nothing before":                          "ignore first seen",
+		"a retired tenant misses nothing after its newest window":                          "last_window_end",
+		"the first heartbeat after the first window: the window starts the tenant":         "first heartbeat only",
+		"a window that is merely late is not missing":                                      "no grace",
+		"a changed window length is counted in seconds on the smallest grid, not as a gap": "majority grid",
+		"more measured than expected is an error, never clipped":                           "clip",
 	}
 	byName := map[string]covCase{}
 	for _, c := range covCases() {
@@ -144,19 +200,21 @@ func TestCoverageOf_PlantedFaultsAreCaught(t *testing.T) {
 	}
 	for name, fault := range cases {
 		c := byName[name]
-		e, m, miss := naive(c.in, "")
-		// The unfaulted copy agrees with the real arithmetic (so a difference below is the fault's, not the copy's).
-		if !c.wantErr && (e != c.wantExp || m != c.wantMeas || miss != c.wantMissing) {
-			t.Errorf("%s: the reference copy disagrees with the case: %d %d %d", name, e, m, miss)
+		e, miss, errored := naive(c.in, "")
+		// The unfaulted copy agrees with the case (so a difference below is the fault's, not the copy's).
+		if errored != c.wantErr || (!c.wantErr && (e != c.wantExp || miss != c.wantMissing)) {
+			t.Errorf("%s: the reference copy disagrees with the case: %d %d %v", name, e, miss, errored)
 			continue
 		}
-		fe, fm, fmiss := naive(c.in, fault)
-		if !c.wantErr && fe == e && fm == m && fmiss == miss {
+		fe, fmiss, ferr := naive(c.in, fault)
+		if fe == e && fmiss == miss && ferr == errored {
 			t.Errorf("%s: the planted fault %q gives the same answer, the case would not notice it", name, fault)
 		}
-		if c.wantErr && !(miss < 0 && fmiss == 0) {
-			t.Errorf("%s: a negative missing (%d) clipped to 0 must differ (%d)", name, miss, fmiss)
-		}
+	}
+	// And the one case that needs a second fault: counting windows, not seconds, on the changed length.
+	c := byName["a changed window length is counted in seconds on the smallest grid, not as a gap"]
+	if _, miss, _ := naive(c.in, "count windows not seconds"); miss == 0 {
+		t.Errorf("counting windows instead of seconds is not noticed by the changed-length case")
 	}
 }
 
@@ -165,11 +223,14 @@ func TestCoverageRequest(t *testing.T) {
 	mux, fb := readServer(t)
 	fb.rawMonths = 1 // the oldest day kept is 2026-11-15 (readNow minus a month is 2026-11-14T12:00)
 	fb.feedStates = []store.FeedState{
-		{Feed: "compute", Tenant: "acme", FirstSeenAt: cvFrom.Add(-72 * time.Hour), LastWindowEnd: readNow},
+		{Feed: "compute", Tenant: "acme", FirstSeenAt: cvFrom.Add(-72 * time.Hour)},
 		{Feed: "llm", Tenant: "acme", FirstSeenAt: cvFrom},
-		{Feed: "compute", Tenant: "globex", FirstSeenAt: cvFrom.Add(-72 * time.Hour), LastWindowEnd: cvFrom.Add(time.Hour), Retired: true},
+		{Feed: "compute", Tenant: "globex", FirstSeenAt: cvFrom.Add(-72 * time.Hour), Retired: true},
 	}
-	fb.coverage = []store.CoverageCount{{Tenant: "acme", Seconds: 300, Windows: 18}, {Tenant: "globex", Seconds: 300, Windows: 12}}
+	good := func(tenant string, secs, n int64, last time.Time) store.CoverageCount {
+		return store.CoverageCount{Tenant: tenant, Seconds: secs, Windows: n, FirstStart: cvFrom, LastEnd: last}
+	}
+	fb.coverage = []store.CoverageCount{good("acme", 300, 18, cvFrom.Add(105*time.Minute)), good("globex", 300, 12, cvFrom.Add(time.Hour))}
 	const win = "&from=2026-12-14T10:00:00Z&to=2026-12-14T12:00:00Z"
 
 	w := get(t, mux, "/v1/coverage?tenant=acme"+win)
@@ -247,9 +308,20 @@ func TestCoverageRequest(t *testing.T) {
 	}
 
 	// More measured than expected is a 500 and says so; a failing store is a 500 too (the page tells a failed read from an empty one).
-	fb.coverage = []store.CoverageCount{{Tenant: "acme", Seconds: 300, Windows: 22}}
+	fb.coverage = []store.CoverageCount{good("acme", 300, 22, cvFrom.Add(110*time.Minute))}
 	if w := get(t, mux, "/v1/coverage?tenant=acme"+win); w.Code != 500 || !strings.Contains(w.Body.String(), "inconsistent") {
 		t.Errorf("measured above expected: %d %s, want 500 inconsistent", w.Code, w.Body)
+	}
+	// Across tenants one inconsistent tenant does not take the others' answers away: it is marked, without figures, and counted at the top.
+	fb.coverage = []store.CoverageCount{good("acme", 300, 22, cvFrom.Add(110*time.Minute)), good("globex", 300, 12, cvFrom.Add(time.Hour))}
+	w = get(t, mux, "/v1/coverage?"+strings.TrimPrefix(win, "&"))
+	var mixed struct {
+		MissingSeconds, Inconsistent int64
+		Tenants                      []tenantCoverage
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &mixed)
+	if w.Code != 200 || mixed.Inconsistent != 1 || len(mixed.Tenants) != 2 || !mixed.Tenants[0].Inconsistent || mixed.Tenants[0].Expected != 0 || mixed.Tenants[1].Inconsistent || mixed.Tenants[1].Expected != 12 || mixed.MissingSeconds != 0 {
+		t.Errorf("one inconsistent tenant across tenants: %d %s", w.Code, w.Body)
 	}
 	fb.coverage, fb.coverageErr = nil, errors.New("clickhouse down")
 	if w := get(t, mux, "/v1/coverage?tenant=acme"+win); w.Code != 500 {
