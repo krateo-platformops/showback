@@ -453,9 +453,9 @@ spec:
   has not been measured: measure before going there.
 - **Pages (with `portal.composition.enabled` and `compositionShowback.budgets.enabled`).** Two pages, both read-only apart from one form:
   - *Budgets* (admins, in the showback namespace, `portal.composition.nav.budgetsAdmin`): every Budget of the platform namespace with its limit, spend,
-    percent used, the thresholds reached and two tags (status: not evaluated, within, threshold reached, over; data: complete, some usage without a price,
-    feed late), read from the Kubernetes API as the signed-in person; and the form that creates a Budget, as that person (the CRD's own rules and the
-    admin-only policy refuse what is wrong, with their fixed texts; the form checks nothing of its own).
+    percent used, the thresholds reached and two tags (status: not evaluated, within, threshold reached, limit reached; data: complete, some usage without a price,
+    cost in another currency that is not counted, feed late; a budget not evaluated yet shows dashes for spent and data), read from the Kubernetes API as the signed-in person; and the form that creates a Budget, as that person (the CRD's own rules and the
+    admin-only policy refuse what is wrong, with their fixed texts; the form only keeps a limit with a point and 1 to 5 whole numbers in the thresholds from being typed, and never rewrites what was typed). The page only creates: to change or delete a budget, use the Budget resource itself (for example with `kubectl`).
   - *Budgets* (a tenant, in its own namespace, `portal.composition.nav.budgets`): the tenant's OWN budgets, read-only. Budgets are admin objects in the
     platform namespace and a tenant has no right there, so the page reads `GET /v1/budgets?tenant=<t>`: the budgets whose scope is that tenant (a budget
     of an organization, a blueprint or a tag is for the admins), with limit, currency, period, spent (a decimal string), percent used, thresholds, the

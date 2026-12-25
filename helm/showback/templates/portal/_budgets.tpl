@@ -12,15 +12,15 @@ Call: include "showback.budgets.tenantObjects" (dict "ns" <namespace> "user" <us
 {{- define "showback.budgets.defs" -}}
 def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
 def used: ((.percentUsed // "") | tostring | tonumber? // 0);
-def stat: if (.evaluated // false) | not then ["pending", "Not evaluated yet", "app.showback.budgets.status.pending", "gray"] elif used >= 100 then ["over", "Over the limit", "app.showback.budgets.status.over", "error"] elif ((.crossed // []) | length) > 0 then ["reached", "Threshold reached", "app.showback.budgets.status.reached", "warning"] else ["ok", "Within the limit", "app.showback.budgets.status.ok", "success"] end;
-def data: if (.priceGap // false) then ["gap", "Some usage has no price", "app.showback.budgets.data.gap", "warning"] elif (.dataStale // false) then ["late", "Data is late", "app.showback.budgets.data.late", "warning"] else ["complete", "Complete", "app.showback.budgets.data.complete", "success"] end;
+def stat: if (.evaluated // false) | not then ["pending", "Not evaluated yet", "app.showback.budgets.status.pending", "gray"] elif used >= 100 then ["limit", "Limit reached", "app.showback.budgets.status.limit-reached", "error"] elif ((.crossed // []) | length) > 0 then ["reached", "Threshold reached", "app.showback.budgets.status.reached", "warning"] else ["ok", "Within the limit", "app.showback.budgets.status.ok", "success"] end;
+def data: if (.otherCurrency // false) then ["other", "Cost in another currency isn’t counted", "app.showback.budgets.data.other-currency", "warning"] elif (.priceGap // false) then ["gap", "Some usage has no price", "app.showback.budgets.data.gap", "warning"] elif (.dataStale // false) then ["late", "Data is late", "app.showback.budgets.data.late", "warning"] else ["complete", "Complete", "app.showback.budgets.data.complete", "success"] end;
 def tag(k; t): { valueKey: k, kind: "tag", stringValue: t[1], stringValueKey: t[2], color: t[3] };
 def marks: if ((.crossed // []) | length) == 0 then "-" else ((.crossed // []) | map(tostring + " %") | join(", ")) end;
 def kindname: ({org: "{{ include "portal.tenancyText" (list . "org" "platform") }}", tenant: "{{ include "portal.tenancyText" (list . "tenant" "organization") }}"}[.] // .);
 def brow($admin): [ cell("name"; .name) ] + (if $admin then [ cell("scope"; (((.scopeKind // "") | kindname) + ": " + (.scope // ""))) ] else [] end)
   + [ { valueKey: "limit", kind: "jsonSchemaType", type: "decimal", decimalValue: (.limit // "0") }, cell("currency"; (.currency // "")),
-      { valueKey: "spent", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.spent // "") | if . == "" then "0" else . end) },
-      cell("used"; (if (.evaluated // false) then ((.percentUsed // "0") + " %") else "-" end)), cell("crossed"; marks), tag("status"; stat), tag("data"; data) ];
+      (if (.evaluated // false) then { valueKey: "spent", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.spent // "") | if . == "" then "0" else . end) } else cell("spent"; "-") end),
+      cell("used"; (if (.evaluated // false) then ((.percentUsed // "0") + " %") else "-" end)), cell("crossed"; marks), tag("status"; stat), (if (.evaluated // false) then tag("data"; data) else cell("data"; "-") end) ];
 {{- end }}
 
 {{/* Both RESTActions give the page the same normalized items, so the table is one definition. */}}
@@ -47,7 +47,7 @@ spec:
       path: >-
         {{ include "showback.costs.path" "budgets" | replace "__TENANT__" $.user }}
   filter: >-
-    { items: [ (.budgets.items // [])[] | { name: .name, scopeKind: "tenant", scope: "", limit: .limit, currency: .currency, spent: .spent, percentUsed: .percentUsed, thresholds: (.thresholds // []), crossed: [ (.crossed // [])[] | .threshold ], priceGap: (.priceGap // false), dataStale: (.dataStale // false), evaluated: (.evaluated // false) } ], error: .budgetsError }
+    { items: [ (.budgets.items // [])[] | { name: .name, scopeKind: "tenant", scope: "", limit: .limit, currency: .currency, spent: .spent, percentUsed: .percentUsed, thresholds: (.thresholds // []), crossed: [ (.crossed // [])[] | .threshold ], priceGap: (.priceGap // false), otherCurrency: (.otherCurrency // false), dataStale: (.dataStale // false), evaluated: (.evaluated // false) } ], error: .budgetsError }
 {{- end }}
 
 {{- define "showback.budgets.tenantObjects" -}}
@@ -260,7 +260,7 @@ spec:
       errorKey: budgetsError
       path: /apis/showback.krateo.io/v1alpha1/namespaces/{{ .Release.Namespace }}/budgets
   filter: >-
-    { items: [ (.budgets.items // [])[] | { name: .metadata.name, scopeKind: (.spec.scope.kind // ""), scope: (if (.spec.scope.kind // "") == "tag" then ((.spec.scope.tagKey // "") + "=" + (.spec.scope.tagValue // "")) else (.spec.scope.name // "") end), limit: (.spec.limit // "0"), currency: (.spec.currency // ""), spent: (.status.spent // ""), percentUsed: (.status.percentUsed // ""), thresholds: (.spec.thresholds // []), crossed: [ (.status.crossed // [])[] | .threshold ], priceGap: ((.status.unratedRows // 0) > 0), dataStale: ([ (.status.conditions // [])[] | select(.type == "DataStale" and .status == "True") ] | length > 0), evaluated: ((.status.evaluatedAt // "") != "") } ] | sort_by(.name), error: .budgetsError }
+    { items: [ (.budgets.items // [])[] | { name: .metadata.name, scopeKind: (.spec.scope.kind // ""), scope: (if (.spec.scope.kind // "") == "tag" then ((.spec.scope.tagKey // "") + "=" + (.spec.scope.tagValue // "")) else (.spec.scope.name // "") end), limit: (.spec.limit // "0"), currency: (.spec.currency // ""), spent: (.status.spent // ""), percentUsed: (.status.percentUsed // ""), thresholds: (.spec.thresholds // []), crossed: [ (.status.crossed // [])[] | .threshold ], priceGap: ((.status.unratedRows // 0) > 0), otherCurrency: ((.status.otherCurrencies // 0) > 0), dataStale: ([ (.status.conditions // [])[] | select(.type == "DataStale" and .status == "True") ] | length > 0), evaluated: ((.status.evaluatedAt // "") != "") } ] | sort_by(.name), error: .budgetsError }
 {{- end }}
 
 {{- define "showback.budgets.admin" -}}
@@ -316,7 +316,7 @@ spec:
     {{- if eq $nav.label "Budgets (all)" }}
     titleKey: app.showback.budgets.nav-admin
     {{- end }}
-    subtitle: Every budget, how far it is, and the form that creates one. A budget is a notice; nothing is blocked when it is reached.
+    subtitle: Every budget, how far it is, and the form that creates one. A budget is changed or deleted on the Budget resource itself, not on this page. A budget only raises a notice; nothing is stopped when it is reached.
     subtitleKey: app.showback.budgets.admin.subtitle
   resourcesRefs:
     items: []
@@ -392,8 +392,9 @@ spec:
           type: string
           title: Limit
           titleKey: app.showback.budgets.col.limit
-          description: The most the scope should cost in a month, a decimal number (for example 250.00)
+          description: The most the scope should cost in a month, a decimal number with a point (for example 250.00), not a comma
           descriptionKey: app.showback.budgets.form.help.limit
+          pattern: '^(0|[1-9][0-9]*)(\.[0-9]+)?$'
         currency:
           type: string
           title: Currency
@@ -405,8 +406,9 @@ spec:
           type: string
           title: Thresholds in percent
           titleKey: app.showback.budgets.form.thresholds
-          description: One to five numbers separated by commas, in rising order (for example 50,80,100). Each one is noticed once a month
+          description: One to five whole numbers separated by commas, in rising order (for example 50,80,100). Each one is noticed once a month
           descriptionKey: app.showback.budgets.form.help.thresholds
+          pattern: '^\s*[0-9]+(\s*,\s*[0-9]+){0,4}\s*$'
           default: "50,80,100"
         description:
           type: string
@@ -435,7 +437,7 @@ spec:
                 ${ { name: .json.name, namespace: {{ $root.Release.Namespace | quote }} } }
             - name: spec
               value: >-
-                ${ { scope: ({ kind: .json.scopeKind } + (if .json.scopeKind == "tag" then ({} + (if (.json.tagKey // "") != "" then { tagKey: .json.tagKey } else {} end) + (if (.json.tagValue // "") != "" then { tagValue: .json.tagValue } else {} end)) else (if (.json.scopeName // "") != "" then { name: .json.scopeName } else {} end) end)), limit: (.json.limit | tostring), currency: .json.currency, thresholds: ((.json.thresholds // "") | tostring | split(",") | map(gsub("[^0-9]"; "") | select(. != "") | tonumber)) } + (if (.json.description // "") != "" then { description: .json.description } else {} end) }
+                ${ { scope: ({ kind: .json.scopeKind } + (if .json.scopeKind == "tag" then ({} + (if (.json.tagKey // "") != "" then { tagKey: .json.tagKey } else {} end) + (if (.json.tagValue // "") != "" then { tagValue: .json.tagValue } else {} end)) else (if (.json.scopeName // "") != "" then { name: .json.scopeName } else {} end) end)), limit: (.json.limit | tostring), currency: .json.currency, thresholds: ((.json.thresholds // "") | tostring | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(. != "") | (tonumber? // .))) } + (if (.json.description // "") != "" then { description: .json.description } else {} end) }
           headers:
             - "Content-Type: application/json"
   resourcesRefsTemplate:

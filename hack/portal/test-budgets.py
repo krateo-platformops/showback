@@ -84,17 +84,22 @@ api = {"budgets": {"items": [
     {"name": "b-over", "limit": "100.5", "currency": "EUR", "spent": "120.250000", "percentUsed": "119", "thresholds": [80, 100], "crossed": [{"threshold": 80, "at": "x"}, {"threshold": 100, "at": "y"}], "priceGap": False, "dataStale": False, "evaluated": True},
     {"name": "b-near", "limit": "100", "currency": "EUR", "spent": "85.000000", "percentUsed": "85", "thresholds": [80], "crossed": [{"threshold": 80, "at": "x"}], "priceGap": True, "dataStale": False, "evaluated": True},
     {"name": "b-ok", "limit": "100", "currency": "EUR", "spent": "10", "percentUsed": "10", "thresholds": [80], "crossed": [], "priceGap": False, "dataStale": True, "evaluated": True},
-    {"name": "b-new", "limit": "100", "currency": "EUR", "thresholds": [80], "evaluated": False}]}}
+    {"name": "b-new", "limit": "100", "currency": "EUR", "thresholds": [80], "evaluated": False},
+    {"name": "b-cur", "limit": "100", "currency": "EUR", "spent": "5", "percentUsed": "5", "thresholds": [80], "crossed": [], "priceGap": False, "otherCurrency": True, "dataStale": False, "evaluated": True},
+    {"name": "b-100", "limit": "100", "currency": "EUR", "spent": "100.400000", "percentUsed": "100", "thresholds": [80, 100], "crossed": [{"threshold": 80, "at": "x"}, {"threshold": 100, "at": "y"}], "priceGap": False, "dataStale": False, "evaluated": True}]}}
 out = json.loads(L.run("jq", "-c", flt, inp=json.dumps(api)).stdout)
-check([i["name"] for i in out["items"]] == ["b-over", "b-near", "b-ok", "b-new"] and out["items"][0]["crossed"] == [80, 100], "the filter keeps the budgets and turns the crossings into numbers")
+check([i["name"] for i in out["items"]] == ["b-over", "b-near", "b-ok", "b-new", "b-cur", "b-100"] and out["items"][0]["crossed"] == [80, 100], "the filter keeps the budgets and turns the crossings into numbers")
 tbl = next(w for w in tenant if w["kind"] == "Table")
 wd, _ = L.resolve(tbl, out)
 rows = wd["dataSource"]
 cell = lambda r, k: next(c for c in r if c["valueKey"] == k)
-check(len(rows) == 4 and all(isinstance(cell(r, "limit").get("decimalValue"), str) and isinstance(cell(r, "spent").get("decimalValue"), str) for r in rows), "every number cell is a decimal STRING")
-check(all(re.fullmatch(r"\d+(\.\d+)?", cell(r, k)["decimalValue"]) for r in rows for k in ("limit", "spent")), "and a valid decimal (no exponent, no sign)")
-check([cell(r, "status")["stringValueKey"] for r in rows] == ["app.showback.budgets.status.over", "app.showback.budgets.status.reached", "app.showback.budgets.status.ok", "app.showback.budgets.status.pending"], "the status tags: over, threshold reached, within, not evaluated")
-check([cell(r, "data")["stringValueKey"] for r in rows] == ["app.showback.budgets.data.complete", "app.showback.budgets.data.gap", "app.showback.budgets.data.late", "app.showback.budgets.data.complete"], "the data tags: complete, price gap, late")
+check(len(rows) == 6 and all(isinstance(cell(r, "limit").get("decimalValue"), str) for r in rows) and all(isinstance(cell(r, "spent").get("decimalValue"), str) for i, r in enumerate(rows) if i != 3), "every number cell is a decimal STRING")
+check(all(re.fullmatch(r"\d+(\.\d+)?", cell(r, k)["decimalValue"]) for i, r in enumerate(rows) for k in ("limit", "spent") if not (k == "spent" and i == 3)), "and a valid decimal (no exponent, no sign)")
+check("decimalValue" not in cell(rows[3], "spent") and cell(rows[3], "spent")["stringValue"] == "-", "a budget not evaluated yet shows a dash for spent, not 0")
+check([cell(r, "status")["stringValueKey"] for r in rows] == ["app.showback.budgets.status.limit-reached", "app.showback.budgets.status.reached", "app.showback.budgets.status.ok", "app.showback.budgets.status.pending", "app.showback.budgets.status.ok", "app.showback.budgets.status.limit-reached"], "the status tags: limit reached (also at exactly 100 %), threshold reached, within, not evaluated")
+check([cell(r, "data").get("stringValueKey") for r in rows] == ["app.showback.budgets.data.complete", "app.showback.budgets.data.gap", "app.showback.budgets.data.late", None, "app.showback.budgets.data.other-currency", "app.showback.budgets.data.complete"], "the data tags: complete, price gap, late, a dash while not evaluated, cost in another currency")
+check(cell(rows[3], "data")["stringValue"] == "-", "PLANTED: a budget not evaluated yet is not shown as Complete")
+check(cell(rows[4], "data")["stringValue"] == "Cost in another currency isn’t counted", "the tenant page says cost in another currency is not counted (planted: b-cur)")
 check(cell(rows[0], "crossed")["stringValue"] == "80 %, 100 %" and cell(rows[2], "crossed")["stringValue"] == "-" and cell(rows[3], "used")["stringValue"] == "-", "thresholds reached are listed; nothing reached or not evaluated shows a dash")
 check(not any("name" in c and c["valueKey"] != "name" and "globex" in json.dumps(c) for r in rows for c in r), "no foreign tenant name in the cells")
 flex = next(w for w in tenant if w["kind"] == "Flex")
@@ -108,16 +113,27 @@ check(L.resolve(empty, {"items": [], "error": "x"})[0]["titleKey"] == "app.showb
 aft = next(d for d in admin if d["kind"] == "RESTAction")["spec"]["filter"]
 k8s = {"budgets": {"items": [
     {"metadata": {"name": "z-tag"}, "spec": {"scope": {"kind": "tag", "tagKey": "team", "tagValue": "blue"}, "limit": "5", "currency": "USD", "thresholds": [50]}, "status": {"spent": "1.000000", "percentUsed": "20", "evaluatedAt": "t", "unratedRows": 2, "crossed": []}},
-    {"metadata": {"name": "a-org"}, "spec": {"scope": {"kind": "org", "name": "acme"}, "limit": "9", "currency": "USD", "thresholds": [50]}}]}}
+    {"metadata": {"name": "a-org"}, "spec": {"scope": {"kind": "org", "name": "acme"}, "limit": "9", "currency": "USD", "thresholds": [50]}},
+    {"metadata": {"name": "m-cur"}, "spec": {"scope": {"kind": "tenant", "name": "t1"}, "limit": "9", "currency": "USD", "thresholds": [50]}, "status": {"spent": "1.000000", "percentUsed": "11", "evaluatedAt": "t", "otherCurrencies": 2, "crossed": []}}]}}
 aout = json.loads(L.run("jq", "-c", aft, inp=json.dumps(k8s)).stdout)
-check([i["name"] for i in aout["items"]] == ["a-org", "z-tag"] and aout["items"][1]["scope"] == "team=blue" and aout["items"][1]["priceGap"] is True and aout["items"][0]["evaluated"] is False, "the admin filter: sorted, a tag scope as key=value, a price gap, not evaluated")
+check([i["name"] for i in aout["items"]] == ["a-org", "m-cur", "z-tag"] and aout["items"][2]["scope"] == "team=blue" and aout["items"][2]["priceGap"] is True and aout["items"][0]["evaluated"] is False, "the admin filter: sorted, a tag scope as key=value, a price gap, not evaluated")
+check(aout["items"][1]["otherCurrency"] is True and not aout["items"][0]["otherCurrency"] and not aout["items"][2]["otherCurrency"], "the admin filter reads status.otherCurrencies (planted: m-cur)")
 atbl = next(w for w in admin if w["kind"] == "Table")
 awd, _ = L.resolve(atbl, aout)
-check(len(awd["dataSource"]) == 2 and cell(awd["dataSource"][1], "scope")["stringValue"] == "tag: team=blue", "the admin table has the scope column")
+check(len(awd["dataSource"]) == 3 and cell(awd["dataSource"][2], "scope")["stringValue"] == "tag: team=blue", "the admin table has the scope column")
+check(cell(awd["dataSource"][1], "data")["stringValue"] == "Cost in another currency isn’t counted" and cell(awd["dataSource"][0], "data")["stringValue"] == "-" and cell(awd["dataSource"][0], "spent")["stringValue"] == "-", "the admin table: another currency is named, a budget not evaluated shows dashes")
 form = next(w for w in admin if w["kind"] == "Form")
 spec = form["spec"]["widgetData"]["actions"]["rest"][0]["payloadToOverride"]
 payload = L.jq(spec[1]["value"], {"json": {"scopeKind": "tag", "tagKey": "team", "tagValue": "blue", "limit": "250.00", "currency": "EUR", "thresholds": "50, 80,100", "description": ""}})
 check(payload == {"scope": {"kind": "tag", "tagKey": "team", "tagValue": "blue"}, "limit": "250.00", "currency": "EUR", "thresholds": [50, 80, 100]}, f"the form's spec: a tag scope, the limit as typed, thresholds as numbers ({payload})")
+props = form["spec"]["widgetData"]["schema"]["properties"]
+th, lim = re.compile(props["thresholds"]["pattern"]), re.compile(props["limit"]["pattern"])
+check(all(th.fullmatch(x) for x in ("50,80,100", "50, 80 , 100", " 100 ", "1")) and not any(th.fullmatch(x) for x in ("12.5", "-5", "abc", "50,,80", "1,2,3,4,5,6", "")), "PLANTED: the thresholds field refuses 12.5, -5, abc, an empty item and six items; it accepts spaces")
+check(all(lim.fullmatch(x) for x in ("250", "250.00", "0.5")) and not any(lim.fullmatch(x) for x in ("250,00", "-1", "1e3", "abc", "")), "PLANTED: the limit field refuses 250,00 (a comma), a sign, an exponent and text")
+for typed, bad in (("12.5", [12.5]), ("-5", [-5]), ("abc", ["abc"])):
+    got = L.jq(spec[1]["value"], {"json": {"scopeKind": "org", "limit": "1", "currency": "EUR", "thresholds": typed}})["thresholds"]
+    check(got == bad and got not in ([125], [5], []), f"wrong thresholds {typed!r} are handed on unchanged, so the cluster refuses them with its own text ({got})")
+check(L.jq(spec[1]["value"], {"json": {"scopeKind": "org", "limit": "250,00", "currency": "EUR", "thresholds": "100"}})["limit"] == "250,00", "a limit typed with a comma is not reinterpreted")
 payload2 = L.jq(spec[1]["value"], {"json": {"scopeKind": "tenant", "scopeName": "acme", "limit": "1", "currency": "EUR", "thresholds": "100", "description": "note", "tagKey": "", "tagValue": ""}})
 payload3 = L.jq(spec[1]["value"], {"json": {"scopeKind": "org", "scopeName": "", "tagKey": "", "tagValue": "", "limit": "1", "currency": "EUR", "thresholds": "100", "description": ""}})
 check(payload3 == {"scope": {"kind": "org"}, "limit": "1", "currency": "EUR", "thresholds": [100]}, f"an empty optional field is left out completely, not sent as an empty string ({payload3})")
@@ -151,7 +167,7 @@ KEY = re.compile(r"^app\.showback\.[a-z0-9]+(\.[a-z0-9]+(-[a-z0-9]+)*)+$")
 keys = set(re.findall(r"app\.showback\.[a-z0-9.\-]+", json.dumps(widgets)))
 check(keys and all(KEY.match(k) for k in keys), f"all {len(keys)} keys are app.showback.<area>.<what>, lower case")
 # the tags built in jq carry a key too
-check(all("stringValueKey" in cell(r, k) for r in rows for k in ("status", "data")), "every tag cell carries stringValueKey")
+check(all("stringValueKey" in cell(r, "status") for r in rows) and all("stringValueKey" in cell(r, "data") for i, r in enumerate(rows) if i != 3), "every tag cell carries stringValueKey")
 c1 = copy.deepcopy(tbl); c1["spec"]["widgetData"]["columns"][0].pop("titleKey")
 check(lacks(c1), "PLANTED CONTROL: a column title without its key is reported")
 c2 = copy.deepcopy(next(w for w in tenant if w["kind"] == "PageHeader")); c2["spec"]["widgetData"].pop("subtitleKey")
