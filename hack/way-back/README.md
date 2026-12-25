@@ -13,13 +13,23 @@ again corrects them.
    definitions are unchanged during the restarts.
 2. **Run the Job** in `way-back-job.yaml`: fill every `__PLACEHOLDER__` (the check in the file's header, `grep -qE '__[A-Z]' rendered.yaml && echo UNFILLED`, prints nothing when all are filled), create the ConfigMap from `way-back.sh` and
    `price_dict.sql` as the file's header says, apply, and wait for it. Exit 0 and an empty log is success.
-3. **Delete the restarting 0.13.3 pod**, so it starts now instead of after its back-off. It swaps the view to the dictionary
-   itself and becomes ready.
+3. **Delete the restarting 0.13.3 pod, and only that one.** Find it by its IMAGE and delete it by NAME; never delete by label or "all pods of
+   showback". During the roll back the 0.15.x or later pod that was serving is still there, and a restart of it drops the dictionary again
+   (and puts the rating view back on `price_periods`), which undoes step 2. Example:
+
+       kubectl -n <namespace> get pods -l app.kubernetes.io/name=showback \
+         -o jsonpath='{range .items[*]}{.metadata.name} {.spec.containers[0].image}{"\n"}{end}' | awk '$2 ~ /showback:0\.13\.3$/ {print $1}'
+       kubectl -n <namespace> delete pod <that name>
+
+   The pod starts now instead of after its back-off, swaps the view to the dictionary itself and becomes ready.
+4. **Check, before you call it done.** Wait until no newer pod is left (`kubectl -n <namespace> get pods` shows only the 0.13.3 pod), then
+   `EXISTS DICTIONARY showback.price_dict` must answer 1 and the stored query of `showback.mv_usage_to_showback` must name `price_dict`.
+   If it answers 0, run the Job again (step 2) and repeat step 3 for the 0.13.3 pod only.
 
 Do NOT run the statement first and roll back afterwards: every start of 0.15.x or 0.16.0 drops the dictionary again
 (`dropPriceDictionary` runs on every start), so a 0.15.x restart between the two steps undoes the statement. That was measured:
 after the statement, a deleted 0.15.x pod came back in about 3 s and the dictionary was gone. A shorter window remains in the order
-above, from the statement until 0.13.3 has swapped the view (about 12 s in the measurement); step 3 keeps it short.
+above, from the statement until 0.13.3 has swapped the view (about 12 s in the measurement); step 3 keeps it short, and step 4 checks the result.
 
 After going back or forward, the daily figures (`showback_daily`, `showback_daily_by_tag`) are complete only after their next
 refresh: both are refreshable views (`REFRESH EVERY 5 MINUTE`), so allow up to 5 minutes before reading them.

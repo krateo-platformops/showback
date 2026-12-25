@@ -6,7 +6,7 @@
 # one, which holds the placeholder __PW__); the password never stands in an argument list, a file or the shell history
 # (printf and the substitutions are shell builtins).
 #   usage:  bash way-back.sh < price_dict.sql
-# Step 3 of 3: delete the restarting 0.13.3 pod; it starts and swaps the rating view's query itself.
+# Step 3 of 3: delete the restarting 0.13.3 pod (found by its image, deleted by name; never by label); it starts and swaps the rating view's query itself. Step 4: check EXISTS DICTIONARY showback.price_dict = 1.
 # Do NOT run this script before step 1: any 0.15.x start drops the dictionary again (README.md).
 # Proven on ClickHouse 26.10.3.7, user showback_app with exactly the one grant of the chart (see the hand-over).
 set -euo pipefail
