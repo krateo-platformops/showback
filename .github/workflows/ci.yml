@@ -140,6 +140,7 @@ jobs:
           python -I hack/portal/test-textkeys.py
           python -I hack/portal/test-rbac.py
           python -I hack/portal/test-tenancy-word.py
+          python -I hack/way-back/test-job-placeholders.py
       - name: Optional pieces refuse and rename as designed
         run: |
           set -euo pipefail
