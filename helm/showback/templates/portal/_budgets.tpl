@@ -583,7 +583,7 @@ spec:
           type: string
           title: Description
           titleKey: app.showback.common.description
-          description: {{ include "portal.tenancyText" (list $root "A note for the administrators; the tenant does not see it." "A note for the administrators; the organization does not see it.") | quote }}
+          description: {{ include "portal.tenancyText" (list $root "A note for the administrators; the tenant doesn’t see it." "A note for the administrators; the organization doesn’t see it.") | quote }}
           descriptionKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.help.description") }}
     initialValues:
       thresholds: "50,80,100"
@@ -665,7 +665,7 @@ spec:
           type: string
           title: Description
           titleKey: app.showback.common.description
-          description: {{ include "portal.tenancyText" (list $root "A note for the administrators; the tenant does not see it." "A note for the administrators; the organization does not see it.") | quote }}
+          description: {{ include "portal.tenancyText" (list $root "A note for the administrators; the tenant doesn’t see it." "A note for the administrators; the organization doesn’t see it.") | quote }}
           descriptionKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.help.description") }}
     initialValues: {}
     submitDisabledWhenPristine: true
@@ -684,10 +684,10 @@ spec:
           errorMessageCases:
             - status: "409"
               key: app.showback.budgets.edit.changed-meanwhile
-              fallback: Someone else changed this budget in the meantime. Close this panel and open it again to see the current values.
+              fallback: This budget has changed since you opened this panel. Close it and open it again to see the current values.
           payloadToOverride:
             - name: metadata
-              value: "${ {} }"
+              value: "${ { resourceVersion: .read.budget.metadata.resourceVersion } }"
             - name: spec
               value: >-
                 ${ { limit: (.json.limit | tostring), thresholds: ((.json.thresholds // "") | tostring | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(. != "") | (tonumber? // .))), description: (.json.description // "") } }
@@ -701,14 +701,13 @@ spec:
     - forPath: fieldHelp
       expression: >-
         ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | [ { name: "limit", text: ("The most you want to spend in a month, in " + ($b.currency // "") + "."), textKey: "app.showback.budgets.form.help.limit-in", textParams: { currency: ($b.currency // "") } } ] }
-    # The version of the budget as THIS panel read it (the Form's own read, keyed by the row), sent with the change: the API server then
-    # refuses (409) a change made on an older version. No version: the panel does not save, rather than saving unprotected.
-    - forPath: actions.rest[0].payloadToOverride[0].value
+    # The save reads the budget again first (readFirst, as the signed-in person) and takes metadata.resourceVersion from THAT read, so the API server
+    # answers 409 to a change that was made between that read and the write. It goes on only if what a person can change (and what the budget counts,
+    # and its currency) is as it was when this panel was opened: a status written by the evaluator since then does not stop anybody, a change by someone
+    # else does, with the sentence of the key. A read that fails, or has no version: nothing is sent. The budget of the row is the path's name.
+    - forPath: actions.rest[0].readFirst
       expression: >-
-        ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | "${ " + ({ resourceVersion: ($b.resourceVersion // "") } | tojson) + " }" }
-    - forPath: submitDisabled
-      expression: >-
-        ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | (($b.resourceVersion // "") == "") }
+        ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | ({ limit: ($b.limit // "0"), thresholds: ($b.thresholds // []), description: ($b.description // ""), currency: ($b.currency // ""), scopeKind: ($b.scopeKind // ""), scope: ($b.scope // "") } | tojson) as $opened | { reads: [ { name: "budget", path: ("/call?resource=budgets&apiVersion=showback.krateo.io/v1alpha1&namespace={{ $root.Release.Namespace }}&name=" + ($r.rowName | @uri)) } ], mustHold: [ { that: ("${ ((.read.budget.metadata.resourceVersion // \"\") != \"\") and ((.read.budget.spec | { limit: (.limit // \"0\"), thresholds: (.thresholds // []), description: (.description // \"\"), currency: (.currency // \"\"), scopeKind: (.scope.kind // \"\"), scope: (if (.scope.kind // \"\") == \"tag\" then ((.scope.tagKey // \"\") + \"=\" + (.scope.tagValue // \"\")) else (.scope.name // \"\") end) }) == " + $opened + ") }"), message: "This budget has changed since you opened this panel. Close it and open it again to see the current values.", messageKey: "app.showback.budgets.edit.changed-meanwhile" } ] } }
   resourcesRefsTemplate:
     - iterator: '${ [ { name: .rowName, ns: {{ $root.Release.Namespace | quote }} } ] }'
       template:
