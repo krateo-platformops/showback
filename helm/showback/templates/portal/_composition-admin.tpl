@@ -627,7 +627,7 @@ spec:
   resourcesRefs:
     items:
       - {id: range, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sba-range, namespace: {{ $ns }}}
-      - {id: dates, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rangepickers, verb: GET, name: sba-dates, namespace: {{ $ns }}}
+      - {id: dates, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rangepickers, verb: GET, name: sba-util-dates, namespace: {{ $ns }}}
       - {id: tenant, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sba-tenant, namespace: {{ $ns }}}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -651,6 +651,7 @@ spec:
       - {label: Last day, labelKey: app.showback.common.last-day, value: 1d}
       - {label: Last 7 days, labelKey: app.showback.common.last-7-days, value: 7d}
       - {label: Last 30 days, labelKey: app.showback.common.last-30-days, value: 30d}
+      - {label: Own dates, labelKey: app.showback.common.own-dates, value: custom}
   resourcesRefs:
     items: []
 ---
@@ -669,6 +670,22 @@ spec:
     allowClear: true
     queryParamFrom: from
     queryParamTo: to
+  resourcesRefs:
+    items: []
+---
+# A custom window (whole days) for the range Select's option "Own dates" of the Utilization tab: the picker names no query parameter, so it writes range=custom and from and to in whole seconds (the RESTAction converts them). The Costs tab has its own picker (sba-dates).
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: RangePicker
+metadata:
+  name: sba-util-dates
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    # no placeholder: the frontend's own words, in the person's language
+    format: YYYY-MM-DD
+    size: middle
+    allowClear: true
   resourcesRefs:
     items: []
 ---

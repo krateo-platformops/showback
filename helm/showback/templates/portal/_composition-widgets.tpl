@@ -636,10 +636,11 @@ spec:
       - {label: Last day, labelKey: app.showback.common.last-day, value: 1d}
       - {label: Last 7 days, labelKey: app.showback.common.last-7-days, value: 7d}
       - {label: Last 30 days, labelKey: app.showback.common.last-30-days, value: 30d}
+      - {label: Own dates, labelKey: app.showback.common.own-dates, value: custom}
   resourcesRefs:
     items: []
 ---
-# A custom window (whole days, RFC 3339 in the viewer's zone) in ?from= and ?to=; when set it wins over the range Select. Needs frontend >= 1.8.221.
+# A custom window (whole days) for the range Select's option "Own dates": the picker names no query parameter, so it writes range=custom and from and to in whole seconds (the RESTAction converts them).
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: RangePicker
 metadata:
@@ -652,8 +653,6 @@ spec:
     format: YYYY-MM-DD
     size: middle
     allowClear: true
-    queryParamFrom: from
-    queryParamTo: to
   resourcesRefs:
     items: []
 ---

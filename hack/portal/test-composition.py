@@ -400,19 +400,27 @@ for bad in ("2d", "", "1d&tenant=globex", "../x", "30D"):
     check(q == "/v1/utilization?tenant=acme&series=false&range=1d" and q.count("tenant=") == 1, f"utilization path: the range {bad!r} (and a tenant extra) is a day, tenant acme once")
 check(L.jq(ua["byComposition"], {"range": "7d"}) == "/v1/utilization?tenant=acme&by=composition&range=7d" and ua["compositions"] == "/v1/resources?tenant=acme&type=composition", "by-composition path and the ledger path are tenant-pinned")
 check(all(s_.get("verb") == "GET" and s_.get("continueOnError") is True and "exportJwt" not in s_ for s_ in ras["showback-tenant-utilization"]["spec"]["api"]), "tenant utilization stages are GETs that cannot fail the page and never forward a JWT")
-# a custom window: from and to reach the API unchanged (URL-decoded they equal what the picker wrote), win over the preset, and cannot add a tenant
+# own dates: range=custom plus from and to in whole seconds since 1970 (what the RangePicker writes); the paths carry RFC 3339 times, only for range=custom
 from urllib.parse import parse_qs, urlsplit
-FT = {"from": "2026-12-01T00:00:00+01:00", "to": "2026-12-15T23:59:59+01:00"}
+FS = {"from": "1764547200", "to": "1765843199"}   # 2025-12-01T00:00:00Z .. 2025-12-15T23:59:59Z
+FT = {"from": "2025-12-01T00:00:00Z", "to": "2025-12-15T23:59:59Z"}
 for name, extra in (("utilization", "series"), ("byComposition", "by")):
-    q = parse_qs(urlsplit(L.jq(ua[name], {**FT, "range": "7d"})).query, keep_blank_values=True)
-    check(q["from"] == [FT["from"]] and q["to"] == [FT["to"]] and "range" not in q and q["tenant"] == ["acme"], f"tenant {name} path: from/to pass through unchanged, win over range, tenant acme")
-for hostile in ({"from": "2026-12-01T00:00:00Z&tenant=globex", "to": "2026-12-02T00:00:00Z"}, {"from": "2026-12-01T00:00:00Z", "to": "x&tenant=globex&by=composition"}, {"from": "a#b", "to": "../../v1/showback?tenant=globex"}):
+    q = parse_qs(urlsplit(L.jq(ua[name], {**FS, "range": "custom"})).query, keep_blank_values=True)
+    check(q["from"] == [FT["from"]] and q["to"] == [FT["to"]] and "range" not in q and q["tenant"] == ["acme"], f"tenant {name} path: custom turns whole seconds into RFC 3339, tenant acme")
+    for preset in ("1h", "7d", "30d", "1d", ""):
+        q = parse_qs(urlsplit(L.jq(ua[name], {**FS, "range": preset})).query, keep_blank_values=True)
+        check("from" not in q and "to" not in q and q["tenant"] == ["acme"], f"tenant {name} path: from/to next to the preset {preset!r} are ignored (switching back to a preset)")
+    check(L.jq(ua[name], {"range": "custom"}) == L.jq(ua[name], {"range": "1d"}), f"tenant {name} path: custom with neither from nor to is the last day")
+check(L.jq(ua["utilization"], {"range": "custom", "from": FS["from"]}) == "/v1/utilization?tenant=acme&series=false&from=2025-12-01T00%3A00%3A00Z&to=", "a lone from is sent as it is, so the API refuses it and the page shows why")
+check(L.jq(ua["utilization"], {"range": "custom", "to": FS["to"]}) == "/v1/utilization?tenant=acme&series=false&from=&to=2025-12-15T23%3A59%3A59Z", "a lone to is sent as it is, so the API refuses it")
+q = parse_qs(urlsplit(L.jq(ua["utilization"], {"range": "custom", "from": FS["to"], "to": FS["from"]})).query)
+check(q["from"] == [FT["to"]] and q["to"] == [FT["from"]], "to before from: both are sent, the API refuses it (from before to) and the page shows why")
+for hostile in ({"from": "1764547200&tenant=globex", "to": "1765843199"}, {"from": "1764547200", "to": "x&tenant=globex&by=composition"}, {"from": "a#b", "to": "../../v1/showback?tenant=globex"}, {"from": "abc", "to": "def"}, {"from": "12345678901234", "to": "-5"}):
     for name in ("utilization", "byComposition"):
-        path = L.jq(ua[name], {**hostile, "tenant": "globex"})
+        path = L.jq(ua[name], {**hostile, "range": "custom", "tenant": "globex"})
         q = parse_qs(urlsplit(path).query, keep_blank_values=True)
-        check(path.startswith("/v1/utilization?tenant=acme&") and path.count("tenant=") == 1 and path.count("?") == 1 and path.count("&tenant") == 0 and set(q) <= {"tenant", "series", "by", "from", "to"} and q["from"] == [hostile["from"]] and q["to"] == [hostile["to"]], f"tenant {name} path: hostile from/to ({hostile['from'][:12]}...) stay encoded values, tenant acme once")
-check(L.jq(ua["utilization"], {"from": "2026-12-01T00:00:00Z"}) == "/v1/utilization?tenant=acme&series=false&from=2026-12-01T00%3A00%3A00Z&to=", "a lone from is sent as it is, so the API refuses it and the page shows why")
-check(L.jq(ua["utilization"], {"from": "", "to": "", "range": "30d"}) == "/v1/utilization?tenant=acme&series=false&range=30d", "empty from and to leave the preset in force")
+        check(path.startswith("/v1/utilization?tenant=acme&") and path.count("tenant=") == 1 and path.count("?") == 1 and path.count("&tenant") == 0 and set(q) <= {"tenant", "series", "by", "from", "to"}, f"tenant {name} path: hostile from/to ({hostile['from'][:12]}...) stay encoded values, tenant acme once")
+check("from=abc&to=def" in L.jq(ua["utilization"], {"range": "custom", "from": "abc", "to": "def"}), "letters are passed on (the API refuses them), never turned into a date")
 UF = ras["showback-tenant-utilization"]["spec"]["filter"]
 UT = {"range": "7d", "composition": "",
       "utilization": {"items": [{"tenant": "acme", "feed": "compute", "metric": "compute.cpu", "unit": "core", "windows": 15, "avg": 6.2, "peak": 12, "latest": 9, "latestAt": "2026-12-01T11:10:00Z"}]},
@@ -452,7 +460,7 @@ check("range" in next(d for d in tw if d["metadata"]["name"] == "page-costs")["m
 sel_ids = [x["id"] for x in next(d for d in tw if d["metadata"]["name"] == "costs-filters")["spec"]["resourcesRefs"]["items"]]
 check(sel_ids == ["month", "range", "dates"], "the filters row holds the month, the range and the date picker")
 dp = next(d for d in tw if d["metadata"]["name"] == "costs-dates")
-check(dp["kind"] == "RangePicker" and dp["spec"]["widgetData"]["queryParamFrom"] == "from" and dp["spec"]["widgetData"]["queryParamTo"] == "to", "the tenant date picker writes ?from= and ?to=")
+check(dp["kind"] == "RangePicker" and "queryParamFrom" not in dp["spec"]["widgetData"] and "queryParamTo" not in dp["spec"]["widgetData"], "the tenant date picker names no query parameter (it writes range=custom, from, to)")
 resolve(tw, "costs-dates", uo)
 check({"from", "to"} <= set(next(d for d in tw if d["metadata"]["name"] == "page-costs")["spec"]["keyExtras"]) and "from,to" in next(d for d in tw if d["metadata"]["name"] == "page-costs")["metadata"]["annotations"]["krateo.io/filter-keys"], "the page root declares from and to among its filter keys")
 chart_yaml = open(os.path.join(L.CHART, "Chart.yaml")).read()
@@ -465,14 +473,19 @@ check(ura["metadata"]["namespace"] == NS and all(s_["verb"] == "GET" for s_ in u
 check(L.jq(us["utilization"]["path"], {"range": "30d"}) == "/v1/utilization?series=false&range=30d" and L.jq(us["utilization"]["path"], {"range": "30d", "tenant": "*"}) == "/v1/utilization?series=false&range=30d", "admin: no tenant, or the cleared Select's '*', reads every tenant")
 check(L.jq(us["utilization"]["path"], {"range": "7d", "tenant": "a&b c"}) == "/v1/utilization?series=false&range=7d&tenant=a%26b%20c" and L.jq(us["byComposition"]["path"], {"range": "1h", "tenant": "acme"}) == "/v1/utilization?series=false&range=1h&by=composition&tenant=acme", "admin: a picked tenant is encoded and named once; by composition names it")
 for name, tail in (("utilization", ""), ("byComposition", "&by=composition")):
-    q = parse_qs(urlsplit(L.jq(us[name]["path"], {**FT, "range": "1h", "tenant": "acme"})).query, keep_blank_values=True)
-    check(q["from"] == [FT["from"]] and q["to"] == [FT["to"]] and "range" not in q and q["tenant"] == ["acme"], f"admin {name} path: from/to pass through unchanged and win over range")
-q = parse_qs(urlsplit(L.jq(us["utilization"]["path"], {**FT, "tenant": "*"})).query, keep_blank_values=True)
-check("tenant" not in q and q["from"] == [FT["from"]], "admin: a custom window with the cleared tenant Select reads every tenant")
-check("tenant" not in parse_qs(urlsplit(L.jq(us["utilization"]["path"], {"from": "1&tenant=x", "to": "2"})).query), "admin: a hostile from cannot name a tenant")
-dpa = next(d for d in admin if d["metadata"]["name"] == "sba-dates")
-check(dpa["kind"] == "RangePicker" and dpa["spec"]["widgetData"]["queryParamFrom"] == "from" and dpa["spec"]["widgetData"]["queryParamTo"] == "to", "the admin date picker writes ?from= and ?to=")
-resolve(admin, "sba-dates", {})
+    q = parse_qs(urlsplit(L.jq(us[name]["path"], {**FS, "range": "custom", "tenant": "acme"})).query, keep_blank_values=True)
+    check(q["from"] == [FT["from"]] and q["to"] == [FT["to"]] and "range" not in q and q["tenant"] == ["acme"], f"admin {name} path: custom turns whole seconds into RFC 3339")
+    q = parse_qs(urlsplit(L.jq(us[name]["path"], {**FS, "range": "1h", "tenant": "acme"})).query, keep_blank_values=True)
+    check("from" not in q and q["range"] == ["1h"], f"admin {name} path: a preset ignores from/to")
+q = parse_qs(urlsplit(L.jq(us["utilization"]["path"], {**FS, "range": "custom", "tenant": "*"})).query, keep_blank_values=True)
+check("tenant" not in q and q["from"] == [FT["from"]], "admin: own dates with the cleared tenant Select reads every tenant")
+check("tenant" not in parse_qs(urlsplit(L.jq(us["utilization"]["path"], {"range": "custom", "from": "1&tenant=x", "to": "2"})).query), "admin: a hostile from cannot name a tenant")
+dpa = next(d for d in admin if d["metadata"]["name"] == "sba-util-dates")
+check(dpa["kind"] == "RangePicker" and "queryParamFrom" not in dpa["spec"]["widgetData"] and "queryParamTo" not in dpa["spec"]["widgetData"], "the admin utilization date picker names no query parameter (it writes range=custom, from, to)")
+resolve(admin, "sba-util-dates", {})
+for nm, docs in (("costs-range", tw), ("sba-range", admin)):
+    sel = next(d for d in docs if d["metadata"]["name"] == nm)["spec"]["widgetData"]
+    check([o["value"] for o in sel["options"]] == ["1h", "1d", "7d", "30d", "custom"] and sel["options"][-1]["labelKey"] == "app.showback.common.own-dates" and sel["options"][-1]["label"] == "Own dates" and "defaultValue" not in sel, f"{nm}: option custom 'Own dates' with its key, no default of its own (last day stays the read default)")
 AUF = ura["spec"]["filter"]
 AU = {"range": "7d", "tenant": "",
       "utilization": {"items": [{"tenant": "acme", "feed": "compute", "metric": "compute.cpu", "unit": "core", "windows": 15, "avg": 6.2, "peak": 12, "latest": 9}, {"tenant": "globex", "feed": "compute", "metric": "compute.cpu", "unit": "core", "windows": 1, "avg": 1000, "peak": 1000, "latest": 1000}]},

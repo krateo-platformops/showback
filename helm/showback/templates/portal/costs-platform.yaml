@@ -34,7 +34,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["rangepickers"]
-    resourceNames: ["sba-dates"]
+    resourceNames: ["sba-dates", "sba-util-dates"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["tabs"]
