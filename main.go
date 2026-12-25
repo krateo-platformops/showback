@@ -30,6 +30,7 @@ import (
 	"github.com/krateo-platformops/showback/internal/handlers"
 	"github.com/krateo-platformops/showback/internal/startup"
 	"github.com/krateo-platformops/showback/internal/store"
+	"github.com/krateo-platformops/showback/internal/telemetry"
 )
 
 // The fence report looks back this far and runs this often (it limits the report only: the fence itself has no horizon).
@@ -172,21 +173,27 @@ func main() {
 	mux := http.NewServeMux()
 	handlers.Routes(mux, st, log, az, opts...)
 
+	// One OpenTelemetry server span per HTTP call (route pattern, method, status; nothing a caller typed), only when an OTLP endpoint is set
+	// (OTEL_EXPORTER_OTLP_ENDPOINT). A failure to start it is logged and never stops the service: measuring must not break billing.
+	flushTraces, tracing, terr := telemetry.Setup(context.Background())
+	if terr != nil {
+		log.Warn("tracing not started", slog.Any("err", terr))
+	} else if tracing {
+		log.Info("tracing on", slog.String("service", telemetry.ServiceName))
+	}
+
 	srv := &http.Server{
 		Addr:              ":" + envStr("PORT", "8080"),
-		Handler:           gate.Wrap(mux),
+		Handler:           telemetry.Middleware(gate.Wrap(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	go func() {
-		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sctx)
-	}()
+	// On a stop: requests in flight are finished and the last spans are sent, within startup.ShutdownLimit; main waits for that on every way out.
+	waitShutdown := startup.OnDone(ctx, srv, startup.ShutdownLimit, flushTraces)
+	defer waitShutdown()
 
 	// The HTTP server is up before ClickHouse is: /healthz answers 200 (liveness, so a pod that is correctly waiting is not killed),
 	// /readyz answers 503 and the data endpoints 503 until the schema is migrated.
