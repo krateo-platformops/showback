@@ -159,5 +159,42 @@ check(lacks(c2), "PLANTED CONTROL: a subtitle without its key is reported")
 c3 = copy.deepcopy(rows[0]); next(c for c in c3 if c["valueKey"] == "limit")["decimalValue"] = 100.5
 check(not isinstance(cell(c3, "limit")["decimalValue"], str), "PLANTED CONTROL: a number where a string belongs is not a string")
 
+# 6. tenancy.word=organization: no visible text of the Budgets pages says tenant; each text that changes has its -organization key
+VIS = {"title", "label", "text", "subtitle", "subTitle", "description", "placeholder", "stringValue", "prefix", "message"}
+def visible(node, out):
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k in VIS and isinstance(v, str):
+                out.append(v)
+            else:
+                visible(v, out)
+    elif isinstance(node, list):
+        for v in node:
+            visible(v, out)
+    return out
+def budget_widgets(extra):
+    tmp = tempfile.mkdtemp()
+    try:
+        ds = L.render(tmp, *ON, *extra)
+    finally:
+        shutil.rmtree(tmp)
+    ad = [d for d in ds if d["metadata"].get("namespace") == NS and (d["metadata"]["name"].startswith("budgets-") or d["metadata"]["name"] == "page-budgets-admin") and d["apiVersion"].startswith(L.GROUP)]
+    p = next(d for d in ds if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-budgets-page")
+    return ds, ad + [d for d in L.template_objects(p, "acme", "acme") if d["apiVersion"].startswith(L.GROUP)]
+word = re.compile(r"\btenants?\b", re.I)
+_, w_default = budget_widgets([])
+_, w_org = budget_widgets(["--set", "tenancy.word=organization"])
+said = lambda ws: [t for w in ws for t in visible(w["spec"].get("widgetData", {}), []) if word.search(t)]
+check(said(w_default), "PLANTED CONTROL: with the default word the detector finds the texts that say tenant")
+check(not said(w_org), f"with organization no visible text of the Budgets pages says tenant {said(w_org)}")
+okeys = set(re.findall(r"app\.showback\.[a-z0-9.\-]+-organization", json.dumps(w_org)))
+check({"app.showback.budgets.form.help.scope-kind-organization", "app.showback.budgets.form.scope-name-organization", "app.showback.budgets.form.help.description-organization",
+       "app.showback.costs.org-organization", "app.showback.common.tenant-organization"} <= okeys, f"the changed texts carry their -organization keys ({sorted(okeys)})")
+check(not re.search(r"-organization", json.dumps(w_default)), "the default render has no -organization key")
+aft_org = next(d for d in budget_widgets(["--set", "tenancy.word=organization"])[0] if d["kind"] == "RESTAction" and d["metadata"]["name"] == "showback-budgets-platform")
+tb = next(w for w in w_org if w["kind"] == "Table" and w["metadata"]["name"] == "budgets-admin-table")
+rows_org = L.resolve(tb, json.loads(L.run("jq", "-c", aft_org["spec"]["filter"], inp=json.dumps(k8s)).stdout))[0]["dataSource"]
+check(all(not word.search(c.get("stringValue", "")) for r in rows_org for c in r), "the scope cells of the admin table do not say tenant with organization")
+
 print(f"== {len(fails)} failed")
 sys.exit(1 if fails else 0)

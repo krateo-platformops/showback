@@ -16,7 +16,8 @@ def stat: if (.evaluated // false) | not then ["pending", "Not evaluated yet", "
 def data: if (.priceGap // false) then ["gap", "Some usage has no price", "app.showback.budgets.data.gap", "warning"] elif (.dataStale // false) then ["late", "Data is late", "app.showback.budgets.data.late", "warning"] else ["complete", "Complete", "app.showback.budgets.data.complete", "success"] end;
 def tag(k; t): { valueKey: k, kind: "tag", stringValue: t[1], stringValueKey: t[2], color: t[3] };
 def marks: if ((.crossed // []) | length) == 0 then "-" else ((.crossed // []) | map(tostring + " %") | join(", ")) end;
-def brow($admin): [ cell("name"; .name) ] + (if $admin then [ cell("scope"; ((.scopeKind // "") + ": " + (.scope // ""))) ] else [] end)
+def kindname: ({org: "{{ include "portal.tenancyText" (list . "org" "platform") }}", tenant: "{{ include "portal.tenancyText" (list . "tenant" "organization") }}"}[.] // .);
+def brow($admin): [ cell("name"; .name) ] + (if $admin then [ cell("scope"; (((.scopeKind // "") | kindname) + ": " + (.scope // ""))) ] else [] end)
   + [ { valueKey: "limit", kind: "jsonSchemaType", type: "decimal", decimalValue: (.limit // "0") }, cell("currency"; (.currency // "")),
       { valueKey: "spent", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.spent // "") | if . == "" then "0" else . end) },
       cell("used"; (if (.evaluated // false) then ((.percentUsed // "0") + " %") else "-" end)), cell("crossed"; marks), tag("status"; stat), tag("data"; data) ];
@@ -53,7 +54,7 @@ spec:
 {{- $ns := .ns -}}
 {{- $root := .root -}}
 {{- $nav := $root.Values.portal.composition.nav.budgets -}}
-{{- $defs := include "showback.budgets.defs" . | replace "\n" " " -}}
+{{- $defs := include "showback.budgets.defs" $root | replace "\n" " " -}}
 {{ include "showback.budgets.tenantRESTAction" . }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -266,7 +267,7 @@ spec:
 {{- $root := . -}}
 {{- $ns := .Values.tenantView.namespace -}}
 {{- $nav := .Values.portal.composition.nav.budgetsAdmin -}}
-{{- $defs := include "showback.budgets.defs" . | replace "\n" " " -}}
+{{- $defs := include "showback.budgets.defs" $root | replace "\n" " " -}}
 {{ include "showback.budgets.adminRESTAction" . }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -365,14 +366,14 @@ spec:
           type: string
           title: Counts
           titleKey: app.showback.budgets.col.scope
-          description: What the budget counts. An organization, a tenant, a blueprint, or the rows that carry one tag
-          descriptionKey: app.showback.budgets.form.help.scope-kind
+          description: {{ include "portal.tenancyText" (list $root "What the budget counts. An organization, a tenant, a blueprint, or the rows that carry one tag" "What the budget counts. A platform, an organization, a blueprint, or the rows that carry one tag") | quote }}
+          descriptionKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.help.scope-kind") }}
           enum: [org, tenant, blueprint, tag]
           default: tenant
         scopeName:
           type: string
-          title: Name of the organization, tenant or blueprint
-          titleKey: app.showback.budgets.form.scope-name
+          title: {{ include "portal.tenancyText" (list $root "Name of the organization, tenant or blueprint" "Name of the platform, organization or blueprint") | quote }}
+          titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.scope-name") }}
           description: Leave empty for a tag
           descriptionKey: app.showback.budgets.form.help.scope-name
         tagKey:
@@ -411,13 +412,13 @@ spec:
           type: string
           title: Description
           titleKey: app.showback.common.description
-          description: A note for the admins; the tenant does not see it
-          descriptionKey: app.showback.budgets.form.help.description
+          description: {{ include "portal.tenancyText" (list $root "A note for the admins; the tenant does not see it" "A note for the admins; the organization does not see it") | quote }}
+          descriptionKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.help.description") }}
     optionLabels:
       - name: scopeKind
         options:
-          - {value: org, label: Organization, labelKey: app.showback.costs.org}
-          - {value: tenant, label: tenant, labelKey: app.showback.common.tenant}
+          - {value: org, label: {{ include "portal.tenancyText" (list $root "Organization" "Platform") }}, labelKey: {{ include "portal.tenancyKey" (list $root "app.showback.costs.org") }}}
+          - {value: tenant, label: {{ include "portal.tenancyText" (list $root "tenant" "Organization") }}, labelKey: {{ include "portal.tenancyKey" (list $root "app.showback.common.tenant") }}}
           - {value: blueprint, label: blueprint, labelKey: app.showback.common.blueprint}
           - {value: tag, label: Tag, labelKey: app.showback.costs.col.tag}
     submitActionId: create-budget
