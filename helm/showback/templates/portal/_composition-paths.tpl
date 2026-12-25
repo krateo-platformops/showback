@@ -22,7 +22,7 @@ the page shows its error) and are @uri-encoded, so a value can never add a param
 ((.range // "") | tostring | if test("^(1h|1d|7d|30d|custom)$") then . else "1d" end) as $rg | ((.from // "") | tostring | if test("^[0-9]{1,10}$") then (tonumber | todate) else . end) as $wf | ((.to // "") | tostring | if test("^[0-9]{1,10}$") then (tonumber | todate) else . end) as $wt | (if $rg == "custom" and ($wf != "" or $wt != "") then "from=" + ($wf | @uri) + "&to=" + ($wt | @uri) elif $rg == "custom" then "range=1d" else "range=" + $rg end) as $win |
 {{- end }}
 
-{{/* Call: include "showback.costs.path" "rows|byComposition|compositions|feeds|credit|items|resources|utilization|utilizationByComposition" */}}
+{{/* Call: include "showback.costs.path" "rows|byComposition|compositions|feeds|credit|coverage|items|resources|utilization|utilizationByComposition" */}}
 {{- define "showback.costs.path" -}}
 {{- if eq . "rows" -}}
 ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/showback?tenant=__TENANT__&granularity=monthly&from=" + $r[0] + "&to=" + $r[1] }
@@ -38,6 +38,8 @@ ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/showbac
 /v1/budgets?tenant=__TENANT__
 {{- else if eq . "items" -}}
 ${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/composition-items?tenant=__TENANT__&composition_id=" + ((.composition // "") | tostring | @uri) + "&from=" + $r[0] + "&to=" + $r[1] }
+{{- else if eq . "coverage" -}}
+${ {{ include "showback.costs.monthPrelude" . | replace "\n" " " }} "/v1/coverage?tenant=__TENANT__&from=" + $r[0] + "T00:00:00Z&to=" + $r[1] + "T00:00:00Z" }
 {{- else if eq . "resources" -}}
 ${ "/v1/resources?tenant=__TENANT__&composition_id=" + ((.composition // "") | tostring | @uri) }
 {{- else if eq . "utilization" -}}
@@ -52,7 +54,7 @@ ${ {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} "/v1/utiliza
 {{/* A CEL list literal of the paths of one RESTAction (costs | composition), with the tenant spliced in: the guard's allow-list. */}}
 {{- define "showback.costs.pathsCEL" -}}
 {{- $names := list -}}
-{{- if eq . "costs" }}{{ $names = list "rows" "byComposition" "compositions" "feeds" "credit" }}
+{{- if eq . "costs" }}{{ $names = list "rows" "byComposition" "compositions" "feeds" "credit" "coverage" }}
 {{- else if eq . "composition" }}{{ $names = list "items" "resources" "compositions" }}
 {{- else if eq . "utilization" }}{{ $names = list "utilization" "utilizationByComposition" "compositions" }}
 {{- else if eq . "budgets" }}{{ $names = list "budgets" }}
