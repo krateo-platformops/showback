@@ -16,7 +16,7 @@ FROM
         metric,
         currency,
         -- keys in sorted order: GROUP BY over a Map compares it in stored order, so the same tags in another order would be two rows
-        CAST(arraySort(t -> t.1, arrayFilter(t -> NOT has(['basis', 'composition_id', 'blueprint_version', 'registry', 'storage_class', 'class', 'sandbox_run_id', 'charge', 'charge_type'], t.1), arrayZip(mapKeys(tags), mapValues(tags)))), 'Map(String, String)') AS utags,
+        CAST(arraySort(t -> t.1, arrayFilter(t -> NOT has(['basis', 'composition_id', 'blueprint_version', 'registry', 'storage_class', 'class', 'sandbox_run_id', 'charge', 'charge_type', 'krateo.io/request-defaults'], t.1), arrayZip(mapKeys(tags), mapValues(tags)))), 'Map(String, String)') AS utags,
         sum(quantity)             AS quantity,
         sum(assumeNotNull(cost))  AS cost
     FROM {{database}}.showback_rated

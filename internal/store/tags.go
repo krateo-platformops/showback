@@ -22,7 +22,7 @@ var tagKeyRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 // pose as the composition, the class or the basis of a row.
 var ReservedTagNames = map[string]bool{
 	"basis": true, "composition_id": true, "blueprint_version": true, "registry": true, "storage_class": true, "class": true,
-	"sandbox_run_id": true, "charge": true, "charge_type": true,
+	"sandbox_run_id": true, "charge": true, "charge_type": true, "krateo.io/request-defaults": true,
 }
 
 // ValidateTags refuses tags beyond the bounds: at most MaxTags entries; a key of 1..63 bytes of letters, digits and . _ / -; a value of
