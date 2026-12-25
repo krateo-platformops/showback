@@ -1,0 +1,92 @@
+# auth.jwt.caBundle: empty renders nothing (the same Deployment as before); a ConfigMap is mounted as a directory and the program is
+# pointed at the file; it is refused with a jwksUrl that is not https:// and with no jwksUrl.
+suite: auth.jwt.caBundle
+release: {name: t, namespace: krateo-system}
+templates: [templates/deployment.yaml]
+values: [../ci/render-values.yaml]
+tests:
+  - it: renders nothing of it by default
+    asserts:
+      - notExists: {path: spec.template.spec.volumes}
+      - notExists: {path: "spec.template.spec.containers[0].volumeMounts"}
+  - it: renders nothing of it with an http .svc jwksUrl and no CA
+    set:
+      auth.adminGroups: [platform-admins]
+      auth.jwt: {jwksUrl: "http://authn.krateo-system.svc:8082/.well-known/jwks.json", issuer: krateo.io}
+    asserts:
+      - isKind: {of: Deployment}
+      - notExists: {path: spec.template.spec.volumes}
+      - notExists: {path: "spec.template.spec.containers[0].volumeMounts"}
+  - it: mounts the ConfigMap read-only as a directory and points the program at the file
+    set:
+      auth.adminGroups: [platform-admins]
+      auth.jwt:
+        jwksUrl: "https://authn.krateo-system.svc:8443/.well-known/jwks.json"
+        issuer: krateo.io
+        caBundle: {configMap: krateo-internal-ca}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].env"
+          content: {name: AUTH_JWT_CA_FILE, value: /etc/showback/jwks-ca/ca.crt}
+      - contains:
+          path: "spec.template.spec.containers[0].volumeMounts"
+          content: {name: jwks-ca, mountPath: /etc/showback/jwks-ca, readOnly: true}
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: jwks-ca
+              configMap:
+                name: krateo-internal-ca
+                items: [{key: ca.crt, path: ca.crt}]
+  - it: takes another key name
+    set:
+      auth.adminGroups: [platform-admins]
+      auth.jwt:
+        jwksUrl: "https://authn.krateo-system.svc:8443/.well-known/jwks.json"
+        issuer: krateo.io
+        caBundle: {configMap: bundle, key: root.pem}
+    asserts:
+      - contains:
+          path: "spec.template.spec.containers[0].env"
+          content: {name: AUTH_JWT_CA_FILE, value: /etc/showback/jwks-ca/root.pem}
+  - it: sits beside the ClickHouse CA, each with its own volume
+    set:
+      clickhouse.address: "ch.example.test:9440"
+      clickhouse.tls: {enabled: true, caBundle: {configMap: ch-ca}}
+      auth.adminGroups: [platform-admins]
+      auth.jwt:
+        jwksUrl: "https://authn.krateo-system.svc:8443/.well-known/jwks.json"
+        issuer: krateo.io
+        caBundle: {configMap: krateo-internal-ca}
+    asserts:
+      - lengthEqual: {path: spec.template.spec.volumes, count: 2}
+      - lengthEqual: {path: "spec.template.spec.containers[0].volumeMounts", count: 2}
+  - it: is refused with an http jwksUrl (the CA would be ignored)
+    set:
+      auth.adminGroups: [platform-admins]
+      auth.jwt:
+        jwksUrl: "http://authn.krateo-system.svc:8082/.well-known/jwks.json"
+        issuer: krateo.io
+        caBundle: {configMap: krateo-internal-ca}
+    asserts:
+      - failedTemplate: {errorPattern: "auth.jwt.caBundle is set but auth.jwt.jwksUrl does not start with https"}
+  - it: is refused with no jwksUrl
+    set: {auth.jwt.caBundle.configMap: krateo-internal-ca}
+    asserts:
+      - failedTemplate: {errorPattern: "auth.jwt.caBundle is set but auth.jwt.jwksUrl is empty"}
+  - it: is refused with an empty key
+    set:
+      auth.adminGroups: [platform-admins]
+      auth.jwt:
+        jwksUrl: "https://authn.krateo-system.svc:8443/.well-known/jwks.json"
+        issuer: krateo.io
+        caBundle: {configMap: krateo-internal-ca, key: ""}
+    asserts:
+      - failedTemplate: {}
+  - it: renders with caBundle removed (an upgrade with --reuse-values carries old values without it)
+    values:
+      - ../ci/render-values.yaml
+      - values/null-jwt-ca.yaml
+    asserts:
+      - isKind: {of: Deployment}
+      - notExists: {path: spec.template.spec.volumes}
