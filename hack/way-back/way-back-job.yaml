@@ -5,7 +5,7 @@
 #   __CLICKHOUSE_PORT__   ClickHouse native port, usually 9000
 #   __PASSWORD_SECRET__   the Secret holding showback_app's password (the one showback's Deployment reads)
 #   __PASSWORD_KEY__      the key inside that Secret
-# Refuse to apply a file that still contains "__": grep -q __ rendered.yaml && echo UNFILLED
+# Refuse to apply a file that still has a placeholder left: grep -qE '__[A-Z]' rendered.yaml && echo UNFILLED
 # The ConfigMap carries way-back.sh and price_dict.sql from this folder (no password in either); create it with
 #   kubectl -n __NAMESPACE__ create configmap showback-way-back --from-file=way-back.sh --from-file=price_dict.sql
 # Exit status: the Job succeeds only if the script exits 0. Its log is the script's filtered output: empty on success, only
