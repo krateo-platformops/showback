@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Changed (the Budgets pages: change, delete, create in a side panel, lists)
+
+- **What.** The admin page is titled *All budgets*. Each row has a menu with *Change* (limit, thresholds, note, in a side panel) and *Delete* (after a confirmation); the *Create budget* button at the top right opens the form in a side panel instead of the form sitting below the table; organization, tenant and blueprint are picked from lists (three new RESTActions `showback-budgets-options-org|tenant|blueprint`, a GET of the monthly overview as the signed-in person); the limit is a number field; money is grouped; *Complete* is plain text and only a gap is a coloured tag; a missing value shows "—"; *Used* comes right after the status; the form is one section (its name field is now `budgetName`); a failed read shows one title and a *Try again* button.
+- **Before you upgrade:** nothing to switch on. The new Roles name the new widgets and RESTActions; the key `app.showback.budgets.admin.subtitle` changed its text and `app.showback.budgets.error.text` and `app.showback.budgets.form.heading` are no longer used. The frontend floor is unchanged.
+
 ### Changed (one more platform tag: `krateo.io/request-defaults`)
 
 - **What.** The key `krateo.io/request-defaults` is one of the platform's own tag keys, like `basis` and `class`: a caller's tag cannot use it, and it is left out of the tag catalogue and the per-tag-set rollup.

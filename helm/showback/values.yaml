@@ -312,7 +312,7 @@ portal:
       budgetsAdmin:
         path: /budgets-admin
         group: Administration
-        label: Budgets (all)
+        label: All budgets
         icon: fa-gauge-high
         order: "39"
     # The AI credit bar of the tenant Costs page reads GET /v1/credit, which reads ONE entry of the ConfigMap the credit enforcer (the
