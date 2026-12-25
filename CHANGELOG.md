@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added (response times: one OpenTelemetry server span per HTTP call)
+
+- **Why.** Response times are measured for the platform's services; showback recorded no timing of its calls.
+- **What.** With `otel.endpoint` set (default empty = off), one span per call with the route pattern, method and status code, service name `showback`;
+  never a tenant, a query string or a person. `/healthz` and `/readyz` are not traced. New dependencies: the OpenTelemetry SDK and OTLP/HTTP trace exporter.
+- **Fixed in the same change:** requests in flight are finished and spans are sent before the process ends (on a stop it waits for both, at most 10 seconds, below the 30 seconds Kubernetes gives a pod by default).
+- **Before you upgrade:** nothing changes unless `otel.endpoint` is set.
+
 ### Changed (frontend floor 1.8.242)
 
 - **Before you upgrade:** the frontend and frontend-crds floor of the chart (`krateo.io/requires-frontend`, `requires-frontend-crd`) goes from 1.8.236 to **1.8.242**, the first frontend whose translation files carry the texts of the Costs tab (`app.showback.costs.*`, Italian and English, with the translated "Untagged" cell). Below it the tab still works and shows its English texts. The installer refuses a pin below the floor.

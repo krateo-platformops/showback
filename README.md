@@ -529,6 +529,24 @@ closes it: the driver's connection lifetime, `ConnMaxLifetime`, one hour by defa
 
 Requires **ClickHouse ≥ 24.12** (refreshable materialized views). Migrations also replace the rating view's query in place with `ALTER TABLE ... MODIFY QUERY` on a view with a `TO` table, which needs no setting from ClickHouse 23.11 (up to 23.10 it required the experimental `allow_experimental_alter_materialized_view_structure`; showback sends none).
 
+## Response times (OpenTelemetry spans)
+
+Showback records one OpenTelemetry server span per HTTP call, so the response time of every route can be measured. Off by default: it starts
+only when an OTLP/HTTP endpoint is set (`otel.endpoint` in the chart, the key and shape authn's chart uses; the service reads
+`OTEL_EXPORTER_OTLP_ENDPOINT`, or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`). A base address is enough (`http://<collector>:4318`: the exporter
+appends `/v1/traces`).
+
+- **What a span holds, and nothing more:** the name `METHOD route`, `http.request.method`, `http.route`, `http.response.status_code`, and the
+  service name `showback`. The route is the registered PATTERN (`/v1/showback`), never the address with its parameters; a call that matches
+  no route is `unmatched`; an unknown method is `_OTHER`. No query string (it holds the tenant), no header, no tenant, composition id or
+  person. A 5xx response marks the span as an error.
+- **Every call is recorded**, whatever the caller's `traceparent` says (a caller that sends "not sampled" does not make its calls disappear from the response times: the spans exist to measure). The caller's trace id and span parent are kept, so a call can be followed from the caller.
+- **Not traced:** `/healthz`, `/readyz` and `/metrics`. A call refused while ClickHouse is still being waited for is traced like any other.
+- **A failure to start tracing is logged and never stops the service.** Spans are flushed on shutdown.
+- **Tests.** Against a stand-in collector the batch arrives at `/v1/traces` and contains the route pattern while a tenant's name, an invented
+  path and an invented method appear nowhere in the bytes sent (with a control that the capture sees the route); against a real
+  OpenTelemetry collector (`hack/telemetry/real-collector.sh`) the span arrives and the same holds for what the collector wrote.
+
 ## Retention
 
 Raw rows are kept for a configurable time, the daily rollups forever.
