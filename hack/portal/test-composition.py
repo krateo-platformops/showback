@@ -54,7 +54,7 @@ check(all(gates.values()), f"portal.composition.enabled is refused without porta
 
 # 2. widgets
 admin = [d for d in on if d["apiVersion"].startswith(L.GROUP) and d["metadata"]["namespace"] == NS and (d["metadata"]["name"].startswith(("sba-", "sbc-")) or d["metadata"]["name"] == "page-showback-admin")]
-check(len(admin) == 38, f"admin page: 38 widgets (the error notice included, the utilization tab and its date picker, the 14 of the Costs tab) ({len(admin)})")
+check(len(admin) == 39, f"admin page: 39 widgets (the error notice included, the utilization tab and its date picker, the Costs tab with its own date picker, 14 of its own) ({len(admin)})")
 def carried(name):
     """The JSON document a generating policy carries, with its placeholders substituted as the policy does."""
     pol = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
@@ -455,7 +455,7 @@ check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] 
 for n in ("costs-range", "costs-heading-utilization", "costs-heading-utilization-compositions"):
     resolve(tw, n, uo)
 sel = next(d for d in tw if d["metadata"]["name"] == "costs-range")["spec"]["widgetData"]
-check(sel["queryParam"] == "range" and [o["value"] for o in sel["options"]] == ["1h", "1d", "7d", "30d"] and "defaultValue" not in sel and sel["placeholder"] == "Last day", "the range Select is bound to ?range with the four presets and no preset of its own: a missing range is the last day")
+check(sel["queryParam"] == "range" and [o["value"] for o in sel["options"]] == ["1h", "1d", "7d", "30d", "custom"] and "defaultValue" not in sel and sel["placeholder"] == "Last day", "the range Select is bound to ?range with the four presets plus own dates and no preset of its own: a missing range is the last day")
 check("range" in next(d for d in tw if d["metadata"]["name"] == "page-costs")["metadata"]["annotations"]["krateo.io/filter-keys"], "the page root lists range among its filter keys")
 sel_ids = [x["id"] for x in next(d for d in tw if d["metadata"]["name"] == "costs-filters")["spec"]["resourcesRefs"]["items"]]
 check(sel_ids == ["month", "range", "dates"], "the filters row holds the month, the range and the date picker")
