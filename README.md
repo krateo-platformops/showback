@@ -659,18 +659,16 @@ path, so a tenant's page can only name its own tenant); a read across tenants (n
 does: `401` without a token or with one that does not verify, `403` for a user that is not an admin. `composition_id` and `by` need a `tenant`.
 
 **Pages.** The tenant **Costs** page has a *Utilization range* Select (last hour, day, 7 days, 30 days; `?range=`; no range in the address means the last day, the Select has no preset of its own) and, next to it, a
-date range picker for a custom window (`?from=` and `?to=`, whole days as RFC 3339 times in the viewer's time zone; set, they win over the Select; clearing
-the picker returns to the preset), a table per
+date range picker for own dates (the picker names no query parameter: picking dates writes `?range=custom` plus `?from=` and `?to=` in whole seconds since 1970, and the Select then reads *Own dates*; `from` and `to` count only when `range` is `custom`, so choosing a preset in the Select reads the preset even while the dates are still in the address; clearing the picker returns to the preset), a table per
 metric (average, peak, latest, windows) and a table per composition; a composition's detail view shows that composition's rows. The admin
 **Showback** page has a **Utilization** tab with the same range Select and date picker and a tenant Select (clear it for every tenant), a row per tenant and
 metric, and, once a tenant is picked, its compositions. Both read through their own RESTAction (`showback-tenant-utilization` in each tenant
 namespace, pinned by the guard policy like the other two; `showback-utilization-platform` in the showback namespace, which forwards the admin's
-token). Values are shown to four decimals; the API's are exact. The RESTActions pass `from` and `to` to the API unchanged
+token). Values are shown to four decimals; the API's are exact. For `range=custom` the RESTActions turn the seconds into the RFC 3339 times
+the API expects (a value of up to ten digits; anything else is passed on as it is, so the API refuses it) and pass them on
 (URL-encoded, so a value can never add a parameter: the tenant stays the one fixed from the namespace, once, in the path the guard policy pins) and
 the API validates them (RFC 3339, `from` before `to`, at most 400 days, not older than the raw retention); its error is what the page shows. The date
-picker is the RangePicker widget with `queryParamFrom: from` and `queryParamTo: to`, which needs **frontend and frontend-crds 1.8.231 or later** (1.8.221 for the picker; 1.8.231 for the translation keys of every text)
-(the chart's `krateo.io/requires-frontend` and `requires-frontend-crd` annotations, which the installer enforces as a floor on the pin; older, the
-CRD prunes the two fields and the picker writes epoch seconds plus `range=custom`, which the API refuses). **Not in the pages yet:** a chart of the series
+picker is the RangePicker widget without `queryParamFrom` and `queryParamTo`: a picker that names no parameter writes `range=custom` plus `from` and `to` in whole seconds since 1970 (the frontend does that, confirmed by its maintainers), and the chart's floor is **frontend and frontend-crds 1.8.242** (the chart's `krateo.io/requires-frontend` and `requires-frontend-crd` annotations, which the installer enforces as a floor on the pin; 1.8.245 also repairs the tab that was lost when the address changes, which is recommended and not a floor). Until a person has picked both dates, *Own dates* shows the last day with a line above the tables that says so. The admin **Costs** tab has its own date picker, which writes `dayFrom` and `dayTo` (RFC 3339, read as whole days) and so shares no name with the Utilization tab: whoever picks dates in one tab and changes to the other finds the other's dates untouched and unread, in both directions (a test keeps values of each in the address and reads the other tab). The picker of the Costs tab needs the frontend's 1.8.221 CRD (older, it prunes the two names and writes seconds that the Costs tab does not read). **Not in the pages yet:** a chart of the series
 (the API serves it).
 
 

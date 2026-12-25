@@ -262,7 +262,8 @@ tests:
       - notMatchRegex: {path: 'spec.variables[3].expression', pattern: "[?&]tag=|tagKey=[^c]"}
       - notMatchRegex: {path: 'spec.variables[4].expression', pattern: "[?&]tag=|tagKey=[^c]"}
       - notMatchRegex: {path: 'spec.variables[5].expression', pattern: "[?&]tag=|tagKey=[^c]"}
-      - matchRegex: {path: 'spec.variables[5].expression', pattern: '\(\.from // ""\) \| tostring\) as \$wf'}
+      - matchRegex: {path: 'spec.variables[5].expression', pattern: '\(\.from // ""\) \| tostring \| if test\("\^\[0-9\]\{1,10\}\$"\) then \(tonumber \| todate\) else \. end\) as \$wf'}
+      - matchRegex: {path: 'spec.variables[5].expression', pattern: '\$rg == "custom" and'}
       - matchRegex: {path: 'spec.variables[5].expression', pattern: '"from=" \+ \(\$wf \| @uri\) \+ "&to=" \+ \(\$wt \| @uri\)'}
       - notMatchRegex: {path: 'spec.variables[5].expression', pattern: "/v1/feeds|/v1/credit"}
       - matchRegex: {path: 'spec.validations[3].message', pattern: 'showback-tenant-composition and showback-tenant-utilization'}
@@ -319,7 +320,7 @@ tests:
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'name: costs-range'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'queryParam: range'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'kind: RangePicker\nmetadata:\n  name: costs-dates'}
-      - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'queryParamFrom: from\n\s+queryParamTo: to'}
+      - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'queryParamFrom'}
       - matchRegex: {path: 'spec.variables[2].expression', pattern: '"resourceNames": dyn\(\[dyn\("costs-dates"\)\]\), "resources": dyn\(\[dyn\("rangepickers"\)\]\)'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'name: costs-utilization\n'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'name: costs-utilization-compositions'}
@@ -347,14 +348,14 @@ tests:
       - isKind: {of: Select}
       - equal: {path: spec.widgetData.queryParam, value: range}
       - notExists: {path: spec.widgetData.defaultValue}
-  - it: the admin Utilization tab has a RangePicker writing from and to, next to the range Select
+  - it: the admin Utilization tab has a RangePicker (range=custom, from, to in seconds), next to the range Select
     set: *on
     template: templates/portal/costs-platform.yaml
-    documentSelector: {path: metadata.name, value: sba-dates}
+    documentSelector: {path: metadata.name, value: sba-util-dates}
     asserts:
       - isKind: {of: RangePicker}
-      - equal: {path: spec.widgetData.queryParamFrom, value: from}
-      - equal: {path: spec.widgetData.queryParamTo, value: to}
+      - notExists: {path: spec.widgetData.queryParamFrom}
+      - notExists: {path: spec.widgetData.queryParamTo}
       - equal: {path: spec.widgetData.format, value: YYYY-MM-DD}
   - it: the admin utilization filters row lists the RangePicker, and its Role names it
     set: *on

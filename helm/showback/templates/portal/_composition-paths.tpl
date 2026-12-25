@@ -11,13 +11,15 @@ def nxt($m): ($m[0:4] | tonumber) as $y | ($m[5:7] | tonumber) as $n | (if $n ==
 {{- end }}
 
 {{/*
-The window of the utilization reads. `from` and `to` (the RangePicker of the page writes them, RFC 3339) are passed to the API unchanged but
-@uri-encoded, so a value can never add a parameter (a tenant least of all); the API validates them and the page shows its error. When either
-is set they win over `range` (the API ignores a range next to both). Otherwise the range is one of the four presets, anything else (or none) is
-a day: the Select of the page writes `range`. $rg is the preset, $win the query fragment of the window.
+The window of the utilization reads. The Select of the page writes `range` (1h, 1d, 7d, 30d, or custom: "Own dates"); the RangePicker, which names no
+query parameter of its own, writes `range=custom` and `from` and `to` as whole seconds since 1970. Only when `range` is custom are `from` and `to` used: they
+become the RFC 3339 times the API expects (a value of up to ten digits is converted; anything else is passed on as it is, and the API refuses it, so
+the page shows its error) and are @uri-encoded, so a value can never add a parameter (a tenant least of all). One of the two alone, or a `to` before the
+`from`, is the API's refusal. custom with neither is the last day. Otherwise the range is one of the four presets, anything else (or none) is a day, and
+`from` and `to` are ignored. $rg is the preset (or custom), $win the query fragment of the window.
 */}}
 {{- define "showback.costs.rangePrelude" -}}
-((.range // "") | tostring | if test("^(1h|1d|7d|30d)$") then . else "1d" end) as $rg | ((.from // "") | tostring) as $wf | ((.to // "") | tostring) as $wt | (if $wf != "" or $wt != "" then "from=" + ($wf | @uri) + "&to=" + ($wt | @uri) else "range=" + $rg end) as $win |
+((.range // "") | tostring | if test("^(1h|1d|7d|30d|custom)$") then . else "1d" end) as $rg | ((.from // "") | tostring | if test("^[0-9]{1,10}$") then (tonumber | todate) else . end) as $wf | ((.to // "") | tostring | if test("^[0-9]{1,10}$") then (tonumber | todate) else . end) as $wt | (if $rg == "custom" and ($wf != "" or $wt != "") then "from=" + ($wf | @uri) + "&to=" + ($wt | @uri) elif $rg == "custom" then "range=1d" else "range=" + $rg end) as $win |
 {{- end }}
 
 {{/* Call: include "showback.costs.path" "rows|byComposition|compositions|feeds|credit|items|resources|utilization|utilizationByComposition" */}}

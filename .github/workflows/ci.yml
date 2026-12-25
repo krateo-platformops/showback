@@ -140,6 +140,7 @@ jobs:
           python -I hack/portal/test-textkeys.py
           python -I hack/portal/test-rbac.py
           python -I hack/portal/test-tenancy-word.py
+          python -I hack/way-back/test-job-placeholders.py
       - name: The Budgets pages (valid widgets, the tenant's own budgets only, strings for numbers, keys for texts)
         # Needs the widget CRDs of the chart's floor (pulled anonymously) and jq. Planted controls inside.
         run: |

@@ -105,7 +105,7 @@ tenants offered are the tenant users of the tenant namespaces, read from the Kub
 {{ include "showback.costs.filterDefs" . }}
 {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} ((.tenant // "") | tostring | if . == "*" then "" else . end) as $t
 | def row: { feed: (.feed // ""), metric: .metric, unit: (.unit // ""), windows: (.windows // 0), avg: (.avg | r4), peak: (.peak | r4), latest: (.latest | r4) };
-  { range: $rg, tenant: $t,
+  { range: $rg, ownDatesWait: ($rg == "custom" and $wf == "" and $wt == ""), tenant: $t,
     tenants: ([ (.namespaces.items // [])[] | ((.metadata.labels // {})["krateo.io/tenant-user"] // "") | select(. != "") ] | unique),
     metrics: [ (.utilization.items // [])[] | { tenant: .tenant } + row ],
     compositions: (if $t == "" then [] else [ (.byComposition.items // [])[] | { composition: .composition } + row ] end),
@@ -157,7 +157,7 @@ spec:
 {{- $ns := .Values.tenantView.namespace -}}
 {{- $nav := .Values.portal.composition.nav.platform -}}
 {{- $ke := "[month]" -}}
-{{- $keR := "[month, range, from, to, tenant, org, blueprint, grain]" -}}
+{{- $keR := "[month, range, from, to, dayFrom, dayTo, tenant, org, blueprint, grain]" -}}
 {{- $keU := "[range, from, to, tenant]" -}}
 {{- $defs := include "showback.costs.defs" . | replace "\n" " " -}}
 {{ include "showback.costs.adminRESTAction" . }}
@@ -179,7 +179,7 @@ metadata:
     krateo.io/nav-label-key: app.showback.nav.showback
     krateo.io/nav-icon: {{ $nav.icon | quote }}
     krateo.io/nav-order: {{ $nav.order | quote }}
-    krateo.io/filter-keys: "month,range,from,to,tenant,org,blueprint,grain"
+    krateo.io/filter-keys: "month,range,from,to,dayFrom,dayTo,tenant,org,blueprint,grain"
     krateo.io/verbose: "true"
 spec:
   keyExtras: {{ $keR }}
@@ -598,14 +598,16 @@ spec:
     gap: middle
     items: []
   widgetDataTemplate:
+    # own dates chosen and no dates picked yet: a line says the last day is what is shown (it must not look like a result)
     # a failed read of the samples: the notice instead of the tables (which would say "no rows" for data that was not read)
     - forPath: items
-      expression: '${ [ { resourceRefId: "filters" } ] + (if ((.errors // []) | length) > 0 then [ { resourceRefId: "errors" } ] else [ { resourceRefId: "tenants" }, { resourceRefId: "heading" }, { resourceRefId: "compositions" } ] end) }'
+      expression: '${ [ { resourceRefId: "filters" } ] + (if ((.errors // []) | length) > 0 then [ { resourceRefId: "errors" } ] else (if (.ownDatesWait // false) then [ { resourceRefId: "wait" } ] else [] end) + [ { resourceRefId: "tenants" }, { resourceRefId: "heading" }, { resourceRefId: "compositions" } ] end) }'
   resourcesRefs:
     items:
       - {id: filters, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: sba-util-filters, namespace: {{ $ns }}}
       - {id: tenants, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: sba-util-tenants, namespace: {{ $ns }}}
       - {id: heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sba-heading-util-compositions, namespace: {{ $ns }}}
+      - {id: wait, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: sba-own-dates-wait, namespace: {{ $ns }}}
       - {id: compositions, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: sba-util-compositions, namespace: {{ $ns }}}
       - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: sba-error-notice, namespace: {{ $ns }}}
 ---
@@ -627,7 +629,7 @@ spec:
   resourcesRefs:
     items:
       - {id: range, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sba-range, namespace: {{ $ns }}}
-      - {id: dates, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rangepickers, verb: GET, name: sba-dates, namespace: {{ $ns }}}
+      - {id: dates, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rangepickers, verb: GET, name: sba-util-dates, namespace: {{ $ns }}}
       - {id: tenant, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: sba-tenant, namespace: {{ $ns }}}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -651,14 +653,33 @@ spec:
       - {label: Last day, labelKey: app.showback.common.last-day, value: 1d}
       - {label: Last 7 days, labelKey: app.showback.common.last-7-days, value: 7d}
       - {label: Last 30 days, labelKey: app.showback.common.last-30-days, value: 30d}
+      - {label: Own dates, labelKey: app.showback.common.own-dates, value: custom}
   resourcesRefs:
     items: []
 ---
-# A custom window (whole days, RFC 3339 in the viewer's zone) in ?from= and ?to=; when set it wins over the range Select. Needs frontend >= 1.8.221.
+# The Costs tab's window (whole days, RFC 3339 in the viewer's zone) in ?dayFrom= and ?dayTo=, names of its own: the Utilization tab's from and to are seconds, and neither tab reads what the other wrote. When set it wins over the month Select.
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: RangePicker
 metadata:
   name: sba-dates
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [dayFrom, dayTo]
+  widgetData:
+    # no placeholder: the frontend's own words, in the person's language
+    format: YYYY-MM-DD
+    size: middle
+    allowClear: true
+    queryParamFrom: dayFrom
+    queryParamTo: dayTo
+  resourcesRefs:
+    items: []
+---
+# A custom window (whole days) for the range Select's option "Own dates" of the Utilization tab: the picker names no query parameter, so it writes range=custom and from and to in whole seconds (the RESTAction converts them). The Costs tab has its own picker (sba-dates).
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: RangePicker
+metadata:
+  name: sba-util-dates
   namespace: {{ $ns }}
 spec:
   keyExtras: {{ $keU }}
@@ -667,8 +688,6 @@ spec:
     format: YYYY-MM-DD
     size: middle
     allowClear: true
-    queryParamFrom: from
-    queryParamTo: to
   resourcesRefs:
     items: []
 ---
@@ -695,6 +714,19 @@ spec:
   widgetDataTemplate:
     - forPath: options
       expression: '${ [ (.tenants // [])[] | { label: ., value: . } ] }'
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: sba-own-dates-wait
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    text: Pick the dates; until then the last day is shown.
+    textKey: app.showback.common.own-dates-wait
   resourcesRefs:
     items: []
 ---
