@@ -83,6 +83,8 @@ func (h *handler) routes() []route {
 		{"GET", "/v1/composition-items", AccessTenant, h.compositionItems},
 		// Utilization over a range (average, peak and latest of the stored windows, bucketed): see utilization.go. Like the reads above.
 		{"GET", "/v1/utilization", AccessTenantOrAdmin, h.utilization},
+		// How much of the compute feed's measured windows a period holds (see coverage.go): the line "usage was not measured for N minutes".
+		{"GET", "/v1/coverage", AccessTenantOrAdmin, h.coverage},
 		// The tenant's AI credit, from the credit state ConfigMap (see credit.go): per tenant only, no token, like the reads above.
 		{"GET", "/v1/credit", AccessTenant, h.creditRead},
 		// The tenant's own budgets (see budgets.go): per tenant only, no token, like the credit.

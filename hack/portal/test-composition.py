@@ -135,6 +135,12 @@ check(q == "/v1/showback?tenant=acme&granularity=monthly&from=2026-12-01&to=2027
 q = L.jq(costs_api["byComposition"], {"month": "2026-03"})
 check(q.endswith("&tagKey=composition_id") and "from=2026-03-01&to=2026-04-01" in q, f"by composition: {q}")
 check(L.jq(comp_api["items"], {"month": "bad", "composition": "a b"}).startswith("/v1/composition-items?tenant=acme&composition_id=a%20b&from="), "a composition id is encoded and a malformed month is this month")
+q = L.jq(costs_api["coverage"], {"month": "2026-12", "tenant": "globex"})
+check(q == "/v1/coverage?tenant=acme&from=2026-12-01T00:00:00Z&to=2027-01-01T00:00:00Z", f"coverage: the month as RFC 3339 midnights, the tenant acme first and once ({q})")
+q = L.jq(costs_api["coverage"], {"month": "bad&tenant=globex", "from": "2026-01-01T00:00:00Z", "to": "2026-12-31T00:00:00Z", "tenant": "globex"})
+check(q.count("tenant=") == 1 and q.startswith("/v1/coverage?tenant=acme&from=") and "globex" not in q and q.count("&") == 2, f"coverage: a malformed month is this month, from/to in the address and another tenant are not read ({q})")
+cov_stage = next(s_ for s_ in ras["showback-tenant-costs"]["spec"]["api"] if s_["name"] == "coverage")
+check(cov_stage["verb"] == "GET" and cov_stage.get("continueOnError") is True and cov_stage["errorKey"] == "coverageError" and "exportJwt" not in cov_stage and cov_stage["endpointRef"] == {"name": "showback-endpoint", "namespace": NS}, "the coverage stage is a tenant-pinned GET through the showback endpoint that cannot fail the page and forwards no JWT")
 check(costs_api["feeds"] == "/v1/feeds?tenant=acme" and costs_api["compositions"] == "/v1/resources?tenant=acme&type=composition" and comp_api["resources"].startswith("${"), "feeds and compositions are fixed tenant-pinned paths")
 # the platform's own RESTAction may leave the tenant out, only in the showback namespace
 pra = next(d for d in on if d["kind"] == "RESTAction" and d["metadata"]["name"] == "showback-composition-platform")
@@ -157,6 +163,7 @@ check(arb["metadata"]["namespace"] == NS and [s["name"] for s in arb["subjects"]
 check(not [v for p_ in (pol, pol_page) for v in p_["spec"]["variables"] if v["name"] in ("allowance", "plan")] and "llm.krateo.io/plan" not in json.dumps(on) and "__ALLOWANCE__" not in json.dumps(on), "no policy keeps an allowance table or reads a plan annotation: the credit is read from GET /v1/credit")
 credit_stage = next(s_ for s_ in ras["showback-tenant-costs"]["spec"]["api"] if s_["name"] == "credit")
 check(credit_stage["path"] == "/v1/credit?tenant=acme" and credit_stage["verb"] == "GET" and credit_stage.get("continueOnError") is True and credit_stage["endpointRef"] == {"name": "showback-endpoint", "namespace": NS}, f"the credit stage is a tenant-pinned GET through the showback endpoint that cannot fail the page ({credit_stage['path']})")
+check("/v1/coverage?tenant=__TENANT__&from=" in gv["costsPaths"] and "/v1/coverage" not in gv["compositionPaths"], "guard: /v1/coverage is admitted for showback-tenant-costs only, against its pinned path")
 check("'/v1/credit?tenant=__TENANT__'" in gv["costsPaths"] and "/v1/credit" not in gv["compositionPaths"], "guard: /v1/credit is admitted for showback-tenant-costs only, against its pinned path")
 cred_roles = [d for d in on if d["kind"] == "Role" and d["metadata"]["name"].endswith("credit-state-reader")]
 check(len(cred_roles) == 1 and cred_roles[0]["rules"] == [{"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["llm-credit-state"], "verbs": ["get", "list", "watch"]}], "showback's ServiceAccount reads the one credit ConfigMap by name and nothing else")

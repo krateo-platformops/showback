@@ -98,7 +98,7 @@ metadata:
     {{- include "showback.labels" $root | nindent 4 }}
 spec:
   api:
-    {{- range $n := list "rows" "byComposition" "compositions" "feeds" "credit" }}
+    {{- range $n := list "rows" "byComposition" "compositions" "feeds" "credit" "coverage" }}
     - name: {{ ternary "showback" $n (eq $n "rows") }}
       verb: GET
       continueOnError: true

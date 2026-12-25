@@ -109,6 +109,10 @@ jobs:
           set -euo pipefail
           helm plugin install https://github.com/helm-unittest/helm-unittest --version v1.2.1
           helm unittest helm/showback
+      - name: The kind readiness helpers fail where they should (hack/wait-kyverno-ready.sh, hack/wait-cert-manager-ready.sh)
+        run: |
+          bash hack/wait-kyverno-ready.sh --self-test
+          bash hack/wait-cert-manager-ready.sh --self-test
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'

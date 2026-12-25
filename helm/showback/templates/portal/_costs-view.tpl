@@ -115,6 +115,19 @@ spec:
         namespace: {{ $ns }}
       path: >-
         ${ {{ include "showback.costs.viewDefs" . | replace "\n" " " }} {{ include "showback.costs.viewPrelude" . | replace "\n" " " }} | "/v1/tags?from=" + $w[0] + "&to=" + $w[1] + (if $o != "" then "&org=" + ($o | @uri) else "" end) + (if $t != "" then "&tenant=" + ($t | @uri) else "" end) + (if $b != "" then "&blueprint=" + ($b | @uri) else "" end) }
+    # How much of the window the compute feed measured (GET /v1/coverage): a stage of its own, so a slow or failed read never takes the cost
+    # rows away. The window is the same days as the cost read; across tenants the API serves at most 31 days (a longer range is its refusal,
+    # in coverageError); a tenant picked in the filter is named.
+    - name: coverage
+      verb: GET
+      continueOnError: true
+      errorKey: coverageError
+      exportJwt: true
+      endpointRef:
+        name: showback-endpoint
+        namespace: {{ $ns }}
+      path: >-
+        ${ {{ include "showback.costs.viewDefs" . | replace "\n" " " }} {{ include "showback.costs.viewPrelude" . | replace "\n" " " }} | "/v1/coverage?from=" + $w[0] + "T00:00:00Z&to=" + $w[1] + "T00:00:00Z" + (if $t != "" then "&tenant=" + ($t | @uri) else "" end) }
     - name: overview
       verb: GET
       continueOnError: true
