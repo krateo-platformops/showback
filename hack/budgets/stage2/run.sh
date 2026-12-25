@@ -41,6 +41,8 @@ H upgrade --install kyverno oci://ghcr.io/kyverno/charts/kyverno --version 3.9.2
 for d in kyverno-admission-controller kyverno-background-controller kyverno-cleanup-controller kyverno-reports-controller; do k -n kyverno rollout status "deployment/$d" --timeout=180s >/dev/null || { echo "$d not ready"; exit 2; }; done
 t0=$SECONDS
 until k -n kyverno get endpointslices -l kubernetes.io/service-name=kyverno-svc -o jsonpath='{.items[*].endpoints[*].conditions.ready}' | grep -q true; do [ $((SECONDS-t0)) -lt 180 ] || { echo "kyverno-svc not ready"; exit 2; }; sleep 2; done
+# Ready is when Kyverno SERVES: the policy webhook also answers a server-side dry run (hack/wait-kyverno-ready.sh), before the policies are applied.
+bash "$ROOT/hack/wait-kyverno-ready.sh" kubectl --kubeconfig "$KC" || exit 2
 
 echo "== data stack, HyperDX, alert-provider $AP ($(ts))"
 k apply -f "$HERE/stack.yaml" >/dev/null
