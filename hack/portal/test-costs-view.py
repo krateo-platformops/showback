@@ -67,12 +67,27 @@ p = path({"month": "2026-12"})
 check(p == "/v1/showback?granularity=daily&from=2026-12-01&to=2027-01-01", f"month: the days of the month, daily grain ({p})")
 check(path({"month": "2026-02"}).endswith("from=2026-02-01&to=2026-03-01"), "month: February")
 check(path({"month": "2026-12", "grain": "monthly"}).startswith("/v1/showback?granularity=daily"), "per-month rows are made from daily rows: the API is still asked daily")
-p = path({"month": "2026-12", "from": "2026-12-03T00:00:00+01:00", "to": "2026-12-05T23:59:59+01:00"})
+p = path({"month": "2026-12", "dayFrom": "2026-12-03T00:00:00+01:00", "dayTo": "2026-12-05T23:59:59+01:00"})
 check(p == "/v1/showback?granularity=daily&from=2026-12-03&to=2026-12-06", f"a range wins over the month: the picked days, end exclusive ({p})")
-p = path({"month": "2026-12", "from": "2026-12-05T00:00:00Z", "to": "2026-12-05T23:59:59Z"})
+p = path({"month": "2026-12", "dayFrom": "2026-12-05T00:00:00Z", "dayTo": "2026-12-05T23:59:59Z"})
 check(p.endswith("from=2026-12-05&to=2026-12-06"), "one day picked twice is one day")
-for bad_range in ({"from": "x", "to": "y"}, {"from": "2026-12-09T00:00:00Z", "to": "2026-12-01T23:59:59Z"}, {"from": "2026-12-09T00:00:00Z"}):
+for bad_range in ({"dayFrom": "x", "dayTo": "y"}, {"dayFrom": "2026-12-09T00:00:00Z", "dayTo": "2026-12-01T23:59:59Z"}, {"dayFrom": "2026-12-09T00:00:00Z"}):
     check(path({"month": "2026-12", **bad_range}).endswith("from=2026-12-01&to=2027-01-01"), f"a bad range falls back to the month: {bad_range}")
+# the two admin tabs never read what the other wrote: the Utilization tab leaves range=custom and from/to in SECONDS in the address, the Costs tab
+# leaves dayFrom/dayTo; each ignores the other's
+left = {"month": "2026-12", "range": "custom", "from": "1764547200", "to": "1765843199"}
+check(path(left) == path({"month": "2026-12"}), "Costs tab: the Utilization tab's own dates left in the address (from/to in seconds, range=custom) change nothing")
+left_rfc = {"month": "2026-12", "from": "2026-12-03T00:00:00+01:00", "to": "2026-12-05T23:59:59+01:00"}
+check(path(left_rfc) == path({"month": "2026-12"}), "Costs tab: a from/to in RFC 3339 left by the old picker names are not read (only dayFrom/dayTo are)")
+picker = next(d for d in docs if d["metadata"]["name"] == "sba-dates")["spec"]["widgetData"]
+check(picker.get("queryParamFrom") == "dayFrom" and picker.get("queryParamTo") == "dayTo", "the Costs tab's date picker writes dayFrom and dayTo")
+util_picker = next(d for d in docs if d["metadata"]["name"] == "sba-util-dates")["spec"]["widgetData"]
+check("queryParamFrom" not in util_picker and "queryParamTo" not in util_picker, "the Utilization tab's picker names nothing: no name in common with the Costs tab")
+# PLANTED CONTROL: the old state (the Costs tab reading from/to) must be caught by the same check
+old_expr = path_expr.replace(".dayFrom", ".from").replace(".dayTo", ".to")
+old_path = L.run("jq", "-r", old_expr.strip()[2:-1], inp=json.dumps({"month": "2026-12", "dayFrom": "2026-12-03T00:00:00Z", "dayTo": "2026-12-05T23:59:59Z", "from": "2026-12-03T00:00:00Z", "to": "2026-12-05T23:59:59Z"})).stdout.strip()
+check(old_path != path({"month": "2026-12"}) and path({"month": "2026-12", "from": "2026-12-03T00:00:00Z", "to": "2026-12-05T23:59:59Z"}) == path({"month": "2026-12"}) and L.run("jq", "-r", old_expr.strip()[2:-1], inp=json.dumps(left_rfc)).stdout.strip() != path({"month": "2026-12"}),
+      "PLANTED CONTROL: a Costs tab that reads from/to (the old state) reads the other tab's values, and the check above would go red")
 p = path({"month": "2026-12", "org": "a b&tenant=other", "tenant": "t/1", "blueprint": "web app"})
 check(p.endswith("&org=a%20b%26tenant%3Dother&tenant=t%2F1&blueprint=web%20app") and p.count("tenant=") == 1 and p.count("&org=") == 1,
       f"a value is encoded and can never add a parameter ({p})")

@@ -2,6 +2,8 @@ module guardtest
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	cel.dev/cel-go v0.33.4
 	gopkg.in/yaml.v3 v3.0.1

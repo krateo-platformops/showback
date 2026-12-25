@@ -4,7 +4,7 @@ range.
 
 What it reads: GET /v1/showback with the admin's own JWT (exportJwt, as every platform stage here), always at daily grain over the window, so
 that a range that does not start on a month's first day is exact; "Per month" groups the same daily rows by month in this filter. The window
-is the page's Month select, or (when set, and winning) the RangePicker's from and to taken as the calendar days the person picked. The rollup's
+is the page's Month select, or (when set, and winning) the RangePicker's dayFrom and dayTo (names of its own: the Utilization tab writes from and to, in seconds, and no tab reads what the other wrote) taken as the calendar days the person picked. The rollup's
 own day is UTC. Nothing here widens what the API answers: the same token and the same RBAC on the RESTAction decide who sees the tab.
 
 The export is the Table widget's own Export control (the frontend sends snowplow's POST /export for the table's own read, with the page's extras, so
@@ -50,7 +50,7 @@ def tcell(r): if r.tagun then { valueKey: "tag", kind: "jsonSchemaType", type: "
 {{/* The window and the selection: sets $m, $w (from, to exclusive, as dates), $g, $o, $t, $b. Followed by a pipe where it is used. */}}
 {{- define "showback.costs.viewPrelude" -}}
 ((.month // "") | tostring | if test("^[0-9]{4}-(0[1-9]|1[0-2])$") then . else (now | strftime("%Y-%m")) end) as $m
-| ((.from // "") | tostring | .[0:10]) as $f0 | ((.to // "") | tostring | .[0:10]) as $t0
+| ((.dayFrom // "") | tostring | .[0:10]) as $f0 | ((.dayTo // "") | tostring | .[0:10]) as $t0
 | (if ($f0 | isd) and ($t0 | isd) and $f0 <= $t0 then [$f0, ((($t0 + "T00:00:00Z") | fromdateiso8601) + 86400 | strftime("%Y-%m-%d"))] else [($m + "-01"), nxt($m)] end) as $w
 | ((.grain // "") | tostring | if . == "monthly" then "monthly" else "daily" end) as $g
 | ((.org // "") | star) as $o | ((.tenant // "") | star) as $t | ((.blueprint // "") | star) as $b
@@ -131,7 +131,7 @@ spec:
 {{- define "showback.costs.view" -}}
 {{- $ns := .Values.tenantView.namespace -}}
 {{- $defs := include "showback.costs.viewDefs" . | replace "\n" " " -}}
-{{- $kc := "[month, from, to, tenant, org, blueprint, grain, tag, tagKey]" -}}
+{{- $kc := "[month, dayFrom, dayTo, tenant, org, blueprint, grain, tag, tagKey]" -}}
 {{- $colsPlain := list
   (dict "valueKey" "period" "title" "Period" "titleKey" "app.showback.costs.col.period")
   (dict "valueKey" "cost" "title" "Cost" "titleKey" "app.showback.costs.col.cost" "numberFormat" "grouped")

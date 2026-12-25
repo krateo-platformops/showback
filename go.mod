@@ -2,6 +2,8 @@ module github.com/krateo-platformops/showback
 
 go 1.26.0
 
+toolchain go1.26.12
+
 require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.47.0
 	go.opentelemetry.io/otel v1.47.0
