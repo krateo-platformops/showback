@@ -36,6 +36,68 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "showback.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
+{{- if .Values.compositionShowback.budgets.enabled }}
+---
+{{- /* A crossed budget threshold is noticed by one Event, written in the platform namespace and nowhere else: a Role, not a ClusterRole. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "showback.fullname" . }}-budget-events
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "showback.fullname" . }}-budget-events
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "showback.fullname" . }}-budget-events
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "showback.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- if .Values.compositionShowback.budgets.alerts.enabled }}
+---
+{{- /* showback removes the Alert of a threshold taken out of a Budget (Kyverno's generate rule cannot): list and delete, platform namespace only. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "showback.fullname" . }}-budget-alerts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [observability.krateo.io]
+    resources: [alerts]
+    verbs: [list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "showback.fullname" . }}-budget-alerts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "showback.fullname" . }}-budget-alerts
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "showback.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}
+{{- end }}
 {{- with .Values.compositionShowback.admin.groups }}
 ---
 {{- /* Platform admins: the only principals that create, change or delete the resources. */}}

@@ -392,6 +392,19 @@ compositionShowback:
     # policies.kyverno.io/v1 ValidatingPolicy, or the render fails. Leave it on: without it RBAC alone governs who writes a Budget.
     policies:
       enabled: true
+    # The notice. A crossed threshold always leaves one Kubernetes Event in the release namespace (the platform's log shipper carries Events
+    # into the log store) and a mark in the Budget's status. With alerts.enabled a Kyverno GeneratingPolicy also creates, for each threshold
+    # of each Budget, one alert-provider Alert that fires on the Event of THAT budget and threshold: one Alert per threshold, so a second
+    # threshold crossed the same day is a firing of its own. It needs Kyverno (GeneratingPolicy), the alert-provider CRDs, the rights in
+    # rbac.aggregateToKyverno, and a log shipper that carries Events; the render fails without the first two. No mail: where a firing goes
+    # is the alerting stack's setting.
+    alerts:
+      enabled: false
+      # Copied to the Alert (Critical, High, Medium or Low). A budget is advice, not an outage: Low.
+      severity: Low
+      # The Alert's window. HyperDX evaluates each COMPLETED window, so a crossing is announced up to one window after its Event: a short
+      # window is a quick notice, a long one a firing that stays visible longer. One of 1m, 5m, 15m, 30m, 1h.
+      interval: 5m
 
 # What this installation calls its customers in the texts it shows: tenant (the default) or organization (a main platform, where each customer has a cluster
 # of its own). Only on-screen texts change: labels, object names, addresses, API fields and query parameters keep their names. Every text that says tenant has a

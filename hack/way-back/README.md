@@ -11,7 +11,7 @@ again corrects them.
    release with the previous complete values file). 0.13.3 then fails at start and restarts; the 0.15.x pod keeps serving while
    it does (the 0.13.3 chart rolls, it does not recreate). Nothing is half-applied by the failed start: the views and their
    definitions are unchanged during the restarts.
-2. **Run the Job** in `way-back-job.yaml`: fill every `__PLACEHOLDER__`, create the ConfigMap from `way-back.sh` and
+2. **Run the Job** in `way-back-job.yaml`: fill every `__PLACEHOLDER__` (the check in the file's header, `grep -qE '__[A-Z]' rendered.yaml && echo UNFILLED`, prints nothing when all are filled), create the ConfigMap from `way-back.sh` and
    `price_dict.sql` as the file's header says, apply, and wait for it. Exit 0 and an empty log is success.
 3. **Delete the restarting 0.13.3 pod**, so it starts now instead of after its back-off. It swaps the view to the dictionary
    itself and becomes ready.
