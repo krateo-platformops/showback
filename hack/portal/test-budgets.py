@@ -184,6 +184,7 @@ btn = next(w for w in admin if w["kind"] == "Button" and w["metadata"]["name"] =
 check(hdr["spec"]["widgetData"]["items"] == [{"resourceRefId": "create"}] and btn["spec"]["widgetData"]["actions"]["openDrawer"][0]["resourceRefId"] == "add-form" and btn["spec"]["widgetData"]["labelKey"] == "app.showback.budgets.create.button", "the Create budget button sits at the right of the page header and opens the add form in a side panel")
 aflex = next(w for w in admin if w["kind"] == "Flex")
 achosen = lambda o: [i["resourceRefId"] for i in L.resolve(aflex, o)[0]["items"]]
+check(L.resolve(aflex, {"items": [], "error": "x"})[0]["align"] == "center" and L.resolve(aflex, aout)[0]["align"] == "stretch" and L.resolve(next(w for w in tenant if w["kind"] == "Flex"), {"items": [], "error": "x"})[0]["align"] == "center", "a failed read centres the notice and its button; the table page is full width")
 check(achosen(aout) == ["header", "table"] and achosen({"items": [], "error": "x"}) == ["header", "empty", "retry"] and "form" not in achosen(aout), "the admin page no longer holds the form below the table")
 fa = next(w for w in admin if w["kind"] == "Form" and w["metadata"]["name"] == "budgets-add")
 refs = {r["id"]: r["name"] for r in fa["spec"]["resourcesRefs"]["items"]}

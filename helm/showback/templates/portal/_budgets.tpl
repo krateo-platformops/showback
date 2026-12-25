@@ -86,6 +86,9 @@ spec:
     gap: middle
     items: []
   widgetDataTemplate:
+    # A failed read centres its notice and the Try again button under it; the table is full width.
+    - forPath: align
+      expression: '${ if (.error // "") != "" then "center" else "stretch" end }'
     - forPath: items
       expression: >-
         ${ [ { resourceRefId: "header" } ] + (if (.items | length) > 0 and ((.error // "") == "") then [ { resourceRefId: "table" } ] else ([ { resourceRefId: "empty" } ] + (if (.error // "") != "" then [ { resourceRefId: "retry" } ] else [] end)) end) }
@@ -429,6 +432,9 @@ spec:
     gap: middle
     items: []
   widgetDataTemplate:
+    # A failed read centres its notice and the Try again button under it; the table is full width.
+    - forPath: align
+      expression: '${ if (.error // "") != "" then "center" else "stretch" end }'
     - forPath: items
       expression: >-
         ${ [ { resourceRefId: "header" } ] + (if (.items | length) > 0 and ((.error // "") == "") then [ { resourceRefId: "table" } ] else ([ { resourceRefId: "empty" } ] + (if (.error // "") != "" then [ { resourceRefId: "retry" } ] else [] end)) end) }
