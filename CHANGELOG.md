@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed (Utilization: own dates are one more choice of the range Select)
+
+- **Why.** The range Select and the date picker were two controls writing two different things (`range`, `from`/`to`) that fought over which one wins; choosing a preset after picking dates did nothing visible.
+- **What.** The date picker (tenant Costs page, admin Utilization tab) no longer names `queryParamFrom`/`queryParamTo`: the frontend writes `range=custom` plus `from` and `to` in whole seconds since 1970. The range Select has a fifth option, **Own dates** (value `custom`, key `app.showback.common.own-dates`); its default is still the last day. The RESTActions read `from` and `to` only when `range` is `custom` (the seconds become RFC 3339 times) and the preset otherwise; one of the two alone, a `to` before the `from`, or letters are passed on and the API refuses them, as before. The admin Utilization tab has its own picker, `sba-util-dates`; the Costs tab keeps `sba-dates` (calendar days).
+- **The two admin tabs no longer share names.** The Costs tab's picker (`sba-dates`) now writes `dayFrom` and `dayTo` (before: `from` and `to`, the names the Utilization tab uses for seconds); the Costs view reads those, so a value left in the address by one tab is never read by the other.
+- **A line while the dates are missing.** `Own dates` chosen and no dates picked yet: a line above the tables says "Pick the dates; until then the last day is shown." (key `app.showback.common.own-dates-wait`).
+- **Before you upgrade:** the tenant guard policy is unchanged in shape (one expression per path, the tenant pinned first, once). The key `app.showback.common.own-dates` is not in the frontend's catalogs yet (the text shows in English until it is). An address with `?from=...&to=...` in RFC 3339 and no `range` (an old bookmark), on either tab, now reads the preset or month; the Costs tab's old `from`/`to` are not read any more (its new names are `dayFrom`/`dayTo`).
+
 ### Added (response times: one OpenTelemetry server span per HTTP call)
 
 - **Why.** Response times are measured for the platform's services; showback recorded no timing of its calls.

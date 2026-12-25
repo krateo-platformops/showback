@@ -111,6 +111,7 @@ showback-tenant-costs-page:
       - costs-heading-resources
       - costs-heading-utilization
       - costs-heading-utilization-compositions
+      - costs-own-dates-wait
       resources:
       - paragraphs
       verbs:

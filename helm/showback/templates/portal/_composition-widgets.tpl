@@ -636,10 +636,11 @@ spec:
       - {label: Last day, labelKey: app.showback.common.last-day, value: 1d}
       - {label: Last 7 days, labelKey: app.showback.common.last-7-days, value: 7d}
       - {label: Last 30 days, labelKey: app.showback.common.last-30-days, value: 30d}
+      - {label: Own dates, labelKey: app.showback.common.own-dates, value: custom}
   resourcesRefs:
     items: []
 ---
-# A custom window (whole days, RFC 3339 in the viewer's zone) in ?from= and ?to=; when set it wins over the range Select. Needs frontend >= 1.8.221.
+# A custom window (whole days) for the range Select's option "Own dates": the picker names no query parameter, so it writes range=custom and from and to in whole seconds (the RESTAction converts them).
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: RangePicker
 metadata:
@@ -652,8 +653,6 @@ spec:
     format: YYYY-MM-DD
     size: middle
     allowClear: true
-    queryParamFrom: from
-    queryParamTo: to
   resourcesRefs:
     items: []
 ---
@@ -668,6 +667,19 @@ spec:
     text: Utilization
     textKey: app.showback.common.utilization
     level: 4
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: costs-own-dates-wait
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    text: Pick the dates; until then the last day is shown.
+    textKey: app.showback.common.own-dates-wait
   resourcesRefs:
     items: []
 ---
@@ -703,10 +715,11 @@ spec:
   widgetDataTemplate:
     # a failed read of the samples: the notice instead of the tables (a table that was not read must not say "no rows")
     - forPath: items
-      expression: '${ if (.error // "") != "" then [ { resourceRefId: "errors" } ] else [ { resourceRefId: "heading" }, { resourceRefId: "table" }, { resourceRefId: "comps-heading" }, { resourceRefId: "comps" } ] end }'
+      expression: '${ if (.error // "") != "" then [ { resourceRefId: "errors" } ] else (if (.ownDatesWait // false) then [ { resourceRefId: "wait" } ] else [] end) + [ { resourceRefId: "heading" }, { resourceRefId: "table" }, { resourceRefId: "comps-heading" }, { resourceRefId: "comps" } ] end }'
   resourcesRefs:
     items:
       - {id: heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-heading-utilization, namespace: {{ $ns }}}
+      - {id: wait, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-own-dates-wait, namespace: {{ $ns }}}
       - {id: table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: costs-utilization, namespace: {{ $ns }}}
       - {id: comps-heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-heading-utilization-compositions, namespace: {{ $ns }}}
       - {id: comps, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: costs-utilization-compositions, namespace: {{ $ns }}}
@@ -730,9 +743,10 @@ spec:
   widgetDataTemplate:
     # a failed read of the samples: the notice instead of the tables (a table that was not read must not say "no rows")
     - forPath: items
-      expression: '${ if (.error // "") != "" then [ { resourceRefId: "errors" } ] else [ { resourceRefId: "comps-heading" }, { resourceRefId: "comps" } ] end }'
+      expression: '${ if (.error // "") != "" then [ { resourceRefId: "errors" } ] else (if (.ownDatesWait // false) then [ { resourceRefId: "wait" } ] else [] end) + [ { resourceRefId: "comps-heading" }, { resourceRefId: "comps" } ] end }'
   resourcesRefs:
     items:
+      - {id: wait, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-own-dates-wait, namespace: {{ $ns }}}
       - {id: comps-heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-heading-utilization-compositions, namespace: {{ $ns }}}
       - {id: comps, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: costs-utilization-compositions, namespace: {{ $ns }}}
       - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: costs-error-notice, namespace: {{ $ns }}}

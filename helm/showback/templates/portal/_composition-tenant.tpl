@@ -79,7 +79,7 @@ compositions, the selected composition's alone on the detail view. The numbers a
 {{ include "showback.costs.rangePrelude" . | replace "\n" " " }} ((.composition // "") | tostring) as $c
 | ((.compositions.items // []) | map({ key: .resource_id, value: ((.attributes // {}).name // .resource_id) }) | from_entries) as $names
 | def row: { feed: (.feed // ""), metric: .metric, unit: (.unit // ""), windows: (.windows // 0), avg: (.avg | r4), peak: (.peak | r4), latest: (.latest | r4), latestAt: (.latestAt // "") };
-  { range: $rg, composition: $c,
+  { range: $rg, ownDatesWait: ($rg == "custom" and $wf == "" and $wt == ""), composition: $c,
     metrics: [ (.utilization.items // [])[] | row ],
     compositions: [ (.byComposition.items // [])[] | select($c == "" or .composition == $c) | { composition: .composition, name: ($names[.composition] // .composition) } + row ],
     error: (.utilizationError // .byCompositionError // .compositionsError) }
@@ -199,7 +199,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["paragraphs"]
-    resourceNames: ["costs-heading-compositions", "costs-heading-items", "costs-heading-resources", "costs-heading-utilization", "costs-heading-utilization-compositions"]
+    resourceNames: ["costs-heading-compositions", "costs-heading-items", "costs-heading-resources", "costs-heading-utilization", "costs-heading-utilization-compositions", "costs-own-dates-wait"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["rows"]
