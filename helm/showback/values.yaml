@@ -157,6 +157,13 @@ affinity: {}
 # chart renders exactly the objects it rendered before they existed.
 # ---------------------------------------------------------------------------------------------
 
+# Response times: one OpenTelemetry server span per HTTP call (method, the route pattern such as /v1/showback, the status code; service name
+# showback; never a tenant, an address with its parameters or a person), sent over OTLP/HTTP. Same key and shape as authn's chart. EMPTY = off:
+# nothing is started. A base address is enough (the exporter appends /v1/traces), e.g. the node-local collector "http://$(HOST_IP):4318".
+# /healthz and /readyz are not traced.
+otel:
+  endpoint: ""
+
 # Who may open a connection to the showback API. A read that names one tenant needs no token, and
 # a tenant namespace allows all egress, so without this any tenant pod could read any tenant's
 # costs. Needs a CNI that enforces NetworkPolicy (inert otherwise).
@@ -385,3 +392,9 @@ compositionShowback:
     # policies.kyverno.io/v1 ValidatingPolicy, or the render fails. Leave it on: without it RBAC alone governs who writes a Budget.
     policies:
       enabled: true
+
+# What this installation calls its customers in the texts it shows: tenant (the default) or organization (a main platform, where each customer has a cluster
+# of its own). Only on-screen texts change: labels, object names, addresses, API fields and query parameters keep their names. Every text that says tenant has a
+# second catalog message for organization. An unknown word fails the render. Same name and default as the portal chart.
+tenancy:
+  word: tenant

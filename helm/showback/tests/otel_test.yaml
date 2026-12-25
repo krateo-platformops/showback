@@ -1,0 +1,22 @@
+suite: response-time spans
+values: [../ci/render-values.yaml]
+release: {name: t, namespace: krateo-system}
+templates: [templates/deployment.yaml]
+tests:
+  - it: is off by default and renders no tracing variable
+    asserts:
+      - notExists: {path: 'spec.template.spec.containers[0].env[?(@.name=="OTEL_EXPORTER_OTLP_ENDPOINT")]'}
+      - notExists: {path: 'spec.template.spec.containers[0].env[?(@.name=="HOST_IP")]'}
+  - it: sets the endpoint and the node address it may refer to
+    set: {otel.endpoint: "http://$(HOST_IP):4318"}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://$(HOST_IP):4318"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: HOST_IP, valueFrom: {fieldRef: {fieldPath: status.hostIP}}}
+  - it: refuses an unknown key
+    set: {otel.bogus: 1}
+    asserts:
+      - failedTemplate: {}

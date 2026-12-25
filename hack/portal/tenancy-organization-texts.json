@@ -1,0 +1,20 @@
+{
+ "app.showback.costs.org-organization": {
+  "en": "Platform",
+  "it": "Piattaforma",
+  "where": "Costs tab with tenancy.word organization: label of the select and title of the column that holds the fixed name the collector writes on every record of an installation",
+  "params": []
+ },
+ "app.showback.costs.all-orgs-organization": {
+  "en": "All platforms",
+  "it": "Tutte le piattaforme",
+  "where": "Costs tab with tenancy.word organization: placeholder of that select",
+  "params": []
+ },
+ "app.showback.costs.narrow.description-organization": {
+  "en": "A cut list would not add up to the real total, so none is shown. Narrow the selection: one organization or service, a shorter range, or one row per month.",
+  "it": "Un elenco tagliato non darebbe il totale reale, quindi non viene mostrato. Restringi la selezione: un’organizzazione o un servizio, un intervallo più breve, oppure una riga al mese.",
+  "where": "Costs tab with tenancy.word organization: text of the notice that there are too many rows",
+  "params": []
+ }
+}
