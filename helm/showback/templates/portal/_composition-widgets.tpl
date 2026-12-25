@@ -673,6 +673,19 @@ spec:
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Paragraph
 metadata:
+  name: costs-own-dates-wait
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $keU }}
+  widgetData:
+    text: Pick the dates; until then the last day is shown.
+    textKey: app.showback.common.own-dates-wait
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
   name: costs-heading-utilization-compositions
   namespace: {{ $ns }}
 spec:
@@ -702,10 +715,11 @@ spec:
   widgetDataTemplate:
     # a failed read of the samples: the notice instead of the tables (a table that was not read must not say "no rows")
     - forPath: items
-      expression: '${ if (.error // "") != "" then [ { resourceRefId: "errors" } ] else [ { resourceRefId: "heading" }, { resourceRefId: "table" }, { resourceRefId: "comps-heading" }, { resourceRefId: "comps" } ] end }'
+      expression: '${ if (.error // "") != "" then [ { resourceRefId: "errors" } ] else (if (.ownDatesWait // false) then [ { resourceRefId: "wait" } ] else [] end) + [ { resourceRefId: "heading" }, { resourceRefId: "table" }, { resourceRefId: "comps-heading" }, { resourceRefId: "comps" } ] end }'
   resourcesRefs:
     items:
       - {id: heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-heading-utilization, namespace: {{ $ns }}}
+      - {id: wait, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-own-dates-wait, namespace: {{ $ns }}}
       - {id: table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: costs-utilization, namespace: {{ $ns }}}
       - {id: comps-heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-heading-utilization-compositions, namespace: {{ $ns }}}
       - {id: comps, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: costs-utilization-compositions, namespace: {{ $ns }}}
@@ -729,9 +743,10 @@ spec:
   widgetDataTemplate:
     # a failed read of the samples: the notice instead of the tables (a table that was not read must not say "no rows")
     - forPath: items
-      expression: '${ if (.error // "") != "" then [ { resourceRefId: "errors" } ] else [ { resourceRefId: "comps-heading" }, { resourceRefId: "comps" } ] end }'
+      expression: '${ if (.error // "") != "" then [ { resourceRefId: "errors" } ] else (if (.ownDatesWait // false) then [ { resourceRefId: "wait" } ] else [] end) + [ { resourceRefId: "comps-heading" }, { resourceRefId: "comps" } ] end }'
   resourcesRefs:
     items:
+      - {id: wait, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-own-dates-wait, namespace: {{ $ns }}}
       - {id: comps-heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: costs-heading-utilization-compositions, namespace: {{ $ns }}}
       - {id: comps, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: costs-utilization-compositions, namespace: {{ $ns }}}
       - {id: errors, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: costs-error-notice, namespace: {{ $ns }}}

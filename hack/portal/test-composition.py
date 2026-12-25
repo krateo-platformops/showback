@@ -54,7 +54,7 @@ check(all(gates.values()), f"portal.composition.enabled is refused without porta
 
 # 2. widgets
 admin = [d for d in on if d["apiVersion"].startswith(L.GROUP) and d["metadata"]["namespace"] == NS and (d["metadata"]["name"].startswith(("sba-", "sbc-")) or d["metadata"]["name"] == "page-showback-admin")]
-check(len(admin) == 39, f"admin page: 39 widgets (the error notice included, the utilization tab and its date picker, the Costs tab with its own date picker, 14 of its own) ({len(admin)})")
+check(len(admin) == 40, f"admin page: 40 widgets (the error notice included, the utilization tab and its date picker, the Costs tab with its own date picker, 14 of its own) ({len(admin)})")
 def carried(name):
     """The JSON document a generating policy carries, with its placeholders substituted as the policy does."""
     pol = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
@@ -452,7 +452,7 @@ wd, _ = resolve(tw, "costs-utilization-compositions", uo)
 ucr = [cells(x) for x in wd["dataSource"]]
 check([c["name"]["stringValue"] for c in ucr] == ["shop", "c2"] and ucr[0]["peak"]["decimalValue"] == "6.00", "composition utilization table")
 check(sorted(c["valueKey"] for c in next(d for d in tw if d["metadata"]["name"] == "costs-utilization-compositions")["spec"]["widgetData"]["columns"]) == sorted(ucr[0]), "composition utilization: every column has its cell")
-for n in ("costs-range", "costs-heading-utilization", "costs-heading-utilization-compositions"):
+for n in ("costs-range", "costs-heading-utilization", "costs-heading-utilization-compositions", "costs-own-dates-wait"):
     resolve(tw, n, uo)
 sel = next(d for d in tw if d["metadata"]["name"] == "costs-range")["spec"]["widgetData"]
 check(sel["queryParam"] == "range" and [o["value"] for o in sel["options"]] == ["1h", "1d", "7d", "30d", "custom"] and "defaultValue" not in sel and sel["placeholder"] == "Last day", "the range Select is bound to ?range with the four presets plus own dates and no preset of its own: a missing range is the last day")
@@ -483,6 +483,8 @@ check("tenant" not in parse_qs(urlsplit(L.jq(us["utilization"]["path"], {"range"
 dpa = next(d for d in admin if d["metadata"]["name"] == "sba-util-dates")
 check(dpa["kind"] == "RangePicker" and "queryParamFrom" not in dpa["spec"]["widgetData"] and "queryParamTo" not in dpa["spec"]["widgetData"], "the admin utilization date picker names no query parameter (it writes range=custom, from, to)")
 resolve(admin, "sba-util-dates", {})
+# the Costs tab's own names left in the address change nothing on the Utilization tab, and its dates are not in the way of a preset
+check(L.jq(us["utilization"]["path"], {"dayFrom": "2026-12-03T00:00:00Z", "dayTo": "2026-12-05T23:59:59Z"}) == "/v1/utilization?series=false&range=1d" and L.jq(ua["utilization"], {"dayFrom": "2026-12-03T00:00:00Z", "dayTo": "2026-12-05T23:59:59Z", "range": "custom"}) == L.jq(ua["utilization"], {"range": "1d"}), "Utilization: the Costs tab's dayFrom/dayTo left in the address are not read (last day; custom without from/to is the last day)")
 for nm, docs in (("costs-range", tw), ("sba-range", admin)):
     sel = next(d for d in docs if d["metadata"]["name"] == nm)["spec"]["widgetData"]
     check([o["value"] for o in sel["options"]] == ["1h", "1d", "7d", "30d", "custom"] and sel["options"][-1]["labelKey"] == "app.showback.common.own-dates" and sel["options"][-1]["label"] == "Own dates" and "defaultValue" not in sel, f"{nm}: option custom 'Own dates' with its key, no default of its own (last day stays the read default)")
@@ -519,10 +521,21 @@ check([cells(x)["tenant"]["stringValue"] for x in wd["dataSource"]] == ["acme", 
 check(sorted(c["valueKey"] for c in next(d for d in admin if d["metadata"]["name"] == "sba-util-tenants")["spec"]["widgetData"]["columns"]) == sorted(cells(wd["dataSource"][0])), "admin utilization: every column has its cell")
 wd, _ = resolve(admin, "sba-util-compositions", auo2)
 check(len(wd["dataSource"]) == 1 and sorted(c["valueKey"] for c in next(d for d in admin if d["metadata"]["name"] == "sba-util-compositions")["spec"]["widgetData"]["columns"]) == sorted(cells(wd["dataSource"][0])), "admin composition utilization table")
-for n in ("sba-range", "sba-util-filters", "sba-tab-utilization", "sba-heading-util-compositions"):
+for n in ("sba-range", "sba-util-filters", "sba-tab-utilization", "sba-heading-util-compositions", "sba-own-dates-wait"):
     resolve(admin, n, auo)
 atabs = next(d for d in admin if d["metadata"]["name"] == "sba-tabs")["spec"]["resourcesRefs"]["items"]
 check(any(x["name"] == "sba-tab-utilization" for x in atabs), "the admin tabs reach the utilization tab")
+# a line above the tables for own dates without dates: only for range=custom without from/to (it must not look like a result)
+def waits(widgets, name, flt, base, extra):
+    wd, _ = resolve(widgets, name, jqf(flt, {**base, **extra}))
+    return any(i["resourceRefId"] == "wait" for i in wd["items"])
+for what, widgets, secs, flt, base in (("tenant", tw, ("costs-util-section", "costs-util-comps-section"), UF, UT), ("admin", admin, ("sba-tab-utilization",), AUF, AU)):
+    for sec in secs:
+        check(waits(widgets, sec, flt, base, {"range": "custom"}), f"{what} {sec}: own dates without dates show the line 'pick the dates; until then the last day is shown'")
+        check(waits(widgets, sec, flt, base, {"range": "custom", "from": "1764547200"}), f"{what} {sec}: a lone from is still waiting for the other date")
+        check(not waits(widgets, sec, flt, base, {"range": "custom", **FS}), f"{what} {sec}: own dates with both dates: no line")
+        check(not any(waits(widgets, sec, flt, base, {"range": r}) for r in ("1h", "1d", "7d", "30d", "")), f"{what} {sec}: a preset (or none): no line")
+        check(not waits(widgets, sec, flt, base, {"range": "7d", **FS}), f"{what} {sec}: switching back to a preset with dates still in the address: no line")
 
 # ONE preset per page (frontend <= 1.8.234 freezes the tab with two, see README)
 for label, group in (("Costs", tw), ("Showback admin", admin)):

@@ -38,7 +38,7 @@ for name in ("showback-tenant-page", "showback-tenant-costs-page"):
     pol = next(d for d in docs if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
     generated += L.policy_objects(pol, "acme", "acme")
 widgets = [d for d in docs + generated if d["apiVersion"].startswith(L.GROUP)]
-check(len(widgets) == 18 + 25 + 14 + 15 + 30, f"the pages: 18 + 25 + 14 (the Costs tab) widgets in the showback namespace, 15 + 30 in a tenant namespace ({len(widgets)})")
+check(len(widgets) == 18 + 26 + 14 + 15 + 31, f"the pages: 18 + 26 + 14 (the Costs tab) widgets in the showback namespace, 15 + 31 in a tenant namespace ({len(widgets)})")
 
 # The text fields of each widget kind, as the frontend CRDs name them (the key field is <field>Key).
 TEXT = {
