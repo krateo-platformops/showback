@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added (coverage: how much of a period the compute feed measured)
+
+- **Why.** A window the collector never measured leaves no row and no zero, so the customer's day is simply cheaper and nothing said so (the stale limits do not see a gap that closed).
+- **What.** `GET /v1/coverage?from=&to=[&tenant=]` (in the OpenAPI document): per tenant `expected`, `measured`, `windowSeconds`, `missingSeconds`, and `unknownBefore` when the period starts before the oldest day the raw retention keeps. It counts the COMPUTE feed only (distinct window starts of `compute.cpu`); expected runs from the latest of `from`, the tenant's first window and the oldest day kept, to the earliest of `to`, now minus 15 minutes and, for a retired tenant, its last window. A changed window length is counted per length in seconds. More measured than expected is a `500`. Nothing is estimated; no cost changes. A tenant reads its own tenant without a token (as `/v1/feeds`); a read across tenants needs the admin token and at most 31 days.
+- **Measured** (ClickHouse 26.10, 400 days, 200 tenants, 69 million rows): one tenant and a month 5-8 ms, 33 thousand rows, 2.5 MiB; all 200 tenants and a month about 0.2 s, 340 MiB.
+- **Before you upgrade:** nothing: a new read, no migration. The page line comes in a later change.
+
 ### Changed (Utilization: own dates are one more choice of the range Select)
 
 - **Why.** The range Select and the date picker were two controls writing two different things (`range`, `from`/`to`) that fought over which one wins; choosing a preset after picking dates did nothing visible.

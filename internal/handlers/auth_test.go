@@ -16,6 +16,11 @@ import (
 	"github.com/krateo-platformops/showback/internal/store"
 )
 
+type coverageAsk struct {
+	tenant   string
+	from, to time.Time
+}
+
 type fakeBackend struct {
 	inserted, upserted, rerated, remetered int
 	sums                                   []store.SumParams
@@ -30,13 +35,16 @@ type fakeBackend struct {
 	open                                   []store.ResourceRevision
 	openTenant                             string
 	// page reads: what was asked, and what to answer
-	asked      []string
-	resources  []store.ResourceRevision
-	items      []store.CompositionItem
-	feedStates []store.FeedState
-	unattrib   []store.UnattributedRow
-	util       []store.UtilItem
-	utilAsked  []store.UtilParams
+	asked         []string
+	resources     []store.ResourceRevision
+	items         []store.CompositionItem
+	feedStates    []store.FeedState
+	unattrib      []store.UnattributedRow
+	util          []store.UtilItem
+	utilAsked     []store.UtilParams
+	coverage      []store.CoverageCount
+	coverageErr   error
+	coverageAsked []coverageAsk
 	// one-minute samples
 	samplesDays int
 	samples     []store.Sample
@@ -118,6 +126,10 @@ func (f *fakeBackend) UnattributedOf(_ context.Context, tenant string, from, to 
 func (f *fakeBackend) Utilization(_ context.Context, p store.UtilParams) ([]store.UtilItem, error) {
 	f.utilAsked = append(f.utilAsked, p)
 	return f.util, nil
+}
+func (f *fakeBackend) CoverageWindows(_ context.Context, tenant string, from, to time.Time) ([]store.CoverageCount, error) {
+	f.coverageAsked = append(f.coverageAsked, coverageAsk{tenant, from, to})
+	return f.coverage, f.coverageErr
 }
 func (f *fakeBackend) InsertObserved(_ context.Context, r []store.Observed, _ string) error {
 	f.observed = append(f.observed, r...)

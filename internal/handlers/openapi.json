@@ -1962,6 +1962,171 @@
     }
    }
   },
+  "/v1/coverage": {
+   "get": {
+    "summary": "How much of a period the compute feed measured",
+    "description": "Counts, for the COMPUTE feed only (fixed windows; the external ledger is event based and the llm feed is per call), the windows of a period that were measured (distinct window starts of compute.cpu: a window made of two pieces is one, a re-posted row is not counted twice) against the window slots expected: from the latest of from, the tenant's first window and the oldest day the raw retention keeps, to the earliest of to and now minus 15 minutes (a retired tenant: the end of its last window). missingSeconds = expected minus measured. Nothing is estimated and no cost changes. A tenant whose window length changed is counted per length, in seconds (lengths). Before the oldest day kept nothing is counted and unknownBefore names that day. A measured count above the expected one is a 500, never clipped. Not a feed state: it says nothing of the time after now minus 15 minutes. Access: A request that names exactly one tenant (tenant given once) needs no token: the guard policy pins a tenant page's RESTAction to its tenant and the network policy restricts who can connect. A request that names no tenant reads every tenant and needs the signed-in person's JWT (Authorization: Bearer) with a group in auth.adminGroups; a ServiceAccount token, a token with an act claim and a token whose principal is not the required one are refused with 403.",
+    "x-access": "tenant-or-admin-token",
+    "parameters": [
+     {
+      "name": "tenant",
+      "in": "query",
+      "required": false,
+      "description": "Once; absent: every tenant (admin token), then to minus from is at most 31 days.",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "from",
+      "in": "query",
+      "required": true,
+      "description": "RFC 3339, the start of the period (window starts at or after it are counted).",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     },
+     {
+      "name": "to",
+      "in": "query",
+      "required": true,
+      "description": "RFC 3339, the end of the period, exclusive; after from, at most 400 days from it.",
+      "schema": {
+       "type": "string",
+       "format": "date-time"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "OK",
+      "content": {
+       "application/json": {
+        "schema": {
+         "type": "object",
+         "properties": {
+          "missingSeconds": {
+           "type": "integer",
+           "description": "The sum over the tenants."
+          },
+          "unknownBefore": {
+           "type": "string",
+           "format": "date",
+           "description": "Present when from lies before the oldest day the raw retention keeps: nothing is counted before this day (UTC)."
+          },
+          "windowSeconds": {
+           "type": "integer",
+           "description": "Only when a tenant is named: its figure."
+          },
+          "expected": {
+           "type": "integer",
+           "description": "Only when a tenant is named."
+          },
+          "measured": {
+           "type": "integer",
+           "description": "Only when a tenant is named."
+          },
+          "tenants": {
+           "type": "array",
+           "items": {
+            "type": "object",
+            "properties": {
+             "tenant": {
+              "type": "string"
+             },
+             "windowSeconds": {
+              "type": "integer",
+              "description": "The window length that covers most measured seconds (300 when nothing was measured)."
+             },
+             "expected": {
+              "type": "integer",
+              "description": "Window slots expected, at windowSeconds."
+             },
+             "measured": {
+              "type": "integer",
+              "description": "Windows measured, in seconds divided by windowSeconds."
+             },
+             "missingSeconds": {
+              "type": "integer",
+              "description": "expected minus measured, in seconds; never negative."
+             },
+             "lengths": {
+              "type": "array",
+              "description": "Only when the window length changed in the period: the distinct windows per length.",
+              "items": {
+               "type": "object",
+               "properties": {
+                "windowSeconds": {
+                 "type": "integer"
+                },
+                "windows": {
+                 "type": "integer"
+                }
+               }
+              }
+             }
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "The request is refused: a parameter is missing, unknown, repeated or malformed.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "No token, or a token that does not verify.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "A valid token that may not do this.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "500": {
+      "description": "The store failed, or more was measured than the feed state expects (the rows and the feed state disagree: reported, never clipped).",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "503": {
+      "description": "Starting (waiting for ClickHouse), or the feature is off or not configured.",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
   "/v1/credit": {
    "get": {
     "summary": "The tenant's AI credit state",
