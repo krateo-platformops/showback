@@ -247,7 +247,7 @@ check(cov0["coverage"] == {"missingSeconds": 0, "unknownBefore": ""} and cov0["c
 cov1 = jqf(cf, {**STAGES, "coverage": {"missingSeconds": 600, "unknownBefore": "2026-12-03T00:00:00Z", "inconsistent": False, "tenants": []}})
 check(tp(cov1) == ["header", "filters", "coverage", "coverage-unknown", "tiles", "heading", "compositions", "util"], f"coverage: both lines, right under the filters ({tp(cov1)})")
 c1w, c2w = resolve(tw, "costs-coverage", cov1)[0], resolve(tw, "costs-coverage-unknown", cov1)[0]
-check(c1w["textKey"] == "app.showback.costs.not-measured" and c1w["textParams"] == {"n": 10} and "10 minutes" in c1w["text"] and c2w["textParams"] == {"date": "2026-12-03"} and c2w["textKey"] == "app.showback.costs.not-measured-unknown", f"coverage: the minutes and the date are parameters of their keys ({c1w['text']} / {c2w['text']})")
+check(c1w["textKey"] == "app.showback.costs.not-measured" and c1w["textParams"] == {"n": 10} and "10 minutes" in c1w["text"] and c2w["textParams"] == {"date": 1796256000000} and c2w["textKey"] == "app.showback.costs.not-measured-unknown", f"coverage: the minutes and the date are parameters of their keys ({c1w['text']} / {c2w['text']})")
 lw = resolve(tw, "costs-coverage", jqf(cf, {**STAGES, "coverage": {"missingSeconds": 9000}}))[0]
 check(lw["textKey"] == "app.showback.costs.not-measured-long" and lw["textParams"] == {"h": 2, "m": 30}, "coverage: over two hours it says hours and minutes")
 covf = jqf(cf, {**STAGES, "coverageError": {"status": 500, "message": "internal detail"}, "coverage": {"missingSeconds": 0}})

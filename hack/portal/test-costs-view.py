@@ -314,7 +314,15 @@ c1 = cvg({"coverage": {"missingSeconds": 600, "inconsistent": False, "unknownBef
 check(ids(c1) == ["filters", "note", "coverage", "coverage-unknown", "totals", "rows"], f"coverage: 10 minutes missing and an unknown start: both lines, between the filters and the table ({ids(c1)})")
 w1, w2 = L.resolve(by(widgets, "sbc-coverage"), c1)[0], L.resolve(by(widgets, "sbc-coverage-unknown"), c1)[0]
 check(w1["textKey"] == "app.showback.costs.not-measured" and w1["textParams"] == {"n": 10} and "10 minutes" in w1["text"] and w1["type"] == "warning", f"coverage: the line says 10 minutes, key and parameter ({w1['text']})")
-check(w2["textKey"] == "app.showback.costs.not-measured-unknown" and w2["textParams"] == {"date": "2026-12-03"} and w2["text"].startswith("Before 2026-12-03") and w2["type"] == "secondary", f"coverage: the quieter line carries the date ({w2['text']})")
+check(w2["textKey"] == "app.showback.costs.not-measured-unknown" and w2["textParams"] == {"date": 1796256000000} and w2["text"].startswith("Before 2026-12-03") and w2["type"] == "secondary", f"coverage: the quieter line carries the date ({w2['text']})")
+# the English fallback of each coverage line is the text of the file, word for word (the plural and the date written out the way the widget does)
+cv = lambda k: json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "costs-texts.json")))[k]["en"]
+fb1 = cv("app.showback.costs.not-measured").replace("{n, plural, one {# minute} other {# minutes}}", "10 minutes")
+check(w1["text"] == fb1 and w2["text"] == cv("app.showback.costs.not-measured-unknown").replace("{date, date, ::yyyyMMMd}", "2026-12-03"), f"coverage: the widget's English fallback is the file's text ({w1['text']} / {w2['text']})")
+check(L.resolve(by(widgets, "sbc-coverage"), cvg({"coverage": {"missingSeconds": 60}}))[0]["text"] == cv("app.showback.costs.not-measured").replace("{n, plural, one {# minute} other {# minutes}}", "1 minute"), "coverage: one minute is written in the singular")
+check(L.resolve(by(widgets, "sbc-coverage"), cvg({"coverage": {"missingSeconds": 9000}}))[0]["text"] == cv("app.showback.costs.not-measured-long").replace("{h}", "2").replace("{m}", "30"), "coverage: the long fallback is the file's text")
+check(by(widgets, "sbc-coverage-failed")["spec"]["widgetData"]["text"] == cv("app.showback.costs.not-measured-failed"), "coverage: the failure fallback is the file's text")
+check("wasn’t" in cv("app.showback.costs.not-measured") and "isn’t" in cv("app.showback.costs.not-measured-unknown") and "couldn’t" in cv("app.showback.costs.not-measured-failed") and "by that amount" not in cv("app.showback.costs.not-measured") + cv("app.showback.costs.not-measured-long"), "coverage: short forms with the typographic apostrophe; no 'by that amount'")
 for secs, key, par in ((7200, "app.showback.costs.not-measured", {"n": 120}), (7260, "app.showback.costs.not-measured-long", {"h": 2, "m": 1}), (9000, "app.showback.costs.not-measured-long", {"h": 2, "m": 30}), (90, "app.showback.costs.not-measured", {"n": 2})):
     wd = L.resolve(by(widgets, "sbc-coverage"), cvg({"coverage": {"missingSeconds": secs}}))[0]
     check(wd["textKey"] == key and wd["textParams"] == par, f"coverage: {secs} seconds read as {par} with {key}")

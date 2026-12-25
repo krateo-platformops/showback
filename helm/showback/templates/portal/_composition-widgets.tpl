@@ -45,14 +45,14 @@ spec:
     name: {{ .api }}
     namespace: {{ .ns }}
   widgetData:
-    text: Compute usage was not measured for part of this period; the costs shown are too low by that amount.
+    text: Compute usage wasn’t measured for part of this period, so the costs shown are too low.
     textKey: app.showback.costs.not-measured
     type: warning
   widgetDataTemplate:
     # n minutes up to two hours, then hours and minutes; the English text is the fallback of every key
     - forPath: text
       expression: >-
-        ${ (((.coverage.missingSeconds // 0) / 60) | round) as $n | if $n > 120 then "Compute usage was not measured for " + (($n / 60 | floor) | tostring) + " h " + (($n % 60) | tostring) + " min of this period; the costs shown are too low by that amount." else "Compute usage was not measured for " + ($n | tostring) + " minutes of this period; the costs shown are too low by that amount." end }
+        ${ (((.coverage.missingSeconds // 0) / 60) | round) as $n | if $n > 120 then "Compute usage wasn’t measured for " + (($n / 60 | floor) | tostring) + " h " + (($n % 60) | tostring) + " min of this period, so the costs shown are too low." else "Compute usage wasn’t measured for " + ($n | tostring) + (if $n == 1 then " minute" else " minutes" end) + " of this period, so the costs shown are too low." end }
     - forPath: textKey
       expression: '${ (((.coverage.missingSeconds // 0) / 60) | round) as $n | if $n > 120 then "app.showback.costs.not-measured-long" else "app.showback.costs.not-measured" end }'
     - forPath: textParams
@@ -71,16 +71,16 @@ spec:
     name: {{ .api }}
     namespace: {{ .ns }}
   widgetData:
-    text: Before the start of this period it is not known whether compute usage was measured.
+    text: Before the start of this period it isn’t known whether compute usage was measured.
     textKey: app.showback.costs.not-measured-unknown
     type: secondary
   widgetDataTemplate:
     - forPath: text
-      expression: '${ "Before " + ((.coverage.unknownBefore // "") | .[0:10]) + " it is not known whether compute usage was measured." }'
+      expression: '${ "Before " + ((.coverage.unknownBefore // "") | .[0:10]) + " it isn’t known whether compute usage was measured." }'
     - forPath: textKey
       expression: '${ "app.showback.costs.not-measured-unknown" }'
     - forPath: textParams
-      expression: '${ { date: ((.coverage.unknownBefore // "") | .[0:10]) } }'
+      expression: '${ { date: (((.coverage.unknownBefore // "") | .[0:10] + "T00:00:00Z" | fromdateiso8601) * 1000) } }'
   resourcesRefs:
     items: []
 ---
@@ -92,7 +92,7 @@ metadata:
 spec:
   keyExtras: {{ .ke }}
   widgetData:
-    text: It could not be worked out right now whether compute usage was measured for this period.
+    text: It couldn’t be worked out right now whether compute usage was measured for this period.
     textKey: app.showback.costs.not-measured-failed
     type: warning
   resourcesRefs:

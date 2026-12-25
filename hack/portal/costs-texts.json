@@ -161,32 +161,44 @@
   "params": []
  },
  "app.showback.costs.not-measured": {
-  "en": "Compute usage was not measured for {n} minutes of this period; the costs shown are too low by that amount.",
-  "it": "Per {n} minuti di questo periodo l’uso di calcolo non è stato misurato; i costi mostrati sono quindi troppo bassi.",
+  "en": "Compute usage wasn’t measured for {n, plural, one {# minute} other {# minutes}} of this period, so the costs shown are too low.",
+  "it": "Per {n, plural, one {# minuto} other {# minuti}} di questo periodo l’uso di calcolo non è stato misurato; i costi mostrati sono quindi troppo bassi.",
   "where": "Tenant Costs page and admin Costs tab: one line under the period filters, shown only when part of the period was not measured (up to 120 minutes)",
   "params": [
-   "n"
+   {
+    "name": "n",
+    "type": "number"
+   }
   ]
  },
  "app.showback.costs.not-measured-long": {
-  "en": "Compute usage was not measured for {h} h {m} min of this period; the costs shown are too low by that amount.",
+  "en": "Compute usage wasn’t measured for {h} h {m} min of this period, so the costs shown are too low.",
   "it": "Per {h} h {m} min di questo periodo l’uso di calcolo non è stato misurato; i costi mostrati sono quindi troppo bassi.",
   "where": "Same line when the unmeasured time is more than 120 minutes: hours and minutes",
   "params": [
-   "h",
-   "m"
+   {
+    "name": "h",
+    "type": "number"
+   },
+   {
+    "name": "m",
+    "type": "number"
+   }
   ]
  },
  "app.showback.costs.not-measured-unknown": {
-  "en": "Before {date} it is not known whether compute usage was measured.",
-  "it": "Prima del {date} non è noto se l’uso di calcolo sia stato misurato.",
-  "where": "Quieter line, shown only when the start of the period is before the first measurement; date is written as year-month-day",
+  "en": "Before {date, date, ::yyyyMMMd} it isn’t known whether compute usage was measured.",
+  "it": "Prima del {date, date, ::yyyyMMMd} non è noto se l’uso di calcolo sia stato misurato.",
+  "where": "Quieter line, shown only when the start of the period is before the first measurement; date is a moment in milliseconds since 1970 (the day), written by the frontend in the viewer’s language",
   "params": [
-   "date"
+   {
+    "name": "date",
+    "type": "date"
+   }
   ]
  },
  "app.showback.costs.not-measured-failed": {
-  "en": "It could not be worked out right now whether compute usage was measured for this period.",
+  "en": "It couldn’t be worked out right now whether compute usage was measured for this period.",
   "it": "Al momento non è stato possibile stabilire se l’uso di calcolo sia stato misurato in questo periodo.",
   "where": "Shown instead of the two lines above when the read of the measurement coverage failed or its figures are inconsistent; never shown as no gap",
   "params": []
