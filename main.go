@@ -452,11 +452,11 @@ func buildAuth(log *slog.Logger) (*auth.Authenticator, error) {
 }
 
 // buildJWT reads AUTH_JWT_JWKS_URL or AUTH_JWT_PUBLIC_KEY (one of them), AUTH_JWT_ISSUER, AUTH_JWT_AUDIENCE (optional), AUTH_JWT_REQUIRE_PRINCIPAL (default human), AUTH_JWT_GROUPS_CLAIM,
-// AUTH_JWT_ALGS (JSON array, default ["RS256"]), AUTH_JWT_JWKS_TTL and AUTH_ADMIN_GROUPS (JSON array). All unset: nil, no error. Partly set:
+// AUTH_JWT_ALGS (JSON array, default ["RS256"]), AUTH_JWT_JWKS_TTL, AUTH_JWT_CA_FILE (optional: a PEM CA trusted in addition to the system roots for an https JWKS URL) and AUTH_ADMIN_GROUPS (JSON array). All unset: nil, no error. Partly set:
 // an error naming what is missing.
 func buildJWT() (*auth.JWTVerifier, []string, error) {
 	cfg := auth.JWTConfig{JWKSURL: os.Getenv("AUTH_JWT_JWKS_URL"), PublicKeyPEM: os.Getenv("AUTH_JWT_PUBLIC_KEY"),
-		Issuer: os.Getenv("AUTH_JWT_ISSUER"), Audience: os.Getenv("AUTH_JWT_AUDIENCE"), GroupsClaim: os.Getenv("AUTH_JWT_GROUPS_CLAIM")}
+		CAFile: os.Getenv("AUTH_JWT_CA_FILE"), Issuer: os.Getenv("AUTH_JWT_ISSUER"), Audience: os.Getenv("AUTH_JWT_AUDIENCE"), GroupsClaim: os.Getenv("AUTH_JWT_GROUPS_CLAIM")}
 	// AUTH_JWT_REQUIRE_PRINCIPAL: unset means "human" (a person's sign-in); set to "" turns the check off.
 	if v, ok := os.LookupEnv("AUTH_JWT_REQUIRE_PRINCIPAL"); ok {
 		cfg.RequirePrincipal = v
@@ -481,7 +481,7 @@ func buildJWT() (*auth.JWTVerifier, []string, error) {
 		}
 		cfg.JWKSTTL = d
 	}
-	if cfg.JWKSURL == "" && cfg.PublicKeyPEM == "" && cfg.Issuer == "" && cfg.Audience == "" && cfg.GroupsClaim == "" && len(groups) == 0 {
+	if cfg.JWKSURL == "" && cfg.PublicKeyPEM == "" && cfg.CAFile == "" && cfg.Issuer == "" && cfg.Audience == "" && cfg.GroupsClaim == "" && len(groups) == 0 {
 		return nil, nil, nil
 	}
 	if len(groups) == 0 {

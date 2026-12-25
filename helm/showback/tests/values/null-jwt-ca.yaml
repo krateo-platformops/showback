@@ -1,0 +1,7 @@
+# What --reuse-values carries from a release made before auth.jwt.caBundle existed: the key is gone.
+auth:
+  adminGroups: [platform-admins]
+  jwt:
+    caBundle: null
+    jwksUrl: http://authn.krateo-system.svc:8082/.well-known/jwks.json
+    issuer: krateo.io

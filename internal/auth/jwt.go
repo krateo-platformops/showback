@@ -32,7 +32,10 @@ type JWTConfig struct {
 	// Exactly one of JWKSURL and PublicKeyPEM: where the verification key comes from.
 	JWKSURL      string
 	PublicKeyPEM string
-	Issuer       string // the `iss` claim, exactly
+	// CAFile, when set, is a PEM file with a CA to trust IN ADDITION to the system roots for the https JWKS call. It is read again
+	// for every fetch, so a renewed CA is picked up without a restart. It needs an https JWKSURL and no HTTP client of your own.
+	CAFile string
+	Issuer string // the `iss` claim, exactly
 	// Audience, when set, must be among the `aud` claim; when empty the claim is not checked (authn issues tokens with no audience).
 	Audience string
 	// RequirePrincipal, when set, is the value the `principal` claim must have for a read across tenants ("human": a person's sign-in; a
@@ -83,6 +86,16 @@ func NewJWTVerifier(cfg JWTConfig) (*JWTVerifier, error) {
 			return nil, err
 		}
 	}
+	if cfg.CAFile != "" {
+		switch {
+		case cfg.JWKSURL == "":
+			return nil, errors.New("jwt: a CA file is set but there is no JWKS URL (a PEM public key needs no CA)")
+		case !strings.HasPrefix(strings.ToLower(cfg.JWKSURL), "https://"):
+			return nil, errors.New("jwt: a CA file is set but the JWKS URL is not https://; the CA would be ignored while the call stays plain")
+		case cfg.HTTP != nil:
+			return nil, errors.New("jwt: a CA file and an HTTP client cannot both be given")
+		}
+	}
 	if len(cfg.Algs) == 0 {
 		cfg.Algs = []string{"RS256"}
 	}
@@ -101,7 +114,15 @@ func NewJWTVerifier(cfg JWTConfig) (*JWTVerifier, error) {
 		v.cfg.JWKSTTL = 5 * time.Minute
 	}
 	if v.cfg.HTTP == nil {
-		v.cfg.HTTP = &http.Client{Timeout: 10 * time.Second}
+		if cfg.CAFile != "" {
+			c, err := newJWKSClient(cfg.CAFile, 10*time.Second, nil)
+			if err != nil {
+				return nil, err
+			}
+			v.cfg.HTTP = c
+		} else {
+			v.cfg.HTTP = &http.Client{Timeout: 10 * time.Second}
+		}
 	}
 	if v.cfg.Now == nil {
 		v.cfg.Now = func() time.Time { return time.Now().UTC() }

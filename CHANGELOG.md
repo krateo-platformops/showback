@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added (optional CA for the JWKS call)
+
+- **What.** `AUTH_JWT_CA_FILE` (chart: `auth.jwt.caBundle {configMap, key}`) names a PEM file with a CA that is trusted **in addition to** the system roots when the JWKS is fetched over `https://`. TLS 1.2 or higher, verification is never skipped. The file is read again for every key-set fetch (connections are not kept alive for it), so a renewed CA is trusted without a restart. An unreadable file or one with no certificate refuses to start, naming the file; a file that turns bad later keeps the last good CA and is logged with the time since which it is unusable, again at most once an hour while it lasts. With the CA set, a redirect to anything but `https://` is refused (it names the target). The setting is refused with a JWKS URL that is not `https://`, with a PEM public key, and (in the chart) with an empty `jwksUrl`.
+- **Side effect:** with the CA set, the JWKS call uses its own transport, which does not follow `HTTPS_PROXY`/`NO_PROXY` from the environment (without the CA the default client does, as before). The call goes to a Service inside the cluster.
+- **Before you upgrade:** nothing changes unless `auth.jwt.caBundle.configMap` is set (default empty: the rendered Deployment is byte-identical to the previous chart, and plain `http://` to a cluster-local Service host works as before). Give the ConfigMap with the public CA certificate only, never the CA's Secret.
+
 ### Changed (Utilization: own dates are one more choice of the range Select)
 
 - **Why.** The range Select and the date picker were two controls writing two different things (`range`, `from`/`to`) that fought over which one wins; choosing a preset after picking dates did nothing visible.

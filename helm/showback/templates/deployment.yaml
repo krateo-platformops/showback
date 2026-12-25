@@ -166,6 +166,9 @@ spec:
             - name: AUTH_READERS
               value: {{ .Values.auth.readers | default list | toJson | quote }}
             {{- with .Values.auth.jwt }}
+            {{- if and (dig "caBundle" "configMap" "" .) (not .jwksUrl) }}
+            {{- fail "auth.jwt.caBundle is set but auth.jwt.jwksUrl is empty; the CA would be ignored. Set an https:// jwksUrl or clear caBundle" }}
+            {{- end }}
             {{- if or .jwksUrl .publicKey .issuer $.Values.auth.adminGroups }}
             {{- if not (and .issuer $.Values.auth.adminGroups (or .jwksUrl .publicKey) (not (and .jwksUrl .publicKey))) }}
             {{- fail "auth.jwt: for reads across tenants give auth.jwt.issuer, auth.adminGroups and exactly one of auth.jwt.jwksUrl and auth.jwt.publicKey (or none of them)" }}
@@ -190,6 +193,13 @@ spec:
             {{- if .jwksUrl }}
             - name: AUTH_JWT_JWKS_URL
               value: {{ .jwksUrl | quote }}
+            {{- end }}
+            {{- if dig "caBundle" "configMap" "" . }}
+            {{- if not (regexMatch "^https://." (.jwksUrl | default "")) }}
+            {{- fail "auth.jwt.caBundle is set but auth.jwt.jwksUrl does not start with https://; the CA would be ignored while the call stays plain. Set an https:// jwksUrl or clear caBundle" }}
+            {{- end }}
+            - name: AUTH_JWT_CA_FILE
+              value: {{ printf "/etc/showback/jwks-ca/%s" (required "auth.jwt.caBundle.key must not be empty" .caBundle.key) | quote }}
             {{- end }}
             {{- if .publicKey }}
             - name: AUTH_JWT_PUBLIC_KEY
@@ -216,20 +226,40 @@ spec:
           {{- $tlsv := .Values.clickhouse.tls | default dict }}
           {{- $caCM := dig "caBundle" "configMap" "" $tlsv }}
           {{- $caKey := dig "caBundle" "key" "ca.crt" $tlsv }}
-          {{- if and $tlsv.enabled $caCM }}
+          {{- $jwtv := .Values.auth.jwt | default dict }}
+          {{- $jwksCM := dig "caBundle" "configMap" "" $jwtv }}
+          {{- $jwksKey := dig "caBundle" "key" "ca.crt" $jwtv }}
+          {{- if or (and $tlsv.enabled $caCM) $jwksCM }}
           volumeMounts:
+            {{- if and $tlsv.enabled $caCM }}
             - name: clickhouse-ca
               mountPath: /etc/showback/clickhouse-ca
               readOnly: true
+            {{- end }}
+            {{- if $jwksCM }}
+            - name: jwks-ca
+              mountPath: /etc/showback/jwks-ca
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if and $tlsv.enabled $caCM }}
+      {{- if or (and $tlsv.enabled $caCM) $jwksCM }}
       volumes:
+        {{- if and $tlsv.enabled $caCM }}
         - name: clickhouse-ca
           configMap:
             name: {{ $caCM | quote }}
             items:
               - key: {{ $caKey | quote }}
                 path: {{ $caKey | quote }}
+        {{- end }}
+        {{- if $jwksCM }}
+        - name: jwks-ca
+          configMap:
+            name: {{ $jwksCM | quote }}
+            items:
+              - key: {{ $jwksKey | quote }}
+                path: {{ $jwksKey | quote }}
+        {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
