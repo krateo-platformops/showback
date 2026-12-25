@@ -44,6 +44,7 @@ pick(.month // "") as $m | ((.composition // "") | tostring) as $c
 | ($chargesAll - $chargesTagged) as $wide
 | ($total - ($comps | map(.cost) | add // 0) - $wide - $aiCost) as $rest
 | [ (.feeds.items // [])[] ] as $feeds
+| false as $covwide
 | [ $feeds[] | select(.stale) ] as $stale
 | { month: $m, composition: $c, creditState: $cs, creditPlan: ($metered.plan // ""), creditReason: ($metered.reason // ""), allowanceUsd: ($metered.allowanceUsd // null), creditUsed: ($metered.spentUsd // null), total: ($total | r4), aiUsed: ($aiUsed | r4),
     status: (if ($feeds | length) == 0 then "unknown" elif ($stale | length) > 0 then "stale" else "fresh" end),
@@ -52,7 +53,8 @@ pick(.month // "") as $m | ((.composition // "") | tostring) as $c
       + (if ($wide | fabs) > 0.00005 then [{ composition: "", name: "Charges", blueprint: "", kind: "charges", state: "", cost: ($wide | r4) }] else [] end)
       + (if ($aiCost | fabs) > 0.00005 then [{ composition: "", name: "AI usage", blueprint: "", kind: "ai", state: "", cost: ($aiCost | r4) }] else [] end)
       + (if ($rest | fabs) > 0.00005 then [{ composition: "", name: "Not attributed to a composition", blueprint: "", kind: "other", state: "", cost: ($rest | r4) }] else [] end)),
-    error: (.showbackError // .byCompositionError // .compositionsError // .feedsError) }
+    error: (.showbackError // .byCompositionError // .compositionsError // .feedsError),
+    {{ include "showback.costs.coverageFields" . }} }
 {{- end }}
 
 {{/* Output of the detail view: the composition's name and state, its items of the month and its resources, current and ended. */}}
@@ -199,7 +201,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["paragraphs"]
-    resourceNames: ["costs-heading-compositions", "costs-heading-items", "costs-heading-resources", "costs-heading-utilization", "costs-heading-utilization-compositions", "costs-own-dates-wait"]
+    resourceNames: ["costs-heading-compositions", "costs-heading-items", "costs-heading-resources", "costs-heading-utilization", "costs-heading-utilization-compositions", "costs-own-dates-wait", "costs-coverage", "costs-coverage-unknown", "costs-coverage-failed"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["rows"]
