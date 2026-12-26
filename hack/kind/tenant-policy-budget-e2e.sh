@@ -33,7 +33,7 @@ HERE="$(cd "$(dirname "$0")/../.." && pwd)"
 : "${KUBECONFIG:?point KUBECONFIG at a disposable kind cluster}" "${SNOWPLOW:?snowplow checkout}" "${OLD_CHART:?chart directory of the last release}"
 TENANTS=${TENANTS:-120}
 OLD_TENANTS=${OLD_TENANTS:-15}
-S="$(mktemp -d)"; trap 'kill "${FOLLOW_PID:-0}" 2>/dev/null; rm -rf "$S"' EXIT
+S="$(mktemp -d)"; trap '[ -n "${FOLLOW_PID:-}" ] && kill "$FOLLOW_PID" 2>/dev/null; rm -rf "$S"' EXIT
 export KUBECONFIG
 FAILS=0
 pass() { echo "PASS  $*"; }
