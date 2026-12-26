@@ -36,4 +36,18 @@ spec:
       ports:
         - protocol: TCP
           port: 8080
+    {{- if and .Values.metrics.enabled .Values.metrics.peers }}
+    - from:
+        {{- range .Values.metrics.peers }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .podLabels | nindent 14 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ int .Values.metrics.port }}
+    {{- end }}
 {{- end }}

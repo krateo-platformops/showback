@@ -50,6 +50,11 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ int .Values.metrics.port }}
+              protocol: TCP
+            {{- end }}
           env:
             - name: CLICKHOUSE_ADDR
               value: {{ required "clickhouse.address is required: the native-protocol address (host:port) of the ClickHouse showback uses, for example clickhouse.<namespace>.svc:9000. The chart has no default" .Values.clickhouse.address | quote }}
@@ -208,6 +213,14 @@ spec:
             - name: AUTH_ADMIN_GROUPS
               value: {{ $.Values.auth.adminGroups | toJson | quote }}
             {{- end }}
+            {{- end }}
+            {{- if not .Values.rating.repairUnrated.enabled }}
+            - name: REPAIR_UNRATED_ENABLED
+              value: "false"
+            {{- end }}
+            {{- if .Values.metrics.enabled }}
+            - name: METRICS_ADDR
+              value: ":{{ int .Values.metrics.port }}"
             {{- end }}
             - name: AUTH_WRITERS
               value: {{ include "showback.writers" . | quote }}
