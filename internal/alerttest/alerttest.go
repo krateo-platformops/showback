@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -78,7 +79,7 @@ func (tb *Table) Fires(t *testing.T, where, line, source string) bool {
 // Wheres returns the conditions of the Alerts in a template, in its order; next is the key that follows `where` in each.
 func Wheres(t *testing.T, template, next string) []string {
 	t.Helper()
-	tpl, err := os.ReadFile(template)
+	tpl, err := os.ReadFile(filepath.Clean(template))
 	if err != nil {
 		t.Fatal(err)
 	}
