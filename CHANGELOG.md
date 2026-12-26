@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added (stored usage without a rating is found and rated)
+
+- **What.** Stored usage without a rating is found and rated every 5 minutes (`showback.rating.missing`): the first pass after a start and one pass a day look at every row kept, the others at the last 72 hours. A row is named by its whole key, not by its record id alone. A row that has a rating is rated again only when the stored usage states something else, with the price list as it stands then. Budgets count rows without a rating as unrated.
+- **Usage with no price** is rated once a price period that covers its time is loaded (only a period whose own validity includes that time). An amount already stated, zero included, is not changed. At most 10,000 rows per pass (`showback.rating.priced_later`).
+- **Metrics.** `metrics.enabled: true` serves `GET /metrics` (numbers only) on a port of its own (9090), never on the API port; off by default. With `networkPolicy.ingress.enabled` only `metrics.peers` may connect.
+- **Alert.** With the platform Alerts on (`compositionShowback.enabled` and `compositionShowback.alert.enabled`), an alert-provider Alert fires on `showback.rating.missing` and `showback.rating.repair_failed`.
+- **Before you upgrade:** totals of past periods can rise. `rating.repairUnrated.enabled: false` switches both off, for example while a backup is being restored.
+
 ### Fixed (way-back instructions: delete only the 0.13.3 pod)
 
 - `hack/way-back/README.md` step 3 said "delete the restarting 0.13.3 pod"; deleting every showback pod (for example by label) also restarts the newer pod that is still serving, and any start of 0.15.x or later drops the price dictionary again. The step now says to find the 0.13.3 pod by its image and delete it by name, and a new step 4 checks `EXISTS DICTIONARY showback.price_dict` (must be 1) before the way back counts as done. Text only: no chart, image or schema change.

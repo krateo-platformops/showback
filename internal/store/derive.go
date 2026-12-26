@@ -127,6 +127,8 @@ GROUP BY org, tenant, blueprint, resource_id, metric, window_start, window_end, 
 )`, inf, s.db, loU, hiU, int64(grace.Seconds()))
 }
 
+// What counts as already derived is what is rated (showback_records).
+//
 // Derive turns the ledger into hourly usage rows for the closed windows that start in [From, To). It inserts only what is new or changed
 // (a window already derived with the same quantity is not written again), so a pass that finds nothing new writes nothing. The rows are
 // rated by the rating view on insert. Windows of a tenant whose feed has not reached them are skipped: the next pass derives them when
@@ -148,8 +150,8 @@ SELECT c.record_id, c.org, c.tenant, c.blueprint, c.resource_id, c.metric, c.qua
 FROM (%[3]s) AS c
 LEFT JOIN
 (
-  SELECT record_id, quantity AS stored, tags AS stored_tags, blueprint_version AS stored_bv FROM %[1]s.usage_records FINAL
-  WHERE source = 'ledger' AND window_start >= toDateTime64('%[4]s', 3, 'UTC') AND window_start < toDateTime64('%[5]s', 3, 'UTC')
+  SELECT record_id, quantity AS stored, tags AS stored_tags, blueprint_version AS stored_bv FROM %[1]s.showback_records FINAL
+  WHERE window_start >= toDateTime64('%[4]s', 3, 'UTC') AND window_start < toDateTime64('%[5]s', 3, 'UTC')
 ) AS x ON x.record_id = c.record_id
 WHERE x.record_id = '' OR abs(x.stored - c.quantity) > 1e-9 OR x.stored_tags != c.tags OR x.stored_bv != c.blueprint_version`, s.db, derivedColumns, cand, lo.Format(chTime), hi.Format(chTime))
 	if err := s.conn.Exec(ctx, insert); err != nil {

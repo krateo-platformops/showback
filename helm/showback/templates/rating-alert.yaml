@@ -1,0 +1,28 @@
+{{- if and .Values.rating.repairUnrated.enabled .Values.compositionShowback.enabled .Values.compositionShowback.alert.enabled }}
+{{- /*
+The platform Alert on stored usage without a rating and on a look that did not work (markers showback.rating.missing and
+showback.rating.repair_failed, internal/repair), in the form of the budget Alerts:
+an aggregated value, so a notice and no Incident, and a maintenance window does not silence it. Requires the alert-provider CRDs.
+*/}}
+{{- $a := .Values.rating.repairUnrated.alert }}
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: {{ include "showback.fullname" . }}-rating-missing
+  namespace: {{ .Values.compositionShowback.alert.namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+spec:
+  displayName: "Stored usage waits for a rating"
+  description: "Stored usage without a rating was found, or looking for it or rating it did not work: the log lines marked showback.rating.missing and showback.rating.repair_failed say how many rows and why."
+  where: >-
+    ServiceName = '{{ .Values.compositionShowback.alert.serviceName }}'
+    AND (Body LIKE '%showback.rating.missing%' OR Body LIKE '%showback.rating.repair_failed%')
+  value: "toFloat64(1)"
+  aggregation: sum
+  interval: {{ $a.interval }}
+  threshold: 1
+  thresholdType: above
+  severity: {{ $a.severity }}
+  maintenancePolicy: Ignore
+{{- end }}

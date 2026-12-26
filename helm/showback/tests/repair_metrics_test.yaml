@@ -1,0 +1,66 @@
+suite: repair, its metrics port and its alert
+values: [../ci/render-values.yaml]
+release: {name: t, namespace: krateo-system}
+templates: [templates/*.yaml]
+tests:
+  - it: serves no metrics port by default
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: METRICS_ADDR, value: ":9090"}
+      - lengthEqual: {path: 'spec.template.spec.containers[0].ports', count: 1}
+
+  - it: serves them on a port of their own when enabled
+    set: {metrics.enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: METRICS_ADDR, value: ":9090"}
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content: {name: metrics, containerPort: 9090, protocol: TCP}
+
+  - it: refuses the API port
+    set: {metrics.enabled: true, metrics.port: 8080}
+    asserts:
+      - failedTemplate: {}
+
+  - it: admits nobody to the metrics port without metrics peers
+    set: {metrics.enabled: true, networkPolicy.ingress.enabled: true}
+    template: templates/networkpolicy.yaml
+    asserts:
+      - lengthEqual: {path: spec.ingress, count: 1}
+
+  - it: admits only the metrics peers to the metrics port
+    set:
+      metrics.enabled: true
+      networkPolicy.ingress.enabled: true
+      metrics.peers: [{namespace: mon, podLabels: {app: scraper}}]
+    template: templates/networkpolicy.yaml
+    asserts:
+      - lengthEqual: {path: spec.ingress, count: 2}
+      - equal: {path: 'spec.ingress[1].ports', value: [{protocol: TCP, port: 9090}]}
+      - equal: {path: 'spec.ingress[1].from[0].podSelector.matchLabels', value: {app: scraper}}
+
+  - it: has the alert only with the platform alerts
+    set: {compositionShowback.enabled: true}
+    template: templates/rating-alert.yaml
+    asserts:
+      - hasDocuments: {count: 1}
+      - matchRegex: {path: spec.where, pattern: showback\.rating\.missing}
+      - matchRegex: {path: spec.where, pattern: showback\.rating\.repair_failed}
+      - notMatchRegex: {path: spec.where, pattern: priced_later}
+
+  - it: has no alert with the alerts switch off
+    set: {compositionShowback.enabled: true, compositionShowback.alert.enabled: false}
+    template: templates/rating-alert.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: has no alert without the repair
+    set: {compositionShowback.enabled: true, rating.repairUnrated.enabled: false}
+    template: templates/rating-alert.yaml
+    asserts:
+      - hasDocuments: {count: 0}

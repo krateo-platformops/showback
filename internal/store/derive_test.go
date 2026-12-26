@@ -233,3 +233,29 @@ func TestRemeter_CorrectionsAndStaleWindows(t *testing.T) {
 		t.Errorf("a tenant with no heartbeat has nothing derived: %q", got)
 	}
 }
+
+// A derived window whose rating is missing is derived again (the comparison is with the rated rows), and only that one.
+func TestDerive_ComparesWithTheRatedRows(t *testing.T) {
+	st := deriveStore(t, "rederive")
+	ctx := context.Background()
+	insertRev(t, st, managed("alive", "c1", "storage.gib", 1, "ssd", d0, d0, nil))
+	okHeartbeat(t, st, FeedExternal, "acme", d0.Add(2*time.Hour+10*time.Minute))
+	p := DeriveParams{From: d0, To: d0.Add(2 * time.Hour), Grace: 5 * time.Minute}
+	if _, err := st.Derive(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	rated := fmt.Sprintf("SELECT count() FROM %s.showback_records FINAL", st.db)
+	want := scalar(t, st, rated)
+	if err := st.conn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s.showback_records DELETE WHERE window_start = toDateTime64(%d, 3, 'UTC') SETTINGS mutations_sync = 2", st.db, d0.Unix())); err != nil {
+		t.Fatal(err)
+	}
+	if got := scalar(t, st, rated); got == want {
+		t.Fatalf("planted control: the rated row is still there (%s)", got)
+	}
+	if _, err := st.Derive(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if got := scalar(t, st, rated); got != want {
+		t.Errorf("rated rows after the next pass: %s, want %s", got, want)
+	}
+}
