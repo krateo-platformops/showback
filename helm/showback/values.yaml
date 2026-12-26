@@ -140,6 +140,24 @@ rating:
   # metered under. [] = none (every tenant is priced). A change recreates the rating view at the next start (rated rows are
   # kept); POST /v1/admin/rerate re-rates a past window under the new list.
   zeroPriceTenants: [sandbox-test]
+  # Stored usage without a rating is found and rated every 5 minutes, only those rows; usage with no price is rated once a price
+  # period that covers it is loaded. Logged under showback.rating.* and counted at GET /metrics. enabled: false switches it off, for
+  # example while a backup is being restored.
+  repairUnrated:
+    enabled: true
+    # An alert-provider Alert on showback.rating.missing and showback.rating.repair_failed. It exists under the same switch as the platform Alerts
+    # (compositionShowback.enabled and compositionShowback.alert.enabled), in their namespace.
+    alert:
+      interval: 15m
+      severity: Medium
+
+# GET /metrics, numbers only (stored rows without a rating, rows rated, failed passes; needs rating.repairUnrated), on a port
+# of its own, never on the API port. Off by default. With networkPolicy.ingress.enabled the port admits only `peers` (same shape as
+# networkPolicy.ingress.peers: your metrics collector); [] admits nobody. Without that NetworkPolicy any pod can read it.
+metrics:
+  enabled: false
+  port: 9090
+  peers: []
 
 # Apply the embedded ClickHouse DDL at startup (idempotent).
 migrate: true

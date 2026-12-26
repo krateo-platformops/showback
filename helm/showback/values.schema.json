@@ -223,6 +223,7 @@
         }
       }
     },
+    "metrics": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}, "port": {"type": "integer", "minimum": 1024, "maximum": 65535, "not": {"const": 8080}}, "peers": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["namespace", "podLabels"], "properties": {"namespace": {"type": "string", "minLength": 1}, "podLabels": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "string"}}}}}}},
     "rating": {
       "type": "object",
       "additionalProperties": false,
@@ -235,6 +236,17 @@
             "pattern": "^[A-Za-z0-9._-]+$"
           },
           "description": "Tenants whose usage is never priced (rated as showback only: cost 0, quantity kept, listed). [] = none."
+        },
+        "repairUnrated": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Rate stored usage that was never rated (default true)."
+            },
+            "alert": {"type": "object", "additionalProperties": false, "properties": {"interval": {"type": "string", "enum": ["1m", "5m", "15m", "30m", "1h"]}, "severity": {"type": "string", "enum": ["Critical", "High", "Medium", "Low"]}}}
+          }
         }
       }
     },

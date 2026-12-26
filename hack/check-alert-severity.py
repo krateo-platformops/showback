@@ -6,7 +6,7 @@ Alert) and requires the check to fail. Usage: check-alert-severity.py <chart-dir
 import subprocess, sys, yaml
 
 ENUM = {"Critical", "High", "Medium", "Low"}
-EXPECT = {"showback-unattributed": "Low", "showback-feed-stale": "Medium"}
+EXPECT = {"showback-unattributed": "Low", "showback-feed-stale": "Medium", "showback-rating-missing": "Medium"}
 
 
 def render(chart, *extra):

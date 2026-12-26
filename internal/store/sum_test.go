@@ -280,6 +280,27 @@ func TestGrants_Lifecycle(t *testing.T) {
 		if _, err := st.ListPrices(ctx); err != nil {
 			t.Fatal(err)
 		}
+		// The repair's two statements, as the application user. A row without a rating is made by the administrator: only the rating is removed.
+		of := " WHERE record_id = '" + priced.RecordID + "'"
+		if err := admin.conn.Exec(ctx, "DELETE FROM "+db+".showback_records"+of+" SETTINGS mutations_sync = 1"); err != nil {
+			t.Fatalf("remove the rating: %v", err)
+		}
+		missing, n, err := st.MissingRatings(ctx, time.Time{}, time.Now().UTC().Add(time.Second), 100)
+		if err != nil || n < 1 {
+			t.Fatalf("missing ratings: %d %v %v", n, missing, err)
+		}
+		if _, err := st.PriceMark(ctx); err != nil {
+			t.Fatalf("price mark: %v", err)
+		}
+		if _, _, err := st.UnpricedNowPriced(ctx, 10); err != nil {
+			t.Fatalf("unpriced now priced: %v", err)
+		}
+		if err := st.RateAgain(ctx, missing); err != nil {
+			t.Fatalf("rate again: %v", err)
+		}
+		if got := scalar(t, st, "SELECT toString(sum(cost)) FROM "+db+".showback_records FINAL"+of); got != "5" {
+			t.Errorf("the repaired row: cost %s", got)
+		}
 		sum, err := st.UsageSum(ctx, SumParams{Tenant: "acme", Metric: "llm_cost_usd", From: from, To: from.AddDate(0, 1, 0)})
 		if err != nil || sum.Quantity != 0.75 || sum.Records != 1 {
 			t.Errorf("sum: %v %+v", err, sum)
