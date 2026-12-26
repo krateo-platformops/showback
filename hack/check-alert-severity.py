@@ -43,4 +43,8 @@ del alerts[0]["spec"]["severity"]
 if not problems(alerts):
     print("FAIL  planted negative (one severity removed) was not caught"); sys.exit(1)
 print(f"ok    planted negative caught: {problems(alerts)[0]}")
+by_default = [a["metadata"]["name"] for a in render(chart, "--set", "compositionShowback.enabled=true")]
+if "showback-rating-missing" in by_default or sorted(by_default) != sorted(set(EXPECT) - {"showback-rating-missing"}):
+    print(f"FAIL  with the repair off (the default) the Alerts are {by_default}, want all but showback-rating-missing"); sys.exit(1)
+print("ok    with the repair off (the default) showback-rating-missing is not rendered")
 print(f"every one of {len(EXPECT)} rendered Alerts has a severity from the enum")
