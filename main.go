@@ -204,10 +204,10 @@ func main() {
 	mux := http.NewServeMux()
 	handlers.Routes(mux, st, log, az, opts...)
 
-	// Stored usage without a rating is found, logged and rated (internal/repair). REPAIR_UNRATED_ENABLED=false
-	// switches it off, for example while a backup is being restored.
+	// Stored usage without a rating is found, logged and rated (internal/repair). Off unless REPAIR_UNRATED_ENABLED=true:
+	// rating a stored row raises the total of a period that was already shown, so it happens only when somebody asks for it.
 	var repairer *repair.Repairer
-	if envBool("REPAIR_UNRATED_ENABLED", true) {
+	if envBool("REPAIR_UNRATED_ENABLED", false) {
 		rcfg := repair.Config{Log: log}
 		for name, d := range map[string]*time.Duration{"REPAIR_UNRATED_EVERY": &rcfg.Every, "REPAIR_UNRATED_AFTER": &rcfg.After, "REPAIR_UNRATED_LOOKBACK": &rcfg.Lookback} {
 			v, err := envDuration(name, 0)

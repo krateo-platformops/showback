@@ -140,11 +140,11 @@ rating:
   # metered under. [] = none (every tenant is priced). A change recreates the rating view at the next start (rated rows are
   # kept); POST /v1/admin/rerate re-rates a past window under the new list.
   zeroPriceTenants: [sandbox-test]
-  # Stored usage without a rating is found and rated every 5 minutes, only those rows; usage with no price is rated once a price
-  # period that covers it is loaded. Logged under showback.rating.* and counted at GET /metrics. enabled: false switches it off, for
-  # example while a backup is being restored.
+  # Off by default: switched on, THE TOTALS OF PAST PERIODS CAN RISE. Stored usage without a rating is then found and rated every
+  # 5 minutes, only those rows, and usage with no price is rated once a price period that covers its time is loaded. Logged under
+  # showback.rating.* and counted at GET /metrics. Keep it off while a backup is being restored.
   repairUnrated:
-    enabled: true
+    enabled: false
     # An alert-provider Alert on showback.rating.missing and showback.rating.repair_failed. It exists under the same switch as the platform Alerts
     # (compositionShowback.enabled and compositionShowback.alert.enabled), in their namespace.
     alert:
