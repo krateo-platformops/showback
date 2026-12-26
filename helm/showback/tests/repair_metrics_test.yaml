@@ -44,8 +44,30 @@ tests:
       - equal: {path: 'spec.ingress[1].ports', value: [{protocol: TCP, port: 9090}]}
       - equal: {path: 'spec.ingress[1].from[0].podSelector.matchLabels', value: {app: scraper}}
 
-  - it: has the alert only with the platform alerts
+  - it: does not repair by default
+    template: templates/deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: REPAIR_UNRATED_ENABLED}
+          any: true
+
+  - it: repairs when switched on
+    set: {rating.repairUnrated.enabled: true}
+    template: templates/deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: REPAIR_UNRATED_ENABLED, value: "true"}
+
+  - it: has no alert by default
     set: {compositionShowback.enabled: true}
+    template: templates/rating-alert.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: has the alert only with the repair and the platform alerts
+    set: {compositionShowback.enabled: true, rating.repairUnrated.enabled: true}
     template: templates/rating-alert.yaml
     asserts:
       - hasDocuments: {count: 1}
@@ -59,7 +81,7 @@ tests:
       - matchRegex: {path: spec.where, pattern: "hasAllTokens\\(lower\\(Body\\), \\['showback', 'rating', 'repair', 'failed'\\]\\)"}
 
   - it: has no alert with the alerts switch off
-    set: {compositionShowback.enabled: true, compositionShowback.alert.enabled: false}
+    set: {rating.repairUnrated.enabled: true, compositionShowback.enabled: true, compositionShowback.alert.enabled: false}
     template: templates/rating-alert.yaml
     asserts:
       - hasDocuments: {count: 0}

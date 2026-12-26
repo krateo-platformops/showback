@@ -32,7 +32,8 @@ def problems(alerts):
 
 
 chart = sys.argv[1]
-alerts = render(chart, "--set", "compositionShowback.enabled=true")
+# showback-rating-missing exists only with the repair of unrated usage switched on (off by default)
+alerts = render(chart, "--set", "compositionShowback.enabled=true", "--set", "rating.repairUnrated.enabled=true")
 bad = problems(alerts)
 for a in alerts:
     print(f"ok    {a['metadata']['name']} severity={a['spec'].get('severity')}") if not bad else None
