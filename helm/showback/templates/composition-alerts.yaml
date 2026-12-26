@@ -1,8 +1,9 @@
 {{- if and .Values.compositionShowback.enabled .Values.compositionShowback.alert.enabled }}
 {{- /*
 The platform Alerts (alert-provider, observability.krateo.io/v1alpha1, HyperDX log alerts) on the two conditions showback logs a marker
-for (internal/checker): observed usage that was not attributed, and a feed that has gone quiet. Same shape as the usage collector's
-platform-stale Alert: `Body LIKE '%marker%'`, counted per `interval`. thresholdType is ">= threshold", so a threshold of 0 would fire on
+for (internal/checker): observed usage that was not attributed, and a feed that has gone quiet. The marker is the msg field of the
+logged line, matched exactly on console lines only (the token test uses the log table's text index) and counted per `interval`. No
+ServiceName: the platform writes the release's name there, and the markers are showback's own. thresholdType is ">= threshold", so a threshold of 0 would fire on
 every evaluation: the schema and this template refuse anything below 1. Requires the alert-provider CRDs. Needs the checker
 (compositionShowback.checker.enabled), which writes the lines.
 */}}
@@ -22,8 +23,9 @@ metadata:
 spec:
   displayName: "Observed usage was not attributed to a composition"
   where: >-
-    ServiceName = '{{ $a.serviceName }}'
-    AND Body LIKE '%showback.unattributed.nonzero%'
+    ResourceAttributes['telemetry.source'] = ''
+    AND hasAllTokens(lower(Body), ['showback', 'unattributed', 'nonzero'])
+    AND JSONExtractString(Body, 'msg') = 'showback.unattributed.nonzero'
   interval: {{ $a.unattributed.interval }}
   threshold: {{ $u }}
   thresholdType: above
@@ -42,8 +44,9 @@ metadata:
 spec:
   displayName: "A showback feed is stale"
   where: >-
-    ServiceName = '{{ $a.serviceName }}'
-    AND Body LIKE '%showback.feed.stale%'
+    ResourceAttributes['telemetry.source'] = ''
+    AND hasAllTokens(lower(Body), ['showback', 'feed', 'stale'])
+    AND JSONExtractString(Body, 'msg') = 'showback.feed.stale'
   interval: {{ $a.stale.interval }}
   threshold: {{ $s }}
   thresholdType: above
