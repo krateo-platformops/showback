@@ -68,7 +68,7 @@ func (p *AlertPruner) Prune(ctx context.Context, namespace, uid string, keep []i
 }
 
 // RemoveAllAlerts deletes every budget Alert of the namespace (those that carry the Budget's UID label, never another one) and returns only when
-// none has been there for settle: the chart runs it after the alerts policy is gone (switch-off, uninstall). It deletes again what appears
+// none has been there for settle: the chart runs it after the alerts policy is gone (switch-off). It deletes again what appears
 // meanwhile, and fails when ctx ends with an Alert still there. Without the Alert CRD there is nothing to remove.
 func RemoveAllAlerts(ctx context.Context, dyn dynamic.Interface, namespace string, settle, every time.Duration) error {
 	var noneSince time.Time

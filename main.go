@@ -43,7 +43,7 @@ const (
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
-	// The chart's clean-up hook (switch-off, uninstall): remove the budget Alerts and leave. It needs no store.
+	// The chart's clean-up hook (switch-off): remove the budget Alerts and leave. It needs no store.
 	if len(os.Args) > 1 && os.Args[1] == "remove-budget-alerts" {
 		if err := removeBudgetAlerts(os.Getenv("BUDGET_NAMESPACE")); err != nil {
 			log.Error("removing the budget alerts", slog.Any("err", err))

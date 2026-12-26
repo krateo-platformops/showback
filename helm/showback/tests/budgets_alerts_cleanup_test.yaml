@@ -13,12 +13,12 @@ tests:
     asserts:
       - hasDocuments: {count: 0}
 
-  - it: with budgets off, runs after every upgrade and after an uninstall, with a right that goes with the run
+  - it: with budgets off, runs after every upgrade, never at an uninstall, with a right that goes with the run
     set: {compositionShowback.enabled: true}
     capabilities: {apiVersions: [observability.krateo.io/v1alpha1/Alert]}
     asserts:
       - hasDocuments: {count: 4}
-      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "post-upgrade,post-delete"}
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: post-upgrade}
       - equal: {path: 'metadata.annotations["helm.sh/hook-delete-policy"]', value: "before-hook-creation,hook-succeeded,hook-failed"}
         documentIndex: 0
       - equal: {path: 'metadata.annotations["helm.sh/hook-delete-policy"]', value: "before-hook-creation,hook-succeeded,hook-failed"}
@@ -38,11 +38,10 @@ tests:
     set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true}
     capabilities: {apiVersions: [observability.krateo.io/v1alpha1/Alert]}
     asserts:
-      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "post-upgrade,post-delete"}
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: post-upgrade}
 
-  - it: with the alerts on, only after an uninstall (an upgrade must not remove them)
+  - it: with the alerts on, renders nothing (an upgrade must not remove them, and nothing runs at an uninstall)
     set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.alerts.enabled: true}
     capabilities: {apiVersions: [observability.krateo.io/v1alpha1/Alert]}
     asserts:
-      - hasDocuments: {count: 4}
-      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "post-delete"}
+      - hasDocuments: {count: 0}

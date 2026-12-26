@@ -444,7 +444,11 @@ spec:
   metric Alerts). The Alert goes back to OK when the Event leaves its window, and log rows live seven days: whether a budget IS over a
   threshold is always the Budget's own status, and the pages read that. Needs Kyverno, the alert-provider CRDs, a log shipper that
   carries Events, and the rights the chart grants (`rbac.aggregateToKyverno`).
-- **Switching off and uninstalling.** With budgets or their alerts switched off (and at an uninstall) the chart removes the budget Alerts itself, after the policy is gone, in a hook Job whose right (list and delete Alerts of the release namespace) exists only for that run; the upgrade fails if one is still there after 4 minutes. Kyverno logs a refused delete at that moment: it is expected. Switch budgets off before `compositionShowback.enabled`, without which the Job is not rendered.
+- **Switching off.** With budgets or their alerts switched off the chart removes the budget Alerts itself, after the policy is gone, in a hook Job whose right (list and delete Alerts of the release namespace) exists only for that run; the upgrade fails if one is still there after 4 minutes. Kyverno logs a refused delete at that moment: it is expected. Switch budgets off before `compositionShowback.enabled`, without which the Job is not rendered.
+- **Uninstalling leaves the budget Alerts.** Nothing of the chart runs at an uninstall (a delete hook can keep a namespace from being deleted).
+  The Budgets stay too (their CRD is kept), so the Alerts stay with them. Remove them with
+  `kubectl -n <showback namespace> delete alerts.observability.krateo.io -l showback.krateo.io/budget-uid`, after the uninstall or before it
+  with budgets switched off. Deleting the whole namespace removes them with it.
 - **A threshold taken out of a budget.** The Alert disappears shortly after the threshold is removed (at the next pass, at most one budget interval later, and then alert-provider takes it out of the alerting stack before it is gone from the cluster). Kyverno's generate rule only knows the current list, so it never removes the Alert of a threshold
   that is no longer there. showback does: each pass, for each budget, it deletes the Alerts that carry the budget's UID in the label
   `showback.krateo.io/budget-uid` and a `showback.krateo.io/threshold` label that is not in the spec. It touches no other Alert, needs only
