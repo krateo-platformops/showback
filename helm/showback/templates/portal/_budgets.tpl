@@ -260,6 +260,13 @@ spec:
             okLabelKey: app.showback.budgets.row.delete
           successMessage: Budget deleted
           successMessageKey: app.showback.budgets.delete.done
+          errorMessageCases:
+            - status: "404"
+              key: app.showback.budgets.delete.gone
+              fallback: "This budget no longer exists: somebody has already deleted it."
+            - status: "400"
+              key: app.showback.budgets.delete.not-allowed
+              fallback: "The platform’s policy doesn’t allow this deletion. The reason is under Details."
           headers:
             - "Content-Type: application/json"
     {{- end }}
@@ -622,6 +629,16 @@ spec:
           type: rest
           successMessage: Budget created
           successMessageKey: app.showback.budgets.form.created
+          errorMessageCases:
+            - status: "409"
+              key: app.showback.budgets.form.name-taken
+              fallback: "A budget with this name already exists. Choose another name."
+            - status: "400"
+              key: app.showback.budgets.not-accepted
+              fallback: "This budget wasn’t accepted. The reason is under Details."
+            - status: "422"
+              key: app.showback.budgets.not-accepted
+              fallback: "This budget wasn’t accepted. The reason is under Details."
           payloadToOverride:
             - name: metadata
               value: >-
@@ -695,6 +712,15 @@ spec:
             - status: "409"
               key: app.showback.budgets.edit.changed-meanwhile
               fallback: This budget has changed since you opened this panel. Close it and open it again to see the current values.
+            - status: "404"
+              key: app.showback.budgets.edit.gone
+              fallback: "This budget no longer exists: somebody has deleted it. Close this panel."
+            - status: "400"
+              key: app.showback.budgets.not-accepted
+              fallback: "This budget wasn’t accepted. The reason is under Details."
+            - status: "422"
+              key: app.showback.budgets.not-accepted
+              fallback: "This budget wasn’t accepted. The reason is under Details."
           payloadToOverride:
             - name: metadata
               value: "${ { resourceVersion: .read.budget.metadata.resourceVersion } }"

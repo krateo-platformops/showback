@@ -229,7 +229,17 @@ mh = rf["mustHold"][0]
 check(mh["messageKey"] == "app.showback.budgets.edit.changed-meanwhile" and mh["message"] == pt["errorMessageCases"][0]["fallback"] == "This budget has changed since you opened this panel. Close it and open it again to see the current values.", "a stopped save and a 409 say the same sentence")
 check("submitDisabled" not in rv("b2") and "payloadToOverride" not in json.dumps([t["forPath"] for t in fe_["spec"]["widgetDataTemplate"]]), "no Save lock from a missing version: the read decides")
 cs = pt["errorMessageCases"]
-check(cs == [{"status": "409", "key": "app.showback.budgets.edit.changed-meanwhile", "fallback": "This budget has changed since you opened this panel. Close it and open it again to see the current values."}], "a 409 is answered with its own sentence")
+check(cs[0] == {"status": "409", "key": "app.showback.budgets.edit.changed-meanwhile", "fallback": "This budget has changed since you opened this panel. Close it and open it again to see the current values."}, "a 409 is answered with its own sentence")
+# every write of the page answers its expected refusals with its own sentence, as rendered
+P = "app.showback.budgets."
+created = [a for w in widgets for a in (w["spec"].get("widgetData", {}).get("actions", {}) or {}).get("rest", []) if a["id"] == "create-budget"]
+got = {name: [(c["status"], c["key"], c["fallback"]) for c in a["errorMessageCases"]] for name, a in (("delete", dele), ("create", created[0]), ("change", pt))}
+check(got == {
+    "delete": [("404", P + "delete.gone", "This budget no longer exists: somebody has already deleted it."), ("400", P + "delete.not-allowed", "The platform’s policy doesn’t allow this deletion. The reason is under Details.")],
+    "create": [("409", P + "form.name-taken", "A budget with this name already exists. Choose another name."), ("400", P + "not-accepted", "This budget wasn’t accepted. The reason is under Details."), ("422", P + "not-accepted", "This budget wasn’t accepted. The reason is under Details.")],
+    "change": [("409", P + "edit.changed-meanwhile", "This budget has changed since you opened this panel. Close it and open it again to see the current values."), ("404", P + "edit.gone", "This budget no longer exists: somebody has deleted it. Close this panel."), ("400", P + "not-accepted", "This budget wasn’t accepted. The reason is under Details."), ("422", P + "not-accepted", "This budget wasn’t accepted. The reason is under Details.")],
+}, f"refusals have their own sentences ({got})")
+check(all("try again" not in f.lower() for v in got.values() for _, _, f in v), "none of them says to try again")
 fh = rv("b2")["fieldHelp"]
 check(fh == [{"name": "limit", "text": "The most you want to spend in a month, in EUR.", "textKey": "app.showback.budgets.form.help.limit-in", "textParams": {"currency": "EUR"}}] and "description" not in fe_["spec"]["widgetData"]["schema"]["properties"]["limit"], "the change form says the currency in the help line of the limit, once")
 check(fe_["spec"]["widgetData"]["buttonConfig"]["primary"]["labelKey"] == "app.showback.budgets.edit.save" and form["spec"]["widgetData"]["buttonConfig"]["primary"]["labelKey"] == "app.showback.budgets.create.button", "the buttons read Save when changing and Create budget when creating")
