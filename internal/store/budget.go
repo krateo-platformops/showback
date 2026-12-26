@@ -66,19 +66,26 @@ func (s *Store) BudgetSpend(ctx context.Context, q BudgetScopeQuery, from, to ti
 	return out, rows.Err()
 }
 
-// BudgetUnrated counts the usage rows of the scope in [from, to) that no price covered (the tariff gaps: the rollups hold rated cost only,
-// so a budget that ignored them would read "under" while cost is missing).
+// BudgetUnrated counts the usage rows of the scope in [from, to) that carry no cost: those no price covers, and those without a rated
+// row (unrated.go). A row stored in the last minute is not counted: its rating may still be running.
 func (s *Store) BudgetUnrated(ctx context.Context, q BudgetScopeQuery, from, to time.Time) (int64, error) {
 	where, args, err := scopeWhere(q, false)
 	if err != nil {
 		return 0, err
 	}
-	var n uint64
+	period := append([]any{from.UTC(), to.UTC()}, args...)
+	var n, never uint64
 	row := s.conn.QueryRow(ctx, fmt.Sprintf(
-		`SELECT count() FROM %s.showback_unrated WHERE window_start >= ? AND window_start < ? AND %s`, s.db, where),
-		append([]any{from.UTC(), to.UTC()}, args...)...)
+		`SELECT count() FROM %s.showback_unrated WHERE window_start >= ? AND window_start < ? AND %s`, s.db, where), period...)
 	if err := row.Scan(&n); err != nil {
 		return 0, err
 	}
-	return int64(n), nil
+	row = s.conn.QueryRow(ctx, fmt.Sprintf(`SELECT count() FROM %[1]s.usage_records FINAL
+		 WHERE window_start >= ? AND window_start < ? AND %[2]s AND ingested_at < now64(3) - INTERVAL 1 MINUTE
+		   AND %[3]s NOT IN (SELECT %[3]s FROM %[1]s.showback_records WHERE window_start >= ? AND window_start < ? AND %[2]s)`,
+		s.db, where, rowKey), append(append([]any{}, period...), period...)...)
+	if err := row.Scan(&never); err != nil {
+		return 0, err
+	}
+	return int64(n + never), nil
 }

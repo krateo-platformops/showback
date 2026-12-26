@@ -28,6 +28,7 @@ import (
 	"github.com/krateo-platformops/showback/internal/credit"
 	"github.com/krateo-platformops/showback/internal/derive"
 	"github.com/krateo-platformops/showback/internal/handlers"
+	"github.com/krateo-platformops/showback/internal/repair"
 	"github.com/krateo-platformops/showback/internal/startup"
 	"github.com/krateo-platformops/showback/internal/store"
 	"github.com/krateo-platformops/showback/internal/telemetry"
@@ -193,6 +194,22 @@ func main() {
 	mux := http.NewServeMux()
 	handlers.Routes(mux, st, log, az, opts...)
 
+	// Stored usage without a rating is found, logged and rated (internal/repair). REPAIR_UNRATED_ENABLED=false
+	// switches it off, for example while a backup is being restored.
+	var repairer *repair.Repairer
+	if envBool("REPAIR_UNRATED_ENABLED", true) {
+		rcfg := repair.Config{Log: log}
+		for name, d := range map[string]*time.Duration{"REPAIR_UNRATED_EVERY": &rcfg.Every, "REPAIR_UNRATED_AFTER": &rcfg.After, "REPAIR_UNRATED_LOOKBACK": &rcfg.Lookback} {
+			v, err := envDuration(name, 0)
+			if err != nil {
+				log.Error(name, slog.Any("err", err))
+				os.Exit(1)
+			}
+			*d = v
+		}
+		repairer = repair.New(st, rcfg)
+	}
+
 	// One OpenTelemetry server span per HTTP call (route pattern, method, status; nothing a caller typed), only when an OTLP endpoint is set
 	// (OTEL_EXPORTER_OTLP_ENDPOINT). A failure to start it is logged and never stops the service: measuring must not break billing.
 	flushTraces, tracing, terr := telemetry.Setup(context.Background())
@@ -319,6 +336,21 @@ func main() {
 			}
 		}
 	}()
+	if repairer != nil {
+		go repairer.Run(ctx)
+		// GET /metrics listens on a port of its own, never on the API port. METRICS_ADDR empty (the default) = not served.
+		if addr := os.Getenv("METRICS_ADDR"); addr != "" {
+			mm := http.NewServeMux()
+			mm.HandleFunc("GET /metrics", repairer.Metrics)
+			go func() {
+				ms := &http.Server{Addr: addr, Handler: mm, ReadHeaderTimeout: 5 * time.Second}
+				// A failure here is logged and never stops the service: measuring must not break billing.
+				if err := ms.ListenAndServe(); err != nil {
+					log.Error("metrics listener", slog.Any("err", err))
+				}
+			}()
+		}
+	}
 	// The hourly rollup of the one-minute samples (idempotent: it re-rolls the last two hours each pass, so a late minute is folded in).
 	if st.SamplesEnabled() {
 		go func() {
