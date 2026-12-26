@@ -2,8 +2,11 @@ package budget
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
+	"strings"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -62,4 +65,44 @@ func (p *AlertPruner) Prune(ctx context.Context, namespace, uid string, keep []i
 		}
 	}
 	return first
+}
+
+// RemoveAllAlerts deletes every budget Alert of the namespace (those that carry the Budget's UID label, never another one) and returns only when
+// none has been there for settle: the chart runs it after the alerts policy is gone (switch-off, uninstall). It deletes again what appears
+// meanwhile, and fails when ctx ends with an Alert still there. Without the Alert CRD there is nothing to remove.
+func RemoveAllAlerts(ctx context.Context, dyn dynamic.Interface, namespace string, settle, every time.Duration) error {
+	var noneSince time.Time
+	var left []string
+	var last error
+	for {
+		l, err := dyn.Resource(alerts).Namespace(namespace).List(ctx, metav1.ListOptions{LabelSelector: LabelBudgetUID})
+		switch {
+		case err != nil && (apierrors.IsNotFound(err) || meta.IsNoMatchError(err)):
+			return nil
+		case err != nil:
+			last, noneSince = fmt.Errorf("listing budget alerts: %w", err), time.Time{}
+		case len(l.Items) == 0:
+			left, last = nil, nil
+			if noneSince.IsZero() {
+				noneSince = time.Now()
+			}
+			if time.Since(noneSince) >= settle {
+				return nil
+			}
+		default:
+			left, last, noneSince = nil, nil, time.Time{}
+			for i := range l.Items {
+				name := l.Items[i].GetName()
+				left = append(left, name)
+				if err := dyn.Resource(alerts).Namespace(namespace).Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+					last = fmt.Errorf("deleting alert %s: %w", name, err)
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("budget alerts are not all gone from %s (still there: %s): %w", namespace, strings.Join(left, ", "), errors.Join(last, ctx.Err()))
+		case <-time.After(every):
+		}
+	}
 }

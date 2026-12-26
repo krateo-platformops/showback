@@ -42,6 +42,16 @@ const (
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 
+	// The chart's clean-up hook (switch-off, uninstall): remove the budget Alerts and leave. It needs no store.
+	if len(os.Args) > 1 && os.Args[1] == "remove-budget-alerts" {
+		if err := removeBudgetAlerts(os.Getenv("BUDGET_NAMESPACE")); err != nil {
+			log.Error("removing the budget alerts", slog.Any("err", err))
+			os.Exit(1)
+		}
+		log.Info("no budget alert is left")
+		return
+	}
+
 	// A value that is set but is not a boolean is refused: a typo must not leave the connection plain.
 	tlsOn, err := envBoolStrict("CLICKHOUSE_TLS")
 	if err != nil {
@@ -492,4 +502,22 @@ func buildJWT() (*auth.JWTVerifier, []string, error) {
 		return nil, nil, err
 	}
 	return v, groups, nil
+}
+
+// removeBudgetAlerts waits at most 4 minutes (inside Helm's default hook wait) for the namespace to hold no budget Alert for 20 seconds.
+func removeBudgetAlerts(namespace string) error {
+	if namespace == "" {
+		return errors.New("BUDGET_NAMESPACE is required")
+	}
+	rc, err := rest.InClusterConfig()
+	if err != nil {
+		return err
+	}
+	dyn, err := dynamic.NewForConfig(rc)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	return budget.RemoveAllAlerts(ctx, dyn, namespace, 20*time.Second, 2*time.Second)
 }
