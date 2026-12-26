@@ -214,9 +214,9 @@ spec:
               value: {{ $.Values.auth.adminGroups | toJson | quote }}
             {{- end }}
             {{- end }}
-            {{- if not .Values.rating.repairUnrated.enabled }}
+            {{- if .Values.rating.repairUnrated.enabled }}
             - name: REPAIR_UNRATED_ENABLED
-              value: "false"
+              value: "true"
             {{- end }}
             {{- if .Values.metrics.enabled }}
             - name: METRICS_ADDR
