@@ -475,7 +475,7 @@ spec:
 
 ### In-child telemetry is showback only (`source = 'otel'`)
 
-Only usage measured outside the child is billed. A usage record whose `source` is `otel`
+Only records that come from outside the child are priced. A usage record whose `source` is `otel`
 (telemetry measured inside the child) is **showback only and never priced**, whatever the price
 list holds for its `(blueprint, metric)`. The rating view (`ddl/006`) writes it to
 `showback_records` with `rated = 0`, no `price_list_id`, `unit_price` 0, `cost` 0 and
@@ -629,7 +629,7 @@ Raw rows are kept for a configurable time, the daily rollups forever.
 
 ## Utilization
 
-`GET /v1/utilization` answers "how much of each metric was used over a range", from the windows showback already stores and nothing else: an
+`GET /v1/utilization` answers "what is stored of each metric over a range", from the windows showback already stores and nothing else: an
 average, a peak and the latest value per metric, and a series bucketed for the range.
 
 **Query.** `range` (a preset: `1h`, `1d`, `7d`, `30d`, ending now) or both `from` and `to` (RFC3339, `from` before `to`, at most
