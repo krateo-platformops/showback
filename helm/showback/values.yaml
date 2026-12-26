@@ -197,7 +197,7 @@ networkPolicy:
     # The peers of a Krateo platform (all in krateo-system), each with the labels its own chart sets:
     #  - snowplow: resolves the RESTActions that read showback
     #  - cmp-usage-collector (collector): posts every tenant's usage to /v1/usage
-    #  - cmp-usage-collector (host-meter): posts host-measured usage
+    #  - cmp-usage-collector (host-meter): posts compute and storage rows
     #  - trial-reaper: reads GET /v1/usage/sum
     #  - krateo-llm-usage-writer: posts gateway LLM cost
     peers:
