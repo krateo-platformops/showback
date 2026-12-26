@@ -374,8 +374,6 @@ compositionShowback:
   alert:
     enabled: true
     namespace: krateo-system
-    # The ServiceName the platform's log pipeline gives showback's log rows.
-    serviceName: showback
     unattributed:
       interval: 1h
       # spec.severity of the Alert (Critical, High, Medium or Low). Low: rows with no tenant are a hygiene gap, nothing is lost.

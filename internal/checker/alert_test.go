@@ -6,53 +6,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/ClickHouse/clickhouse-go/v2"
-
+	"github.com/krateo-platformops/showback/internal/alerttest"
 	"github.com/krateo-platformops/showback/internal/store"
 )
 
-// The two Alerts' conditions, as the chart writes them, on the lines this package really logs: a line of the marker fires, a line
-// that only mentions it somewhere else does not.
+// The two Alerts' conditions, as the chart writes them, on the lines this package really logs: a console line of the marker fires,
+// under a release name with a hash; a line that only mentions it somewhere else does not, nor a record with a telemetry source.
 func TestAlertConditions(t *testing.T) {
-	addr := os.Getenv("SHOWBACK_TEST_CLICKHOUSE")
-	if addr == "" {
-		t.Skip("SHOWBACK_TEST_CLICKHOUSE not set")
-	}
-	tpl, err := os.ReadFile("../../helm/showback/templates/composition-alerts.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var wheres []string
-	for _, part := range strings.Split(string(tpl), "where: >-\n")[1:] {
-		where, _, ok := strings.Cut(part, "\n  interval:")
-		if !ok {
-			t.Fatal("no end of a where in the template")
-		}
-		wheres = append(wheres, strings.ReplaceAll(where, "{{ $a.serviceName }}", "showback"))
-	}
+	tb := alerttest.New(t)
+	wheres := alerttest.Wheres(t, "../../helm/showback/templates/composition-alerts.yaml", "interval")
 	if len(wheres) != 2 {
 		t.Fatalf("want the two Alerts' conditions, got %q", wheres)
 	}
-	conn, err := clickhouse.Open(&clickhouse.Options{Addr: []string{addr}, Auth: clickhouse.Auth{Username: "default"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	fires := func(where, line string) bool {
-		t.Helper()
-		var n uint64
-		q := "SELECT count() FROM (SELECT 'showback' AS ServiceName, {line:String} AS Body) WHERE " + where
-		if err := conn.QueryRow(clickhouse.Context(context.Background(), clickhouse.WithParameters(clickhouse.Parameters{
-			"line": strings.ReplaceAll(line, `\`, `\\`)})), q).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n == 1
-	}
+	fires := func(where, line string) bool { t.Helper(); return tb.Fires(t, where, line, "") }
 
 	var out bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&out, nil))
@@ -89,6 +59,9 @@ func TestAlertConditions(t *testing.T) {
 		}
 		if !fires(wheres[i], c.line) {
 			t.Errorf("does not fire: %s", c.line)
+		}
+		if tb.Fires(t, wheres[i], c.line, "k8s-events") {
+			t.Errorf("fires on a record that is no console line: %s", c.line)
 		}
 		if fires(wheres[i], c.other) {
 			t.Errorf("fires on the other marker: %s", c.other)
