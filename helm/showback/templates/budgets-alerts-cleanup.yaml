@@ -1,0 +1,114 @@
+{{- /*
+Switching budget alerts off removes their Alerts (Kyverno makes them, budgets-alerts-policy.yaml). A Job of the chart's own runs AFTER the upgrade
+that switched them off, and after every upgrade while they are off, with a right that exists only for that run (list and delete of Alerts in the
+release namespace; Kubernetes cannot narrow it to one label or name prefix), deletes the Alerts that carry a Budget's UID label, and ends well only
+when none has been there for 20 seconds. The ServiceAccount, Role and RoleBinding go after the run, failed or not; a failed Job stays, for its log.
+
+NOTHING RUNS AT AN UNINSTALL, on purpose: a delete hook can keep the namespace of the application in Terminating without end when the chart is
+installed by a composition controller (the controller can no longer remove the hook's Job there). The Alerts stay after an uninstall; the README
+says how to remove them. Never add a pre-delete or post-delete hook here.
+Not rendered where the Alert API is not served (nothing to remove) or without compositionShowback (switch budgets off BEFORE switching that off).
+*/}}
+{{- $on := and .Values.compositionShowback.budgets.enabled .Values.compositionShowback.budgets.alerts.enabled }}
+{{- if and .Values.compositionShowback.enabled (not $on) (.Capabilities.APIVersions.Has "observability.krateo.io/v1alpha1/Alert") }}
+{{- $name := printf "%s-budget-alerts-cleanup" (include "showback.fullname" . | trunc 40 | trimSuffix "-") }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+rules:
+  - apiGroups: [observability.krateo.io]
+    resources: [alerts]
+    verbs: [list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 290
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: showback-budget-alerts-cleanup
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $name }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: cleanup
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [remove-budget-alerts]
+          env:
+            - name: BUDGET_NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+{{- end }}
