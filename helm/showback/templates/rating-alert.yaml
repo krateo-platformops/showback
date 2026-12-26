@@ -16,7 +16,8 @@ spec:
   displayName: "Stored usage waits for a rating"
   description: "Stored usage without a rating was found, or looking for it or rating it did not work: the log lines marked showback.rating.missing and showback.rating.repair_failed say how many rows and why."
   where: >-
-    ServiceName = '{{ .Values.compositionShowback.alert.serviceName }}'
+    ResourceAttributes['telemetry.source'] = ''
+    AND (hasAllTokens(lower(Body), ['showback', 'rating', 'missing']) OR hasAllTokens(lower(Body), ['showback', 'rating', 'repair', 'failed']))
     AND JSONExtractString(Body, 'msg') IN ('showback.rating.missing', 'showback.rating.repair_failed')
   value: "toFloat64(1)"
   aggregation: sum

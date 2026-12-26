@@ -266,7 +266,7 @@ tests:
         documentIndex: 0
       - equal: {path: metadata.namespace, value: krateo-system}
         documentIndex: 0
-      - matchRegex: {path: spec.where, pattern: "ServiceName = 'showback' AND Body LIKE '%showback.unattributed.nonzero%'"}
+      - matchRegex: {path: spec.where, pattern: "hasAllTokens\\(lower\\(Body\\), \\['showback', 'unattributed', 'nonzero'\\]\\) AND JSONExtractString\\(Body, 'msg'\\) = 'showback.unattributed.nonzero'"}
         documentIndex: 0
       - equal: {path: spec.threshold, value: 1}
         documentIndex: 0
@@ -276,7 +276,7 @@ tests:
         documentIndex: 0
       - equal: {path: metadata.name, value: t-showback-feed-stale}
         documentIndex: 1
-      - matchRegex: {path: spec.where, pattern: "ServiceName = 'showback' AND Body LIKE '%showback.feed.stale%'"}
+      - matchRegex: {path: spec.where, pattern: "hasAllTokens\\(lower\\(Body\\), \\['showback', 'feed', 'stale'\\]\\) AND JSONExtractString\\(Body, 'msg'\\) = 'showback.feed.stale'"}
         documentIndex: 1
       - equal: {path: spec.interval, value: 15m}
         documentIndex: 1
@@ -307,7 +307,9 @@ tests:
     asserts:
       - equal: {path: metadata.namespace, value: ops}
         documentIndex: 1
-      - matchRegex: {path: spec.where, pattern: "ServiceName = 'other'"}
+      - notMatchRegex: {path: spec.where, pattern: ServiceName}
+        documentIndex: 1
+      - matchRegex: {path: spec.where, pattern: "telemetry.source'\\] = ''"}
         documentIndex: 1
       - equal: {path: spec.threshold, value: 3}
         documentIndex: 1

@@ -356,6 +356,7 @@
             },
             "serviceName": {
               "type": "string",
+              "description": "Deprecated, no effect: the Alerts no longer select by ServiceName. Accepted so that an existing setting does not break an update.",
               "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
             },
             "unattributed": {

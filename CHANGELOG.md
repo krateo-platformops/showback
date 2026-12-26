@@ -6,6 +6,11 @@
 
 - **Switching budget alerts off, or uninstalling, removes their Alerts.** The chart does it itself: a hook Job (`showback remove-budget-alerts`) runs after an upgrade with budgets or their alerts off, and after an uninstall, with a right that exists only for that run (list and delete Alerts in the release namespace). It deletes only Alerts that carry a Budget's UID label and fails the upgrade if one is still there after 4 minutes. It renders only where the Alert API is served and `compositionShowback.enabled` is true: switch budgets off before switching that off. **Before you upgrade:** nothing; whoever installs the chart needs the right to create a Role with `list, delete` on `alerts.observability.krateo.io`.
 
+### Changed (the log Alerts match the message of the line)
+
+- The Alerts (unattributed, stale feed, stored usage without a rating) count the console lines whose `msg` is their marker; a line that only mentions the marker elsewhere is no longer counted.
+- They now also fire when the release has another name: they no longer select by `ServiceName`, which carries it. `compositionShowback.alert.serviceName` is deprecated and has no effect; it is still accepted, so an existing setting does not break the update.
+
 ### Added (stored usage without a rating is found and rated)
 
 - **What.** Stored usage without a rating is found and rated every 5 minutes (`showback.rating.missing`): the first pass after a start and one pass a day look at every row kept, the others at the last 72 hours. A row is named by its whole key, not by its record id alone. A row that has a rating is rated again only when the stored usage states something else, with the price list as it stands then. Budgets count rows without a rating as unrated.
@@ -13,6 +18,7 @@
 - **Metrics.** `metrics.enabled: true` serves `GET /metrics` (numbers only) on a port of its own (9090), never on the API port; off by default. With `networkPolicy.ingress.enabled` only `metrics.peers` may connect.
 - **Alert.** With the platform Alerts on (`compositionShowback.enabled` and `compositionShowback.alert.enabled`), an alert-provider Alert fires on `showback.rating.missing` and `showback.rating.repair_failed`.
 - **Before you upgrade:** totals of past periods can rise. `rating.repairUnrated.enabled: false` switches both off, for example while a backup is being restored.
+
 
 ### Fixed (way-back instructions: delete only the 0.13.3 pod)
 
