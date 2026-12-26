@@ -144,7 +144,7 @@ payload = L.jq(spec[1]["value"], {"json": {"scopeKind": "tag", "tagKey": "team",
 check(payload == {"scope": {"kind": "tag", "tagKey": "team", "tagValue": "blue"}, "limit": "250.5", "currency": "EUR", "thresholds": [50, 80, 100]}, f"the form's spec: a tag scope, the limit as a decimal text, thresholds as numbers ({payload})")
 props = form["spec"]["widgetData"]["schema"]["properties"]
 cur = props["currency"]
-check("default" not in cur and re.fullmatch(cur["pattern"], "EUR") and not any(re.fullmatch(cur["pattern"], v) for v in ("eur", "EU", "EURO", "")), "the currency has no preset (the chart has no price currency to take) and must be three capital letters")
+check("default" not in cur and re.fullmatch(cur["pattern"], "EUR") and not any(re.fullmatch(cur["pattern"], v) for v in ("eur", "EU", "EURO", "")), "the currency has no fixed preset in the schema and must be three capital letters")
 labels = {o["value"]: o["label"] for o in form["spec"]["widgetData"]["optionLabels"][0]["options"]}
 check(labels == {"org": "Organization", "tenant": "Tenant", "blueprint": "Blueprint", "tag": "Tag"}, f"the scope choices have capitals ({labels})")
 th = re.compile(props["thresholds"]["pattern"])
@@ -193,7 +193,14 @@ refs = {r["id"]: r["name"] for r in fa["spec"]["resourcesRefs"]["items"]}
 auto = {a["name"]: a for a in fa["spec"]["widgetData"]["autocomplete"]}
 check(set(auto) == {"orgName", "tenantName", "blueprintName"} and all(a["resourceRefId"] in refs and a["closed"] is False for a in auto.values()), "organization, tenant and blueprint are chosen from a list that also accepts a typed name")
 opts = {d["metadata"]["name"]: d for d in docs if d["kind"] == "RESTAction" and d["metadata"]["name"].startswith("showback-budgets-options-")}
+cur_ra = opts.pop("showback-budgets-options-currency")
 check(set(opts) == set(refs.values()), f"each list is a RESTAction of the chart ({sorted(opts)})")
+check(fa["spec"]["apiRef"]["name"] == "showback-budgets-options-currency" and cur_ra["spec"]["api"][0].get("exportJwt") is True and cur_ra["spec"]["api"][0].get("verb") == "GET" and cur_ra["spec"]["api"][0].get("continueOnError") is True, "the add form reads the currencies as the signed-in person, and opens even if that read fails")
+def prefill(rows):
+    out = json.loads(L.run("jq", "-c", cur_ra["spec"]["filter"], inp=json.dumps({"overview": {"items": rows}})).stdout)
+    return L.resolve(fa, out)[0]["initialValues"]
+check(prefill([{"currency": "EUR"}, {"currency": "EUR"}, {"currency": ""}]) == {"thresholds": "50,80,100", "currency": "EUR"}, "exactly one currency among the costs: the add form starts with it")
+check(all(prefill(r) == {"thresholds": "50,80,100"} for r in ([], [{"currency": "EUR"}, {"currency": "USD"}])) and L.resolve(fa, {})[0]["initialValues"] == {"thresholds": "50,80,100"}, "no costs, two currencies or a failed read: the currency stays empty")
 ov = {"overview": {"items": [{"org": "o1", "tenant": "t1", "blueprint": "b1"}, {"org": "o1", "tenant": "t2", "blueprint": "b1"}, {"org": "", "tenant": "*", "blueprint": ""}]}}
 got = {n.rsplit("-", 1)[1]: json.loads(L.run("jq", "-c", d["spec"]["filter"], inp=json.dumps(ov)).stdout) for n, d in opts.items()}
 check(got == {"org": [{"label": "o1", "value": "o1"}], "tenant": [{"label": "t1", "value": "t1"}, {"label": "t2", "value": "t2"}], "blueprint": [{"label": "b1", "value": "b1"}]}, f"the lists give the names that already have costs, once each, without empty names or the all-tenants row ({got})")

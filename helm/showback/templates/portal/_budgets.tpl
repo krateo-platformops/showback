@@ -380,7 +380,11 @@ spec:
         namespace: {{ .ns }}
       path: /v1/showback?granularity=monthly
   filter: >-
+    {{- if eq .field "currency" }}
+    { currencies: ([ (.overview.items // [])[] | (.currency // "") | select(. != "") ] | unique) }
+    {{- else }}
     [ (.overview.items // [])[] | (.{{ .field }} // "") | select(. != "" and . != "*") ] | unique | map({ label: ., value: . })
+    {{- end }}
 {{- end }}
 
 {{- /* The schema fields the add form and the change form share. */ -}}
@@ -418,6 +422,8 @@ thresholds:
 {{ include "showback.budgets.options" (dict "ns" $ns "root" $root "kind" "tenant" "field" "tenant") }}
 ---
 {{ include "showback.budgets.options" (dict "ns" $ns "root" $root "kind" "blueprint" "field" "blueprint") }}
+---
+{{ include "showback.budgets.options" (dict "ns" $ns "root" $root "kind" "currency" "field" "currency") }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
@@ -521,7 +527,7 @@ metadata:
   namespace: {{ $ns }}
 spec:
   apiRef:
-    name: showback-budgets-platform
+    name: showback-budgets-options-currency
     namespace: {{ $ns }}
   widgetData:
     schema:
@@ -625,6 +631,10 @@ spec:
                 ${ { scope: ({ kind: .json.scopeKind } + (if .json.scopeKind == "tag" then ({} + (if (.json.tagKey // "") != "" then { tagKey: .json.tagKey } else {} end) + (if (.json.tagValue // "") != "" then { tagValue: .json.tagValue } else {} end)) else (({org: .json.orgName, tenant: .json.tenantName, blueprint: .json.blueprintName}[.json.scopeKind] // "") as $n | if $n != "" then { name: $n } else {} end) end)), limit: (.json.limit | tostring), currency: .json.currency, thresholds: ((.json.thresholds // "") | tostring | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(. != "") | (tonumber? // .))) } + (if (.json.description // "") != "" then { description: .json.description } else {} end) }
           headers:
             - "Content-Type: application/json"
+  widgetDataTemplate:
+    # The currency is filled in when the costs showback holds are all in one currency; otherwise it stays empty.
+    - forPath: initialValues
+      expression: '${ { thresholds: "50,80,100" } + (if ((.currencies // []) | length) == 1 then { currency: .currencies[0] } else {} end) }'
   resourcesRefs:
     items:
       - {id: opt-org, apiVersion: templates.krateo.io/v1, resource: restactions, verb: GET, name: showback-budgets-options-org, namespace: {{ $ns }}}

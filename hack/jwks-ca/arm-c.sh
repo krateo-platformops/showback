@@ -35,7 +35,7 @@ spec:
     metadata: {labels: {app: be}}
     spec:
       containers:
-      - {name: be, image: "python:3.12-alpine", command: ["python","/code/s.py"], ports: [{containerPort: 8443}], volumeMounts: [{name: tls, mountPath: /tls}, {name: code, mountPath: /code}]}
+      - {name: be, image: "mirror.gcr.io/library/python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc", command: ["python","/code/s.py"], ports: [{containerPort: 8443}], volumeMounts: [{name: tls, mountPath: /tls}, {name: code, mountPath: /code}]}
       volumes: [{name: tls, secret: {secretName: be-tls}}, {name: code, configMap: {name: be-code}}]
 ---
 apiVersion: v1

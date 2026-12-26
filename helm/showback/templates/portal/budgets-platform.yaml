@@ -46,7 +46,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["templates.krateo.io"]
     resources: ["restactions"]
-    resourceNames: ["showback-budgets-platform", "showback-budgets-options-org", "showback-budgets-options-tenant", "showback-budgets-options-blueprint"]
+    resourceNames: ["showback-budgets-platform", "showback-budgets-options-org", "showback-budgets-options-tenant", "showback-budgets-options-blueprint", "showback-budgets-options-currency"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
