@@ -6,45 +6,21 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
 	"strings"
 	"testing"
 
-	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/krateo-platformops/showback/internal/alerttest"
 )
 
-// The Alert's condition, as the chart writes it, on the lines this package really logs: a line of its two markers fires, a line
-// that only mentions one somewhere else does not.
+// The Alert's condition, as the chart writes it, on the lines this package really logs: a console line of its two markers fires,
+// under a release name with a hash; a line that only mentions one somewhere else does not, nor a record with a telemetry source.
 func TestAlertCondition(t *testing.T) {
-	addr := os.Getenv("SHOWBACK_TEST_CLICKHOUSE")
-	if addr == "" {
-		t.Skip("SHOWBACK_TEST_CLICKHOUSE not set")
+	tb := alerttest.New(t)
+	wheres := alerttest.Wheres(t, "../../helm/showback/templates/rating-alert.yaml", "value")
+	if len(wheres) != 1 {
+		t.Fatalf("want one condition, got %q", wheres)
 	}
-	tpl, err := os.ReadFile("../../helm/showback/templates/rating-alert.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, where, ok := strings.Cut(string(tpl), "where: >-\n")
-	where, _, ok2 := strings.Cut(where, "\n  value:")
-	if !ok || !ok2 {
-		t.Fatal("no where in the template")
-	}
-	where = strings.ReplaceAll(where, "{{ .Values.compositionShowback.alert.serviceName }}", "showback")
-	conn, err := clickhouse.Open(&clickhouse.Options{Addr: []string{addr}, Auth: clickhouse.Auth{Username: "default"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close()
-	fires := func(line string) bool {
-		t.Helper()
-		var n uint64
-		q := "SELECT count() FROM (SELECT 'showback' AS ServiceName, {line:String} AS Body) WHERE " + where
-		if err := conn.QueryRow(clickhouse.Context(context.Background(), clickhouse.WithParameters(clickhouse.Parameters{
-			"line": strings.ReplaceAll(line, `\`, `\\`)})), q).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n == 1
-	}
+	fires := func(line string) bool { t.Helper(); return tb.Fires(t, wheres[0], line, "") }
 
 	var out bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&out, nil))
@@ -60,6 +36,9 @@ func TestAlertCondition(t *testing.T) {
 		}
 		if !fires(lines[i]) {
 			t.Errorf("does not fire: %s", lines[i])
+		}
+		if tb.Fires(t, wheres[0], lines[i], "k8s-events") {
+			t.Errorf("fires on a record that is no console line: %s", lines[i])
 		}
 		out.Reset()
 		log.Error("request refused", slog.String("err", marker), slog.String("path", "/"+marker))
