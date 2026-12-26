@@ -1,9 +1,8 @@
 {{- /*
-Removing the budget Alerts when nothing asks for them any more. Kyverno makes them (budgets-alerts-policy.yaml) and does not remove them when its
-policy goes: the chart takes Kyverno's delete right away in the same upgrade. Kubernetes cannot narrow a right to delete to the Alerts of one
-label or name prefix, so no right is left behind: a Job of the chart's own runs AFTER the release was changed (the policy is gone by then), with a
-right that exists only for that run (list and delete of Alerts in the release namespace), deletes the Alerts that carry a Budget's UID label,
-and ends well only when none has been there for 20 seconds.
+Switching budget alerts off, or uninstalling, removes their Alerts (Kyverno makes them, budgets-alerts-policy.yaml). A Job of the chart's own runs
+AFTER the release was changed, with a right that exists only for that run (list and delete of Alerts in the release namespace; Kubernetes cannot
+narrow it to one label or name prefix), deletes the Alerts that carry a Budget's UID label, and ends well only when none has been there for 20
+seconds. The ServiceAccount, Role and RoleBinding go after the run, failed or not; a failed Job stays, for its log.
 Switched off (budgets or their alerts): after every upgrade, and after an uninstall. Switched on: after an uninstall only.
 Not rendered where the Alert API is not served (nothing to remove) or without compositionShowback (switch budgets off BEFORE switching that off).
 */}}
@@ -21,7 +20,7 @@ metadata:
   annotations:
     helm.sh/hook: {{ $hook }}
     helm.sh/hook-weight: "-5"
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -33,7 +32,7 @@ metadata:
   annotations:
     helm.sh/hook: {{ $hook }}
     helm.sh/hook-weight: "-5"
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
 rules:
   - apiGroups: [observability.krateo.io]
     resources: [alerts]
@@ -49,7 +48,7 @@ metadata:
   annotations:
     helm.sh/hook: {{ $hook }}
     helm.sh/hook-weight: "-5"
-    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

@@ -19,7 +19,14 @@ tests:
     asserts:
       - hasDocuments: {count: 4}
       - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: "post-upgrade,post-delete"}
+      - equal: {path: 'metadata.annotations["helm.sh/hook-delete-policy"]', value: "before-hook-creation,hook-succeeded,hook-failed"}
+        documentIndex: 0
+      - equal: {path: 'metadata.annotations["helm.sh/hook-delete-policy"]', value: "before-hook-creation,hook-succeeded,hook-failed"}
+        documentIndex: 1
+      - equal: {path: 'metadata.annotations["helm.sh/hook-delete-policy"]', value: "before-hook-creation,hook-succeeded,hook-failed"}
+        documentIndex: 2
       - equal: {path: 'metadata.annotations["helm.sh/hook-delete-policy"]', value: "before-hook-creation,hook-succeeded"}
+        documentIndex: 3
       - equal:
           path: rules
           value: [{apiGroups: [observability.krateo.io], resources: [alerts], verbs: [list, delete]}]
