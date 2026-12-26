@@ -5,7 +5,7 @@
 ### Changed (the unattributed and stale-feed Alerts match the message of the log line)
 
 - The Alerts count the console lines whose `msg` is their marker; a line that only mentions the marker elsewhere is no longer counted.
-- They no longer select by `ServiceName`, which carries the release's name. `compositionShowback.alert.serviceName` has no effect any more; it is still accepted, so an existing setting does not break the update.
+- They now also fire when the release has another name: they no longer select by `ServiceName`, which carries it. `compositionShowback.alert.serviceName` is deprecated and has no effect; it is still accepted, so an existing setting does not break the update.
 
 ### Fixed (way-back instructions: delete only the 0.13.3 pod)
 
