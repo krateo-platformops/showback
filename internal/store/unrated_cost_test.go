@@ -11,11 +11,12 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 )
 
-// What one look costs on a large table (run by hand: SHOWBACK_UNRATED_COST_ROWS=<rows>).
+// The looks on a large table find exactly what there is, within a memory limit of 2 GiB a query. 100,000 rows by default;
+// SHOWBACK_UNRATED_COST_ROWS=<rows> makes it larger for a measuring run.
 func TestMissingRatings_Cost(t *testing.T) {
 	n, _ := strconv.Atoi(os.Getenv("SHOWBACK_UNRATED_COST_ROWS"))
-	if n == 0 {
-		t.Skip("SHOWBACK_UNRATED_COST_ROWS not set")
+	if n <= 0 {
+		n = 100_000
 	}
 	st := testStore(t, "cost")
 	ctx := context.Background()
@@ -31,38 +32,49 @@ func TestMissingRatings_Cost(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// 100 rows stored while the rating view is absent: they, and only they, are without a rating.
+	var create string
+	if err := st.conn.QueryRow(ctx, fmt.Sprintf("SELECT create_table_query FROM system.tables WHERE database='%s' AND name='price_periods'", st.db)).Scan(&create); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.conn.Exec(ctx, fmt.Sprintf("DROP VIEW %s.price_periods SETTINGS check_table_dependencies = 0", st.db)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.conn.Exec(ctx, fmt.Sprintf(`INSERT INTO %s.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, ingested_at)
+		SELECT concat('p', toString(number)), 'o', 't0', 'bp', 'r', 'cpu', 1, 'h', now() - INTERVAL 1 HOUR, now(), now64(3) FROM numbers(100)`, st.db)); err == nil {
+		t.Fatal("the insert should fail while the view is missing")
+	}
+	if err := st.conn.Exec(ctx, create); err != nil {
+		t.Fatal(err)
+	}
+	limited := clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"max_memory_usage": uint64(2 << 30)}))
 	for _, c := range []struct {
 		name  string
 		since time.Time
 	}{{"72h", time.Now().Add(-72 * time.Hour)}, {"all", time.Time{}}} {
 		at := time.Now()
-		_, found, err := st.MissingRatings(ctx, c.since, time.Now().Add(time.Minute), 1000)
-		t.Logf("rows=%d look=%s took=%s found=%d err=%v", n, c.name, time.Since(at).Round(time.Millisecond), found, err)
-		if err != nil {
-			t.Error(err)
+		_, found, err := st.MissingRatings(limited, c.since, time.Now().Add(time.Minute), 1000)
+		t.Logf("rows=%d look=%s took=%s found=%d", n, c.name, time.Since(at).Round(time.Millisecond), found)
+		if err != nil || found != 100 {
+			t.Fatalf("look %s: found %d, want 100, %v", c.name, found, err)
 		}
 	}
-	// Under a memory limit: does a look fail with an error, and does the store answer afterwards?
-	limited := clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{"max_memory_usage": uint64(2 << 30)}))
-	for _, name := range []string{"first", "second"} {
-		at := time.Now()
-		_, _, err := st.MissingRatings(limited, time.Time{}, time.Now().Add(time.Minute), 1000)
-		t.Logf("rows=%d limit=2GiB look=all try=%s took=%s err=%.200v", n, name, time.Since(at).Round(time.Millisecond), err)
-	}
-	at72 := time.Now()
-	_, _, err72 := st.MissingRatings(limited, time.Now().Add(-72*time.Hour), time.Now().Add(time.Minute), 1000)
-	t.Logf("rows=%d limit=2GiB look=72h took=%s err=%.200v", n, time.Since(at72).Round(time.Millisecond), err72)
-	// Every row is unpriced (no price list): then a price covers them all.
+	// The other rows are unpriced (no price list yet): then a price covers them all.
 	if err := st.UpsertPrices(ctx, []PriceEntry{{PriceListID: "p", Blueprint: "bp", Metric: "cpu", Unit: "h", UnitPrice: 1, ValidFrom: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)}}); err != nil {
 		t.Fatal(err)
 	}
 	at := time.Now()
-	batch, found, err := st.UnpricedNowPriced(ctx, 1000)
-	t.Logf("rows=%d unpriced look took=%s found=%d err=%v", n, time.Since(at).Round(time.Millisecond), found, err)
-	atU := time.Now()
-	_, _, errU := st.UnpricedNowPriced(limited, 1000)
-	t.Logf("rows=%d limit=2GiB unpriced look took=%s err=%.200v", n, time.Since(atU).Round(time.Millisecond), errU)
+	batch, found, err := st.UnpricedNowPriced(limited, 1000)
+	t.Logf("rows=%d unpriced look took=%s found=%d", n, time.Since(at).Round(time.Millisecond), found)
+	if err != nil || found != uint64(n) || len(batch) != min(n, 1000) {
+		t.Fatalf("unpriced: found %d, want %d, batch %d, %v", found, n, len(batch), err)
+	}
 	at = time.Now()
-	err = st.RateAgain(ctx, batch)
-	t.Logf("rows=%d one batch of %d rated in %s err=%v", n, len(batch), time.Since(at).Round(time.Millisecond), err)
+	if err := st.RateAgain(limited, batch); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("rows=%d one batch of %d rated in %s", n, len(batch), time.Since(at).Round(time.Millisecond))
+	if _, left, err := st.UnpricedNowPriced(limited, 1); err != nil || left != uint64(n-len(batch)) {
+		t.Fatalf("after one batch: %d left, want %d, %v", left, n-len(batch), err)
+	}
 }

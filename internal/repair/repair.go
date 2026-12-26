@@ -89,9 +89,8 @@ type Repairer struct {
 	// not before these is a failed full look, or a failed look for unpriced rows, tried again
 	nextFull, nextPriced time.Time
 	// figures of /metrics
-	missing        atomic.Int64
-	repaired, fail atomic.Uint64
-	priced         atomic.Uint64
+	missing, repaired atomic.Uint64
+	priced, fail      atomic.Uint64
 }
 
 // New returns a Repairer.
@@ -102,7 +101,7 @@ func New(st Store, cfg Config) *Repairer {
 
 // Pass does one pass and returns how many rows it found without a rating and how many it rated. A failed statement ends the pass: the
 // rows stay, and the next pass tries again.
-func (r *Repairer) Pass(ctx context.Context) (found, repaired int, err error) {
+func (r *Repairer) Pass(ctx context.Context) (found, repaired uint64, err error) {
 	now := r.cfg.Now().UTC()
 	since, full := now.Add(-r.cfg.Lookback), now.Sub(r.lastFull) >= r.cfg.FullEvery && !now.Before(r.nextFull)
 	if full {
@@ -118,8 +117,8 @@ func (r *Repairer) Pass(ctx context.Context) (found, repaired int, err error) {
 			return found, repaired, r.failed(err)
 		}
 		if i == 0 {
-			found = int(total)
-			r.missing.Store(int64(total))
+			found = total
+			r.missing.Store(total)
 			if total > 0 {
 				r.cfg.Log.Warn(MarkerMissing, slog.Uint64("rows", total), slog.Time("oldest_window", rows[0].WindowStart))
 			}
@@ -134,9 +133,10 @@ func (r *Repairer) Pass(ctx context.Context) (found, repaired int, err error) {
 			}
 			return found, repaired, r.failed(err)
 		}
-		repaired += len(rows)
-		r.repaired.Add(uint64(len(rows)))
-		r.missing.Store(int64(total) - int64(len(rows)))
+		n := uint64(len(rows))
+		repaired += n
+		r.repaired.Add(n)
+		r.missing.Store(total - min(total, n))
 		if len(rows) < r.cfg.Batch {
 			done = true
 			break
@@ -147,7 +147,7 @@ func (r *Repairer) Pass(ctx context.Context) (found, repaired int, err error) {
 		r.lastFull = now
 	}
 	if repaired > 0 {
-		r.cfg.Log.Info("stored usage without a rating was rated", slog.Int("rows", repaired), slog.Int("found", found))
+		r.cfg.Log.Info("stored usage without a rating was rated", slog.Uint64("rows", repaired), slog.Uint64("found", found))
 	}
 	return found, repaired, nil
 }
