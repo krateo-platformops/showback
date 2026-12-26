@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed (the unattributed and stale-feed Alerts match the message of the log line)
+
+- The two Alerts count the lines whose `msg` is their marker; a line that only mentions the marker elsewhere is no longer counted.
+
 ### Fixed (way-back instructions: delete only the 0.13.3 pod)
 
 - `hack/way-back/README.md` step 3 said "delete the restarting 0.13.3 pod"; deleting every showback pod (for example by label) also restarts the newer pod that is still serving, and any start of 0.15.x or later drops the price dictionary again. The step now says to find the 0.13.3 pod by its image and delete it by name, and a new step 4 checks `EXISTS DICTIONARY showback.price_dict` (must be 1) before the way back counts as done. Text only: no chart, image or schema change.
