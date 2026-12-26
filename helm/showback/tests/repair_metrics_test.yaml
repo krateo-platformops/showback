@@ -52,6 +52,8 @@ tests:
       - matchRegex: {path: spec.where, pattern: showback\.rating\.missing}
       - matchRegex: {path: spec.where, pattern: showback\.rating\.repair_failed}
       - notMatchRegex: {path: spec.where, pattern: priced_later}
+      - matchRegex: {path: spec.where, pattern: "JSONExtractString\\(Body, 'msg'\\) IN"}
+      - notMatchRegex: {path: spec.where, pattern: LIKE}
 
   - it: has no alert with the alerts switch off
     set: {compositionShowback.enabled: true, compositionShowback.alert.enabled: false}
