@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed (text of the two platform alerts)
+
+- The alerts `showback-unattributed` and `showback-feed-stale` carry their text in `spec.description`. It was in `spec.message`, a field the Alert kind does not have, so it was not shown anywhere.
+
 ### Fixed (switching budget alerts off removes their Alerts)
 
 - **Switching budget alerts off removes their Alerts.** The chart does it itself: a hook Job (`showback remove-budget-alerts`) runs after an upgrade with budgets or their alerts off, with a right that exists only for that run (list and delete Alerts in the release namespace). It deletes only Alerts that carry a Budget's UID label and fails the upgrade if one is still there after 4 minutes. It renders only where the Alert API is served and `compositionShowback.enabled` is true: switch budgets off before switching that off. An uninstall leaves the Alerts (nothing runs at an uninstall); the README says how to remove them. **Before you upgrade:** nothing; whoever installs the chart needs the right to create a Role with `list, delete` on `alerts.observability.krateo.io`.
