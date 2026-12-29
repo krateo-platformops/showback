@@ -16,14 +16,15 @@ def used: ((.percentUsed // "") | tostring | tonumber? // 0);
 def stat: if (.evaluated // false) | not then ["pending", "Not evaluated yet", "app.showback.budgets.status.pending", "gray"] elif used >= 100 then ["limit", "Limit reached", "app.showback.budgets.status.limit-reached", "error"] elif ((.crossed // []) | length) > 0 then ["reached", "Threshold reached", "app.showback.budgets.status.reached", "warning"] else ["ok", "Within the limit", "app.showback.budgets.status.ok", "success"] end;
 def data: if (.otherCurrency // false) then ["other", "Cost in another currency isn’t counted", "app.showback.budgets.data.other-currency", "warning"] elif (.priceGap // false) then ["gap", "Some usage has no price", "app.showback.budgets.data.gap", "warning"] elif (.dataStale // false) then ["late", "Data is late", "app.showback.budgets.data.late", "warning"] else ["complete", "Complete", "app.showback.budgets.data.complete", "success"] end;
 def tag(k; t): { valueKey: k, kind: "tag", stringValue: t[1], stringValueKey: t[2], color: t[3] };
-def marks: if ((.crossed // []) | length) == 0 then "-" else ((.crossed // []) | map(tostring + " %") | join(", ")) end;
+def marks: if ((.crossed // []) | length) == 0 then "—" else ((.crossed // []) | map(tostring + " %") | join(", ")) end;
 def kindinfo: ({org: ["{{ include "portal.tenancyText" (list . "Organization" "Platform") }}", "{{ include "portal.tenancyKey" (list . "app.showback.costs.org") }}"], tenant: ["{{ include "portal.tenancyText" (list . "Tenant" "Organization") }}", "{{ include "portal.tenancyKey" (list . "app.showback.common.tenant") }}"], blueprint: ["Blueprint", "app.showback.common.blueprint"], tag: ["Tag", "app.showback.costs.col.tag"]}[.] // null);
 def kindcell: (.scopeKind // "") as $k | ($k | kindinfo) as $i | if $i == null then cell("kind"; $k) else { valueKey: "kind", kind: "jsonSchemaType", type: "string", stringValue: $i[0], stringValueKey: $i[1] } end;
 def amount: { valueKey: "limit", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.limit // "0") | tonumber? // 0 | fix2) };
-def spentc: if (.evaluated // false) then { valueKey: "spent", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.spent // "") | tonumber? // 0 | fix2) } else cell("spent"; "-") end;
-def datac: if (.evaluated // false) then tag("data"; data) else cell("data"; "-") end;
-def usedc: cell("used"; (if (.evaluated // false) then ((.percentUsed // "0") + " %") else "-" end));
-def brow($admin): if $admin then [ cell("name"; .name), tag("status"; stat), kindcell, cell("scopeName"; (.scope // "")), usedc, spentc, amount, cell("currency"; (.currency // "")), cell("crossed"; marks), datac ]
+def spentc: if (.evaluated // false) then { valueKey: "spent", kind: "jsonSchemaType", type: "decimal", decimalValue: ((.spent // "") | tonumber? // 0 | fix2) } else cell("spent"; "—") end;
+def plain(k; t): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: t[1], stringValueKey: t[2] };
+def datac: if (.evaluated // false) then (data as $d | if $d[0] == "complete" then plain("data"; $d) else tag("data"; $d) end) else cell("data"; "—") end;
+def usedc: cell("used"; (if (.evaluated // false) then ((.percentUsed // "0") + " %") else "—" end));
+def brow($admin): if $admin then [ cell("name"; .name), tag("status"; stat), usedc, spentc, amount, cell("currency"; (.currency // "")), kindcell, cell("scopeName"; (if (.scope // "") == "" then "—" else .scope end)), cell("crossed"; marks), datac ]
   else [ cell("name"; .name), tag("status"; stat), usedc, spentc, amount, cell("currency"; (.currency // "")), cell("crossed"; marks), datac ] end;
 {{- end }}
 
@@ -80,16 +81,20 @@ spec:
     name: showback-tenant-budgets
     namespace: {{ $ns }}
   widgetData:
-    allowedResources: [pageheaders, tables, results]
+    allowedResources: [pageheaders, tables, results, buttons]
     vertical: true
     gap: middle
     items: []
   widgetDataTemplate:
+    # A failed read centres its notice and the Try again button under it; the table is full width.
+    - forPath: align
+      expression: '${ if (.error // "") != "" then "center" else "stretch" end }'
     - forPath: items
       expression: >-
-        ${ [ { resourceRefId: "header" } ] + (if (.items | length) > 0 and ((.error // "") == "") then [ { resourceRefId: "table" } ] else [ { resourceRefId: "empty" } ] end) }
+        ${ [ { resourceRefId: "header" } ] + (if (.items | length) > 0 and ((.error // "") == "") then [ { resourceRefId: "table" } ] else ([ { resourceRefId: "empty" } ] + (if (.error // "") != "" then [ { resourceRefId: "retry" } ] else [] end)) end) }
   resourcesRefs:
     items:
+      - {id: retry, apiVersion: widgets.templates.krateo.io/v1beta1, resource: buttons, verb: GET, name: budgets-retry, namespace: {{ $ns }}}
       - {id: header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: budgets-header, namespace: {{ $ns }}}
       - {id: table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: budgets-table, namespace: {{ $ns }}}
       - {id: empty, apiVersion: widgets.templates.krateo.io/v1beta1, resource: results, verb: GET, name: budgets-empty, namespace: {{ $ns }}}
@@ -113,6 +118,8 @@ spec:
 {{ include "showback.budgets.table" (dict "ns" $ns "admin" false "api" "showback-tenant-budgets" "defs" $defs) }}
 ---
 {{ include "showback.budgets.empty" (dict "ns" $ns "api" "showback-tenant-budgets" "admin" false) }}
+---
+{{ include "showback.budgets.retry" (dict "ns" $ns "admin" false "api" "showback-tenant-budgets" "restNs" $ns) }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -141,6 +148,10 @@ rules:
     resources: ["results"]
     resourceNames: ["budgets-empty"]
     verbs: ["get"]
+  - apiGroups: ["widgets.templates.krateo.io"]
+    resources: ["buttons"]
+    resourceNames: ["budgets-retry"]
+    verbs: ["get"]
   - apiGroups: ["templates.krateo.io"]
     resources: ["restactions"]
     resourceNames: ["showback-tenant-budgets"]
@@ -163,7 +174,7 @@ subjects:
     name: {{ .user | quote }}
 {{- end }}
 
-{{/* The table, for both pages. */}}
+{{/* The table, for both pages. The admin one has a menu on each row: Change (a side panel with the edit form) and Delete (after a confirmation). */}}
 {{- define "showback.budgets.table" -}}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Table
@@ -187,39 +198,89 @@ spec:
       - valueKey: status
         title: Status
         titleKey: app.showback.common.state
-      {{- if .admin }}
-      - valueKey: kind
-        title: Counts
-        titleKey: app.showback.budgets.col.scope
-      - valueKey: scopeName
-        title: Name
-        titleKey: app.showback.budgets.form.name
-      {{- end }}
       - valueKey: used
         title: Used
         titleKey: app.showback.budgets.col.used
       - valueKey: spent
         title: Spent
         titleKey: app.showback.budgets.col.spent
+        numberFormat: grouped
       - valueKey: limit
         title: Limit
         titleKey: app.showback.budgets.col.limit
+        numberFormat: grouped
       - valueKey: currency
         title: Currency
         titleKey: app.showback.common.currency
+      {{- if .admin }}
+      - valueKey: kind
+        title: Counts
+        titleKey: app.showback.budgets.col.scope
+      - valueKey: scopeName
+        title: Name
+        titleKey: app.showback.budgets.col.scope-name
+      {{- end }}
       - valueKey: crossed
         title: Thresholds reached
         titleKey: app.showback.budgets.col.crossed
       - valueKey: data
         title: Data
         titleKey: app.showback.budgets.col.data
+    {{- if .admin }}
+    rowActions:
+      - {actionId: change, label: Change, labelKey: app.showback.budgets.row.change}
+      - {actionId: delete, label: Delete, labelKey: app.showback.budgets.row.delete, danger: true}
+    actions:
+      openDrawer:
+        - id: change
+          type: openDrawer
+          resourceRefId: edit-form
+          size: default
+          title: Change ${name}
+          titleKey: app.showback.budgets.row.change-title
+          titleParams: {name: "${name}"}
+          extras: {rowName: name}
+      rest:
+        - id: delete
+          type: rest
+          target:
+            verb: DELETE
+            apiVersion: showback.krateo.io/v1alpha1
+            resource: budgets
+            name: ${name}
+            namespace: {{ .release | quote }}
+          requireConfirmation: true
+          confirmation:
+            title: Delete ${name}?
+            titleKey: app.showback.budgets.delete.title
+            titleParams: {name: "${name}"}
+            message: The budget and the notices it raised are removed. The costs are not affected.
+            messageKey: app.showback.budgets.delete.text
+            okLabel: Delete
+            okLabelKey: app.showback.budgets.row.delete
+          successMessage: Budget deleted
+          successMessageKey: app.showback.budgets.delete.done
+          errorMessageCases:
+            - status: "404"
+              key: app.showback.budgets.delete.gone
+              fallback: "This budget no longer exists: somebody has already deleted it."
+            - status: "400"
+              key: app.showback.budgets.delete.not-allowed
+              fallback: "The platform’s policy doesn’t allow this deletion. The reason is under Details."
+          headers:
+            - "Content-Type: application/json"
+    {{- end }}
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
         ${ {{ .defs }} [ (.items // [])[] | brow({{ .admin }}) ] }
   resourcesRefs:
-    items: []
+    items:
+      {{- if .admin }}
+      - {id: edit-form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: budgets-edit, namespace: {{ .ns }}}
+      {{- else }} []
+      {{- end }}
 {{- end }}
 
 {{- define "showback.budgets.empty" -}}
@@ -236,22 +297,53 @@ spec:
     status: info
     title: No budget yet
     titleKey: app.showback.budgets.empty.title
-    subTitle: {{ if .admin }}No budget has been created.{{ else }}No budget counts your cost. An administrator can set one.{{ end }}
-    subTitleKey: {{ if .admin }}app.showback.budgets.empty.admin{{ else }}app.showback.budgets.empty.tenant{{ end }}
+    {{- if not .admin }}
+    subTitle: No budget counts your cost. An administrator can set one.
+    subTitleKey: app.showback.budgets.empty.tenant
+    {{- end }}
   widgetDataTemplate:
     # A failed read is not "no budget": its own heading, status and key.
     - forPath: title
       expression: '${ if (.error // "") != "" then "Budgets can’t be read right now" else "No budget yet" end }'
     - forPath: titleKey
       expression: '${ if (.error // "") != "" then "app.showback.budgets.error.title" else "app.showback.budgets.empty.title" end }'
+    {{- if not .admin }}
     - forPath: subTitle
-      expression: '${ if (.error // "") != "" then "The budgets couldn’t be read. Try again in a few minutes." else "{{ if .admin }}No budget has been created.{{ else }}No budget counts your cost. An administrator can set one.{{ end }}" end }'
+      expression: '${ if (.error // "") != "" then "" else "No budget counts your cost. An administrator can set one." end }'
     - forPath: subTitleKey
-      expression: '${ if (.error // "") != "" then "app.showback.budgets.error.text" else "{{ if .admin }}app.showback.budgets.empty.admin{{ else }}app.showback.budgets.empty.tenant{{ end }}" end }'
+      expression: '${ if (.error // "") != "" then "" else "app.showback.budgets.empty.tenant" end }'
+    {{- end }}
     - forPath: status
       expression: '${ if (.error // "") != "" then "warning" else "info" end }'
   resourcesRefs:
     items: []
+{{- end }}
+
+{{/* The button of a failed read: a GET of the page's own RESTAction, which the frontend answers freshly (opening the page again would show the answer kept for 30 seconds). */}}
+{{- define "showback.budgets.retry" -}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Button
+metadata:
+  name: {{ if .admin }}budgets-admin-retry{{ else }}budgets-retry{{ end }}
+  namespace: {{ .ns }}
+spec:
+  widgetData:
+    label: Try again
+    labelKey: app.common.action.retry
+    type: default
+    clickActionId: retry
+    actions:
+      rest:
+        - id: retry
+          type: rest
+          resourceRefId: reread
+          headers:
+            - 'Accept: application/json'
+          loading:
+            display: true
+  resourcesRefs:
+    items:
+      - {id: reread, apiVersion: templates.krateo.io/v1, resource: restactions, verb: GET, name: {{ .api }}, namespace: {{ .restNs }}}
 {{- end }}
 
 {{/* The admin RESTAction: every Budget of the platform namespace, as the signed-in person (no endpointRef), in the shape of the tenant API. */}}
@@ -271,7 +363,58 @@ spec:
       errorKey: budgetsError
       path: /apis/showback.krateo.io/v1alpha1/namespaces/{{ .Release.Namespace }}/budgets
   filter: >-
-    { items: [ (.budgets.items // [])[] | { name: .metadata.name, scopeKind: (.spec.scope.kind // ""), scope: (if (.spec.scope.kind // "") == "tag" then ((.spec.scope.tagKey // "") + "=" + (.spec.scope.tagValue // "")) else (.spec.scope.name // "") end), limit: (.spec.limit // "0"), currency: (.spec.currency // ""), spent: (.status.spent // ""), percentUsed: (.status.percentUsed // ""), thresholds: (.spec.thresholds // []), crossed: [ (.status.crossed // [])[] | .threshold ], priceGap: ((.status.unratedRows // 0) > 0), otherCurrency: ((.status.otherCurrencies // 0) > 0), dataStale: ([ (.status.conditions // [])[] | select(.type == "DataStale" and .status == "True") ] | length > 0), evaluated: ((.status.evaluatedAt // "") != "") } ] | sort_by(.name), error: .budgetsError }
+    { items: [ (.budgets.items // [])[] | { name: .metadata.name, resourceVersion: (.metadata.resourceVersion // ""), scopeKind: (.spec.scope.kind // ""), scope: (if (.spec.scope.kind // "") == "tag" then ((.spec.scope.tagKey // "") + "=" + (.spec.scope.tagValue // "")) else (.spec.scope.name // "") end), limit: (.spec.limit // "0"), currency: (.spec.currency // ""), spent: (.status.spent // ""), percentUsed: (.status.percentUsed // ""), thresholds: (.spec.thresholds // []), crossed: [ (.status.crossed // [])[] | .threshold ], description: (.spec.description // ""), priceGap: ((.status.unratedRows // 0) > 0), otherCurrency: ((.status.otherCurrencies // 0) > 0), dataStale: ([ (.status.conditions // [])[] | select(.type == "DataStale" and .status == "True") ] | length > 0), evaluated: ((.status.evaluatedAt // "") != "") } ] | sort_by(.name), error: .budgetsError }
+{{- end }}
+
+{{/* The lists the add form picks a name from: the names that already have rows in showback (the overview the Costs page reads), as the signed-in person. */}}
+{{- define "showback.budgets.options" -}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: showback-budgets-options-{{ .kind }}
+  namespace: {{ .ns }}
+  labels:
+    {{- include "showback.labels" .root | nindent 4 }}
+spec:
+  api:
+    - name: overview
+      verb: GET
+      continueOnError: true
+      errorKey: overviewError
+      exportJwt: true
+      endpointRef:
+        name: showback-endpoint
+        namespace: {{ .ns }}
+      path: /v1/showback?granularity=monthly
+  filter: >-
+    {{- if eq .field "currency" }}
+    { currencies: ([ (.overview.items // [])[] | (.currency // "") | select(. != "") ] | unique) }
+    {{- else }}
+    [ (.overview.items // [])[] | (.{{ .field }} // "") | select(. != "" and . != "*") ] | unique | map({ label: ., value: . })
+    {{- end }}
+{{- end }}
+
+{{- /* The schema fields the add form and the change form share. */ -}}
+{{- define "showback.budgets.formlimit" -}}
+limit:
+  type: number
+  title: Limit
+  titleKey: app.showback.budgets.col.limit
+  {{- if .help }}
+  description: The most you want to spend in a month.
+  descriptionKey: app.showback.budgets.form.help.limit
+  {{- end }}
+  minimum: 0.01
+{{- end }}
+
+{{- define "showback.budgets.formthresholds" -}}
+thresholds:
+  type: string
+  title: Thresholds in percent
+  titleKey: app.showback.budgets.form.thresholds
+  description: One to five whole numbers separated by commas, in rising order (for example 50,80,100). Each one is noticed once a month.
+  descriptionKey: app.showback.budgets.form.help.thresholds
+  pattern: '^\s*[0-9]+(\s*,\s*[0-9]+){0,4}\s*$'
 {{- end }}
 
 {{- define "showback.budgets.admin" -}}
@@ -280,6 +423,14 @@ spec:
 {{- $nav := .Values.portal.composition.nav.budgetsAdmin -}}
 {{- $defs := include "showback.budgets.defs" $root | replace "\n" " " -}}
 {{ include "showback.budgets.adminRESTAction" . }}
+---
+{{ include "showback.budgets.options" (dict "ns" $ns "root" $root "kind" "org" "field" "org") }}
+---
+{{ include "showback.budgets.options" (dict "ns" $ns "root" $root "kind" "tenant" "field" "tenant") }}
+---
+{{ include "showback.budgets.options" (dict "ns" $ns "root" $root "kind" "blueprint" "field" "blueprint") }}
+---
+{{ include "showback.budgets.options" (dict "ns" $ns "root" $root "kind" "currency" "field" "currency") }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
@@ -300,21 +451,23 @@ spec:
     name: showback-budgets-platform
     namespace: {{ $ns }}
   widgetData:
-    allowedResources: [pageheaders, tables, results, paragraphs, forms]
+    allowedResources: [pageheaders, tables, results, buttons]
     vertical: true
     gap: middle
     items: []
   widgetDataTemplate:
+    # A failed read centres its notice and the Try again button under it; the table is full width.
+    - forPath: align
+      expression: '${ if (.error // "") != "" then "center" else "stretch" end }'
     - forPath: items
       expression: >-
-        ${ [ { resourceRefId: "header" } ] + (if (.items | length) > 0 and ((.error // "") == "") then [ { resourceRefId: "table" } ] else [ { resourceRefId: "empty" } ] end) + [ { resourceRefId: "heading" }, { resourceRefId: "form" } ] }
+        ${ [ { resourceRefId: "header" } ] + (if (.items | length) > 0 and ((.error // "") == "") then [ { resourceRefId: "table" } ] else ([ { resourceRefId: "empty" } ] + (if (.error // "") != "" then [ { resourceRefId: "retry" } ] else [] end)) end) }
   resourcesRefs:
     items:
       - {id: header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: budgets-admin-header, namespace: {{ $ns }}}
       - {id: table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: budgets-admin-table, namespace: {{ $ns }}}
       - {id: empty, apiVersion: widgets.templates.krateo.io/v1beta1, resource: results, verb: GET, name: budgets-admin-empty, namespace: {{ $ns }}}
-      - {id: heading, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: budgets-admin-heading-add, namespace: {{ $ns }}}
-      - {id: form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: budgets-add, namespace: {{ $ns }}}
+      - {id: retry, apiVersion: widgets.templates.krateo.io/v1beta1, resource: buttons, verb: GET, name: budgets-admin-retry, namespace: {{ $ns }}}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: PageHeader
@@ -323,36 +476,56 @@ metadata:
   namespace: {{ $ns }}
 spec:
   widgetData:
+    allowedResources: [buttons]
     title: {{ $nav.label | quote }}
-    {{- if eq $nav.label "Budgets (all)" }}
+    {{- if eq $nav.label "All budgets" }}
     titleKey: app.showback.budgets.nav-admin
     {{- end }}
-    subtitle: Every budget, how far it is, and the form that creates one. A budget is changed or deleted on the Budget resource itself, not on this page. A budget only raises a notice; nothing is stopped when it is reached.
+    subtitle: Every budget and how far it is. A budget only raises a notice; nothing is stopped when it is reached.
     subtitleKey: app.showback.budgets.admin.subtitle
+    items:
+      - {resourceRefId: create}
   resourcesRefs:
-    items: []
+    items:
+      - {id: create, apiVersion: widgets.templates.krateo.io/v1beta1, resource: buttons, verb: GET, name: budgets-admin-create, namespace: {{ $ns }}}
 ---
-{{ include "showback.budgets.table" (dict "ns" $ns "admin" true "api" "showback-budgets-platform" "defs" $defs) }}
+{{ include "showback.budgets.table" (dict "ns" $ns "admin" true "api" "showback-budgets-platform" "defs" $defs "release" $root.Release.Namespace) }}
 ---
 {{ include "showback.budgets.empty" (dict "ns" $ns "api" "showback-budgets-platform" "admin" true) }}
 ---
+{{ include "showback.budgets.retry" (dict "ns" $ns "admin" true "api" "showback-budgets-platform" "restNs" $root.Values.tenantView.namespace) }}
+---
 apiVersion: widgets.templates.krateo.io/v1beta1
-kind: Paragraph
+kind: Button
 metadata:
-  name: budgets-admin-heading-add
+  name: budgets-admin-create
   namespace: {{ $ns }}
 spec:
   widgetData:
-    text: Add a budget
-    textKey: app.showback.budgets.form.heading
+    label: Create budget
+    labelKey: app.showback.budgets.create.button
+    type: primary
+    icon: fa-plus
+    clickActionId: create
+    actions:
+      openDrawer:
+        - id: create
+          type: openDrawer
+          resourceRefId: add-form
+          size: default
+          title: Create budget
+          titleKey: app.showback.budgets.create.button
   resourcesRefs:
-    items: []
+    items:
+      - {id: add-form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: budgets-add, namespace: {{ $ns }}}
 ---
 {{- /*
-The form creates a Budget in the platform namespace as the signed-in person. The cluster's own rules refuse a wrong value with a fixed text (the
-Budget CRD) and anyone who is not an admin (the chart's admin policy); this form adds no check of its own. The thresholds are typed as numbers
-separated by commas ("50,80,100") and become the list. The name of what is counted has one field for each choice (an organization, a tenant, a blueprint), and the tag key and value
-only show for a tag (they need no help text); a field shows only when its choice is picked, and is then required, so the person is asked for it before anything is sent.
+The add form creates a Budget in the platform namespace as the signed-in person, in the side panel the Create button opens. The cluster's own rules
+refuse a wrong value with a fixed text (the Budget CRD) and anyone who is not an admin (the chart's admin policy); this form adds no check of its own.
+The thresholds are typed as numbers separated by commas ("50,80,100") and become the list. The name of what is counted has one field for each choice
+(an organization, a tenant, a blueprint), each a list of the names that already have costs where a name may also be typed, and the tag key and value
+(typed: no list is offered for them) only show for a tag. A field shows only when its choice is picked, and is then required. The budget's own name is
+"budgetName", not "name": a field called name would be drawn in a section of its own.
 */}}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
@@ -361,24 +534,24 @@ metadata:
   namespace: {{ $ns }}
 spec:
   apiRef:
-    name: showback-budgets-platform
+    name: showback-budgets-options-currency
     namespace: {{ $ns }}
   widgetData:
     schema:
       type: object
-      required: [name, scopeKind, orgName, tenantName, blueprintName, tagKey, tagValue, limit, currency, thresholds]
+      required: [budgetName, scopeKind, orgName, tenantName, blueprintName, tagKey, tagValue, limit, currency, thresholds]
       properties:
-        name:
+        budgetName:
           type: string
           title: Name
           titleKey: app.showback.budgets.form.name
-          description: A short name for the budget
+          description: A short name for the budget.
           descriptionKey: app.showback.budgets.form.help.name
         scopeKind:
           type: string
           title: Counts
           titleKey: app.showback.budgets.col.scope
-          description: {{ include "portal.tenancyText" (list $root "What the budget counts. An organization, a tenant, a blueprint, or the rows that carry one tag" "What the budget counts. A platform, an organization, a blueprint, or the rows that carry one tag") | quote }}
+          description: {{ include "portal.tenancyText" (list $root "What the budget counts. An organization, a tenant, a blueprint, or the rows that carry one tag." "What the budget counts. A platform, an organization, a blueprint, or the rows that carry one tag.") | quote }}
           descriptionKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.help.scope-kind") }}
           enum: [org, tenant, blueprint, tag]
           default: tenant
@@ -386,56 +559,51 @@ spec:
           type: string
           title: {{ include "portal.tenancyText" (list $root "Organization name" "Platform name") | quote }}
           titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.org-name") }}
-          description: Which one this budget counts.
+          description: Pick one from the list, or type a name that has no costs yet.
           descriptionKey: app.showback.budgets.form.help.scope-name
         tenantName:
           type: string
           title: {{ include "portal.tenancyText" (list $root "Tenant name" "Organization name") | quote }}
           titleKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.tenant-name") }}
-          description: Which one this budget counts.
+          description: Pick one from the list, or type a name that has no costs yet.
           descriptionKey: app.showback.budgets.form.help.scope-name
         blueprintName:
           type: string
           title: Blueprint name
           titleKey: app.showback.budgets.form.blueprint-name
-          description: Which one this budget counts.
+          description: Pick one from the list, or type a name that has no costs yet.
           descriptionKey: app.showback.budgets.form.help.scope-name
         tagKey:
           type: string
           title: Tag key
           titleKey: app.showback.budgets.form.tag-key
+          description: Typed in; there is no list of tags to pick from.
+          descriptionKey: app.showback.budgets.form.help.tag
         tagValue:
           type: string
           title: Tag value
           titleKey: app.showback.budgets.form.tag-value
-        limit:
-          type: string
-          title: Limit
-          titleKey: app.showback.budgets.col.limit
-          description: The most the scope should cost in a month, a decimal number with a point (for example 250.00), not a comma
-          descriptionKey: app.showback.budgets.form.help.limit
-          pattern: '^(0|[1-9][0-9]*)(\.[0-9]+)?$'
+        {{- include "showback.budgets.formlimit" (dict "help" true) | nindent 8 }}
         currency:
           type: string
           title: Currency
           titleKey: app.showback.common.currency
-          description: The three-letter code of the currency the limit is in, in capitals (for example EUR)
+          description: The three-letter code of the currency the limit is in, in capitals (for example EUR).
           descriptionKey: app.showback.budgets.form.help.currency
           pattern: '^[A-Z]{3}$'
-        thresholds:
-          type: string
-          title: Thresholds in percent
-          titleKey: app.showback.budgets.form.thresholds
-          description: One to five whole numbers separated by commas, in rising order (for example 50,80,100). Each one is noticed once a month
-          descriptionKey: app.showback.budgets.form.help.thresholds
-          pattern: '^\s*[0-9]+(\s*,\s*[0-9]+){0,4}\s*$'
-          default: "50,80,100"
+        {{- include "showback.budgets.formthresholds" . | nindent 8 }}
         description:
           type: string
           title: Description
           titleKey: app.showback.common.description
-          description: {{ include "portal.tenancyText" (list $root "A note for the admins; the tenant does not see it" "A note for the admins; the organization does not see it") | quote }}
+          description: {{ include "portal.tenancyText" (list $root "A note for the administrators; the tenant doesn’t see it." "A note for the administrators; the organization doesn’t see it.") | quote }}
           descriptionKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.help.description") }}
+    initialValues:
+      thresholds: "50,80,100"
+    autocomplete:
+      - {name: orgName, resourceRefId: opt-org, closed: false}
+      - {name: tenantName, resourceRefId: opt-tenant, closed: false}
+      - {name: blueprintName, resourceRefId: opt-blueprint, closed: false}
     displayingDependencies:
       - {name: orgName, dependsOn: {name: scopeKind, conditionType: value, value: {type: string, stringValue: org}}}
       - {name: tenantName, dependsOn: {name: scopeKind, conditionType: value, value: {type: string, stringValue: tenant}}}
@@ -449,6 +617,10 @@ spec:
           - {value: tenant, label: {{ include "portal.tenancyText" (list $root "Tenant" "Organization") }}, labelKey: {{ include "portal.tenancyKey" (list $root "app.showback.common.tenant") }}}
           - {value: blueprint, label: Blueprint, labelKey: app.showback.common.blueprint}
           - {value: tag, label: Tag, labelKey: app.showback.costs.col.tag}
+    buttonConfig:
+      primary:
+        label: Create budget
+        labelKey: app.showback.budgets.create.button
     submitActionId: create-budget
     actions:
       rest:
@@ -457,15 +629,34 @@ spec:
           type: rest
           successMessage: Budget created
           successMessageKey: app.showback.budgets.form.created
+          errorMessageCases:
+            - status: "409"
+              key: app.showback.budgets.form.name-taken
+              fallback: "A budget with this name already exists. Choose another name."
+            - status: "400"
+              key: app.showback.budgets.not-accepted
+              fallback: "This budget wasn’t accepted. The reason is under Details."
+            - status: "422"
+              key: app.showback.budgets.not-accepted
+              fallback: "This budget wasn’t accepted. The reason is under Details."
           payloadToOverride:
             - name: metadata
               value: >-
-                ${ { name: .json.name, namespace: {{ $root.Release.Namespace | quote }} } }
+                ${ { name: .json.budgetName, namespace: {{ $root.Release.Namespace | quote }} } }
             - name: spec
               value: >-
                 ${ { scope: ({ kind: .json.scopeKind } + (if .json.scopeKind == "tag" then ({} + (if (.json.tagKey // "") != "" then { tagKey: .json.tagKey } else {} end) + (if (.json.tagValue // "") != "" then { tagValue: .json.tagValue } else {} end)) else (({org: .json.orgName, tenant: .json.tenantName, blueprint: .json.blueprintName}[.json.scopeKind] // "") as $n | if $n != "" then { name: $n } else {} end) end)), limit: (.json.limit | tostring), currency: .json.currency, thresholds: ((.json.thresholds // "") | tostring | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(. != "") | (tonumber? // .))) } + (if (.json.description // "") != "" then { description: .json.description } else {} end) }
           headers:
             - "Content-Type: application/json"
+  widgetDataTemplate:
+    # The currency is filled in when the costs showback holds are all in one currency; otherwise it stays empty.
+    - forPath: initialValues
+      expression: '${ { thresholds: "50,80,100" } + (if ((.currencies // []) | length) == 1 then { currency: .currencies[0] } else {} end) }'
+  resourcesRefs:
+    items:
+      - {id: opt-org, apiVersion: templates.krateo.io/v1, resource: restactions, verb: GET, name: showback-budgets-options-org, namespace: {{ $ns }}}
+      - {id: opt-tenant, apiVersion: templates.krateo.io/v1, resource: restactions, verb: GET, name: showback-budgets-options-tenant, namespace: {{ $ns }}}
+      - {id: opt-blueprint, apiVersion: templates.krateo.io/v1, resource: restactions, verb: GET, name: showback-budgets-options-blueprint, namespace: {{ $ns }}}
   resourcesRefsTemplate:
     - iterator: '${ [ {{ $root.Release.Namespace | quote }} ] }'
       template:
@@ -474,4 +665,92 @@ spec:
         namespace: ${ . }
         resource: budgets
         verb: POST
+---
+{{- /*
+The change form, opened from a row's menu: only what a Budget lets change (the limit, the thresholds, the note). What it counts, its currency and
+its name are fixed when it is created, so the panel title says which budget it is and the form does not offer them. It starts as the budget is now,
+and Save stays off until something differs. The budget of the row reaches it as the request extra rowName.
+*/}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: budgets-edit
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [rowName]
+  apiRef:
+    name: showback-budgets-platform
+    namespace: {{ $ns }}
+  widgetData:
+    schema:
+      type: object
+      required: [limit, thresholds]
+      properties:
+        {{- include "showback.budgets.formlimit" (dict "help" false) | nindent 8 }}
+        {{- include "showback.budgets.formthresholds" . | nindent 8 }}
+        description:
+          type: string
+          title: Description
+          titleKey: app.showback.common.description
+          description: {{ include "portal.tenancyText" (list $root "A note for the administrators; the tenant doesn’t see it." "A note for the administrators; the organization doesn’t see it.") | quote }}
+          descriptionKey: {{ include "portal.tenancyKey" (list $root "app.showback.budgets.form.help.description") }}
+    initialValues: {}
+    submitDisabledWhenPristine: true
+    buttonConfig:
+      primary:
+        label: Save
+        labelKey: app.showback.budgets.edit.save
+    submitActionId: change-budget
+    actions:
+      rest:
+        - id: change-budget
+          resourceRefId: budget-to-patch
+          type: rest
+          successMessage: Budget changed
+          successMessageKey: app.showback.budgets.edit.done
+          errorMessageCases:
+            - status: "409"
+              key: app.showback.budgets.edit.changed-meanwhile
+              fallback: This budget has changed since you opened this panel. Close it and open it again to see the current values.
+            - status: "404"
+              key: app.showback.budgets.edit.gone
+              fallback: "This budget no longer exists: somebody has deleted it. Close this panel."
+            - status: "400"
+              key: app.showback.budgets.not-accepted
+              fallback: "This budget wasn’t accepted. The reason is under Details."
+            - status: "422"
+              key: app.showback.budgets.not-accepted
+              fallback: "This budget wasn’t accepted. The reason is under Details."
+          payloadToOverride:
+            - name: metadata
+              value: "${ { resourceVersion: .read.budget.metadata.resourceVersion } }"
+            - name: spec
+              value: >-
+                ${ { limit: (.json.limit | tostring), thresholds: ((.json.thresholds // "") | tostring | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(. != "") | (tonumber? // .))), description: (.json.description // "") } }
+          headers:
+            - "Content-Type: application/merge-patch+json"
+  widgetDataTemplate:
+    - forPath: initialValues
+      expression: >-
+        ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | ({ limit: (try ($b.limit | tonumber) catch null), thresholds: (($b.thresholds // []) | map(tostring) | join(",")), description: ($b.description // "") } | with_entries(select(.value != null))) }
+    # The currency stands in the help line of the limit (the change form has no currency field).
+    - forPath: fieldHelp
+      expression: >-
+        ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | [ { name: "limit", text: ("The most you want to spend in a month, in " + ($b.currency // "") + "."), textKey: "app.showback.budgets.form.help.limit-in", textParams: { currency: ($b.currency // "") } } ] }
+    # The save reads the budget again first (readFirst, as the signed-in person) and takes metadata.resourceVersion from THAT read, so the API server
+    # answers 409 to a change that was made between that read and the write. It goes on only if what a person can change (and what the budget counts,
+    # and its currency) is as it was when this panel was opened: a status written by the evaluator since then does not stop anybody, a change by someone
+    # else does, with the sentence of the key. A read that fails, or has no version: nothing is sent. The budget of the row is the path's name.
+    - forPath: actions.rest[0].readFirst
+      expression: >-
+        ${ . as $r | ((.items // []) | map(select(.name == $r.rowName)) | .[0] // {}) as $b | ({ limit: ($b.limit // "0"), thresholds: ($b.thresholds // []), description: ($b.description // ""), currency: ($b.currency // ""), scopeKind: ($b.scopeKind // ""), scope: ($b.scope // "") } | tojson) as $opened | { reads: [ { name: "budget", path: ("/call?resource=budgets&apiVersion=showback.krateo.io/v1alpha1&namespace={{ $root.Release.Namespace }}&name=" + ($r.rowName | @uri)) } ], mustHold: [ { that: ("${ ((.read.budget.metadata.resourceVersion // \"\") != \"\") and ((.read.budget.spec | { limit: (.limit // \"0\"), thresholds: (.thresholds // []), description: (.description // \"\"), currency: (.currency // \"\"), scopeKind: (.scope.kind // \"\"), scope: (if (.scope.kind // \"\") == \"tag\" then ((.scope.tagKey // \"\") + \"=\" + (.scope.tagValue // \"\")) else (.scope.name // \"\") end) }) == " + $opened + ") }"), message: "This budget has changed since you opened this panel. Close it and open it again to see the current values.", messageKey: "app.showback.budgets.edit.changed-meanwhile" } ] } }
+  resourcesRefsTemplate:
+    - iterator: '${ [ { name: .rowName, ns: {{ $root.Release.Namespace | quote }} } ] }'
+      template:
+        id: budget-to-patch
+        apiVersion: showback.krateo.io/v1alpha1
+        namespace: ${ .ns }
+        name: ${ .name }
+        resource: budgets
+        verb: PATCH
 {{- end }}
