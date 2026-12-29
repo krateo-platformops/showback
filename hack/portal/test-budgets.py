@@ -225,6 +225,11 @@ check(hold("b2", {"metadata": {"resourceVersion": "5"}, "spec": {**sp, "limit": 
 check(hold("b2", {"metadata": {}, "spec": sp}) is False and hold("b2", {"metadata": {"resourceVersion": ""}, "spec": sp}) is False, "PLANTED: a read without a version stops the save (it never saves unprotected)")
 tagsp = {"scope": {"kind": "tag", "tagKey": "team", "tagValue": "blue"}, "limit": "320.50", "currency": "EUR", "thresholds": [50, 80], "description": "x"}
 check(hold("b1", {"metadata": {"resourceVersion": "5"}, "spec": tagsp}) is True and hold("b1", {"metadata": {"resourceVersion": "5"}, "spec": {**tagsp, "scope": {"kind": "tag", "tagKey": "team", "tagValue": "red"}}}) is False, "a tag budget is compared by key and value")
+# a note that looks like the expression's own syntax stays text: unchanged it holds, changed by someone else it stops the save
+odd = 'a } "x" \\(1) ${name} \\ é'
+ob = [{**bud[1], "name": "b3", "description": odd}]
+ohold = lambda note: L.jq(L.resolve(fe_, {"items": ob, "rowName": "b3"})[0]["actions.rest[0].readFirst"]["mustHold"][0]["that"].strip()[2:-1].strip(), {"read": {"budget": {"metadata": {"resourceVersion": "5"}, "spec": {**sp, "description": note}}}})
+check(ohold(odd) is True and ohold(odd + " ") is False and ohold("a } \"x\"") is False, "PLANTED: a note with braces, quotes, backslashes and ${ } is compared as text")
 mh = rf["mustHold"][0]
 check(mh["messageKey"] == "app.showback.budgets.edit.changed-meanwhile" and mh["message"] == pt["errorMessageCases"][0]["fallback"] == "This budget has changed since you opened this panel. Close it and open it again to see the current values.", "a stopped save and a 409 say the same sentence")
 check("submitDisabled" not in rv("b2") and "payloadToOverride" not in json.dumps([t["forPath"] for t in fe_["spec"]["widgetDataTemplate"]]), "no Save lock from a missing version: the read decides")
