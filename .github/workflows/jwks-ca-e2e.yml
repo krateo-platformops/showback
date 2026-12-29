@@ -1,0 +1,68 @@
+name: jwks-ca-e2e
+
+# The JWKS CA option against authn's real https port (cert-manager CA issuer, kind): the call with the private CA must verify, a
+# wrong CA must not, a renewed certificate must be served to a running verifier without a restart, and a changed ConfigMap must
+# reach a running pod. Runs only when the code, the script or the chart's CA setting change, and on request.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "internal/auth/**"
+      - "hack/jwks-ca/**"
+      - "helm/showback/values.yaml"
+      - "helm/showback/templates/deployment.yaml"
+      - ".github/workflows/jwks-ca-e2e.yml"
+  push:
+    branches: [main]
+    paths:
+      - "internal/auth/**"
+      - "hack/jwks-ca/**"
+      - "helm/showback/values.yaml"
+      - "helm/showback/templates/deployment.yaml"
+      - ".github/workflows/jwks-ca-e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  jwks-ca-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5
+        with:
+          version: v3.19.0
+      # The script prints PASS or FAIL per step and ends red on one FAIL; it also checks that TestJWKSCAEndToEnd ran exactly
+      # once in each of its three runs (count of its PASS line = 1, no SKIP line) and carries planted controls (an empty log
+      # must fail that check, a wrong CA must not verify). Node image and every other image: mirror.gcr.io by digest or ghcr.io/quay.io.
+      - name: Run the CA end to end
+        env:
+          E2E_ONLY: "1"
+          SRC: ${{ github.workspace }}
+        run: |
+          set -o pipefail
+          bash hack/jwks-ca/run.sh "$RUNNER_TEMP/w" 2>&1 | tee "$RUNNER_TEMP/run.log"
+      - name: The test ran, three times, each once
+        run: |
+          set -euo pipefail
+          R="$RUNNER_TEMP/w/results"
+          for f in e2e-A-small-https-server e2e-B-authn-0.95.0 e2e-B-renewal-watch; do
+            n=$(grep -c -e '--- PASS: TestJWKSCAEndToEnd' "$R/$f.log" || true)
+            echo "$f: $n PASS line(s)"
+            [ "$n" = 1 ] || { echo "::error::TestJWKSCAEndToEnd did not run exactly once in $f"; exit 1; }
+          done
+          ! grep -q -e '--- SKIP: TestJWKSCAEndToEnd' "$R"/e2e-*.log
+      - name: Logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jwks-ca-e2e-results
+          path: ${{ runner.temp }}/w/results
+          if-no-files-found: ignore

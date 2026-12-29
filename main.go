@@ -28,6 +28,7 @@ import (
 	"github.com/krateo-platformops/showback/internal/credit"
 	"github.com/krateo-platformops/showback/internal/derive"
 	"github.com/krateo-platformops/showback/internal/handlers"
+	"github.com/krateo-platformops/showback/internal/repair"
 	"github.com/krateo-platformops/showback/internal/startup"
 	"github.com/krateo-platformops/showback/internal/store"
 	"github.com/krateo-platformops/showback/internal/telemetry"
@@ -41,6 +42,16 @@ const (
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+
+	// The chart's clean-up hook (switch-off): remove the budget Alerts and leave. It needs no store.
+	if len(os.Args) > 1 && os.Args[1] == "remove-budget-alerts" {
+		if err := removeBudgetAlerts(os.Getenv("BUDGET_NAMESPACE")); err != nil {
+			log.Error("removing the budget alerts", slog.Any("err", err))
+			os.Exit(1)
+		}
+		log.Info("no budget alert is left")
+		return
+	}
 
 	// A value that is set but is not a boolean is refused: a typo must not leave the connection plain.
 	tlsOn, err := envBoolStrict("CLICKHOUSE_TLS")
@@ -193,6 +204,22 @@ func main() {
 	mux := http.NewServeMux()
 	handlers.Routes(mux, st, log, az, opts...)
 
+	// Stored usage without a rating is found, logged and rated (internal/repair). Off unless REPAIR_UNRATED_ENABLED=true:
+	// rating a stored row raises the total of a period that was already shown, so it happens only when somebody asks for it.
+	var repairer *repair.Repairer
+	if envBool("REPAIR_UNRATED_ENABLED", false) {
+		rcfg := repair.Config{Log: log}
+		for name, d := range map[string]*time.Duration{"REPAIR_UNRATED_EVERY": &rcfg.Every, "REPAIR_UNRATED_AFTER": &rcfg.After, "REPAIR_UNRATED_LOOKBACK": &rcfg.Lookback} {
+			v, err := envDuration(name, 0)
+			if err != nil {
+				log.Error(name, slog.Any("err", err))
+				os.Exit(1)
+			}
+			*d = v
+		}
+		repairer = repair.New(st, rcfg)
+	}
+
 	// One OpenTelemetry server span per HTTP call (route pattern, method, status; nothing a caller typed), only when an OTLP endpoint is set
 	// (OTEL_EXPORTER_OTLP_ENDPOINT). A failure to start it is logged and never stops the service: measuring must not break billing.
 	flushTraces, tracing, terr := telemetry.Setup(context.Background())
@@ -319,6 +346,21 @@ func main() {
 			}
 		}
 	}()
+	if repairer != nil {
+		go repairer.Run(ctx)
+		// GET /metrics listens on a port of its own, never on the API port. METRICS_ADDR empty (the default) = not served.
+		if addr := os.Getenv("METRICS_ADDR"); addr != "" {
+			mm := http.NewServeMux()
+			mm.HandleFunc("GET /metrics", repairer.Metrics)
+			go func() {
+				ms := &http.Server{Addr: addr, Handler: mm, ReadHeaderTimeout: 5 * time.Second}
+				// A failure here is logged and never stops the service: measuring must not break billing.
+				if err := ms.ListenAndServe(); err != nil {
+					log.Error("metrics listener", slog.Any("err", err))
+				}
+			}()
+		}
+	}
 	// The hourly rollup of the one-minute samples (idempotent: it re-rolls the last two hours each pass, so a late minute is folded in).
 	if st.SamplesEnabled() {
 		go func() {
@@ -492,4 +534,22 @@ func buildJWT() (*auth.JWTVerifier, []string, error) {
 		return nil, nil, err
 	}
 	return v, groups, nil
+}
+
+// removeBudgetAlerts waits at most 4 minutes (inside Helm's default hook wait) for the namespace to hold no budget Alert for 20 seconds.
+func removeBudgetAlerts(namespace string) error {
+	if namespace == "" {
+		return errors.New("BUDGET_NAMESPACE is required")
+	}
+	rc, err := rest.InClusterConfig()
+	if err != nil {
+		return err
+	}
+	dyn, err := dynamic.NewForConfig(rc)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	return budget.RemoveAllAlerts(ctx, dyn, namespace, 20*time.Second, 2*time.Second)
 }

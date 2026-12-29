@@ -1,4 +1,4 @@
-# Way back from showback 0.15.x to 0.13.3, the statement step: recreate the price dictionary 0.13.3 needs.
+# Way back from showback 0.15.x or later (up to 0.17.0) to 0.13.3, the statement step: recreate the price dictionary 0.13.3 needs.
 # Fill EVERY placeholder before applying; there are no defaults on purpose:
 #   __NAMESPACE__         the namespace showback runs in (the Secret below must be there)
 #   __CLICKHOUSE_HOST__   ClickHouse host as seen from that namespace, e.g. clickhouse.<ns>.svc

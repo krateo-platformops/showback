@@ -6,7 +6,7 @@ Alert) and requires the check to fail. Usage: check-alert-severity.py <chart-dir
 import subprocess, sys, yaml
 
 ENUM = {"Critical", "High", "Medium", "Low"}
-EXPECT = {"showback-unattributed": "Low", "showback-feed-stale": "Medium"}
+EXPECT = {"showback-unattributed": "Low", "showback-feed-stale": "Medium", "showback-rating-missing": "Medium"}
 
 
 def render(chart, *extra):
@@ -32,7 +32,8 @@ def problems(alerts):
 
 
 chart = sys.argv[1]
-alerts = render(chart, "--set", "compositionShowback.enabled=true")
+# showback-rating-missing exists only with the repair of unrated usage switched on (off by default)
+alerts = render(chart, "--set", "compositionShowback.enabled=true", "--set", "rating.repairUnrated.enabled=true")
 bad = problems(alerts)
 for a in alerts:
     print(f"ok    {a['metadata']['name']} severity={a['spec'].get('severity')}") if not bad else None
@@ -42,4 +43,8 @@ del alerts[0]["spec"]["severity"]
 if not problems(alerts):
     print("FAIL  planted negative (one severity removed) was not caught"); sys.exit(1)
 print(f"ok    planted negative caught: {problems(alerts)[0]}")
+by_default = [a["metadata"]["name"] for a in render(chart, "--set", "compositionShowback.enabled=true")]
+if "showback-rating-missing" in by_default or sorted(by_default) != sorted(set(EXPECT) - {"showback-rating-missing"}):
+    print(f"FAIL  with the repair off (the default) the Alerts are {by_default}, want all but showback-rating-missing"); sys.exit(1)
+print("ok    with the repair off (the default) showback-rating-missing is not rendered")
 print(f"every one of {len(EXPECT)} rendered Alerts has a severity from the enum")

@@ -140,6 +140,24 @@ rating:
   # metered under. [] = none (every tenant is priced). A change recreates the rating view at the next start (rated rows are
   # kept); POST /v1/admin/rerate re-rates a past window under the new list.
   zeroPriceTenants: [sandbox-test]
+  # Off by default: switched on, THE TOTALS OF PAST PERIODS CAN RISE. Stored usage without a rating is then found and rated every
+  # 5 minutes, only those rows, and usage with no price is rated once a price period that covers its time is loaded. Logged under
+  # showback.rating.* and counted at GET /metrics. Keep it off while a backup is being restored.
+  repairUnrated:
+    enabled: false
+    # An alert-provider Alert on showback.rating.missing and showback.rating.repair_failed. It exists under the same switch as the platform Alerts
+    # (compositionShowback.enabled and compositionShowback.alert.enabled), in their namespace.
+    alert:
+      interval: 15m
+      severity: Medium
+
+# GET /metrics, numbers only (stored rows without a rating, rows rated, failed passes; needs rating.repairUnrated), on a port
+# of its own, never on the API port. Off by default. With networkPolicy.ingress.enabled the port admits only `peers` (same shape as
+# networkPolicy.ingress.peers: your metrics collector); [] admits nobody. Without that NetworkPolicy any pod can read it.
+metrics:
+  enabled: false
+  port: 9090
+  peers: []
 
 # Apply the embedded ClickHouse DDL at startup (idempotent).
 migrate: true
@@ -179,7 +197,7 @@ networkPolicy:
     # The peers of a Krateo platform (all in krateo-system), each with the labels its own chart sets:
     #  - snowplow: resolves the RESTActions that read showback
     #  - cmp-usage-collector (collector): posts every tenant's usage to /v1/usage
-    #  - cmp-usage-collector (host-meter): posts host-measured usage
+    #  - cmp-usage-collector (host-meter): posts compute and storage rows
     #  - trial-reaper: reads GET /v1/usage/sum
     #  - krateo-llm-usage-writer: posts gateway LLM cost
     peers:
@@ -374,8 +392,6 @@ compositionShowback:
   alert:
     enabled: true
     namespace: krateo-system
-    # The ServiceName the platform's log pipeline gives showback's log rows.
-    serviceName: showback
     unattributed:
       interval: 1h
       # spec.severity of the Alert (Critical, High, Medium or Low). Low: rows with no tenant are a hygiene gap, nothing is lost.
