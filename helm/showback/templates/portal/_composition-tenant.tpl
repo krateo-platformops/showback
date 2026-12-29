@@ -201,7 +201,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["paragraphs"]
-    resourceNames: ["costs-heading-compositions", "costs-heading-items", "costs-heading-resources", "costs-heading-utilization", "costs-heading-utilization-compositions", "costs-own-dates-wait", "costs-coverage", "costs-coverage-unknown", "costs-coverage-failed"]
+    resourceNames: ["costs-heading-compositions", "costs-heading-items", "costs-heading-resources", "costs-heading-utilization", "costs-heading-utilization-compositions", "costs-own-dates-wait", "costs-coverage", "costs-coverage-unknown", "costs-coverage-failed", "costs-coverage-use"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["rows"]

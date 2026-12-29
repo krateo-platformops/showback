@@ -78,6 +78,7 @@ type Backend interface {
 	UnattributedOf(ctx context.Context, tenant string, from, to time.Time) ([]store.UnattributedRow, error)
 	Utilization(ctx context.Context, p store.UtilParams) ([]store.UtilItem, error)
 	CoverageWindows(ctx context.Context, tenant string, from, to time.Time) ([]store.CoverageCount, error)
+	UseNotMeasured(ctx context.Context, tenant string, from, to time.Time) (map[string]int64, error)
 	InsertObserved(ctx context.Context, rows []store.Observed, source string) error
 	// One-minute samples (see samples.go): off when SamplesDays is 0.
 	SamplesEnabled() bool

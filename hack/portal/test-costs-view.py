@@ -47,7 +47,7 @@ def by(docs, name):
 
 # ---- 1. widgets
 widgets = costs(docs)
-check(len(widgets) == 17, f"widgets: the tab, filters, 6 selects, 2 notes, 2 notices, 2 tables and the 3 coverage lines ({len(widgets)})")
+check(len(widgets) == 18, f"widgets: the tab, filters, 6 selects, 2 notes, 2 notices, 2 tables and the 4 coverage lines ({len(widgets)})")
 bad = [(d["metadata"]["name"], e) for d in widgets for e in L.validate(d, schemas)]
 check(not bad, f"every widget validates against frontend-crds {floor} (the chart's floor): {bad[:3]}")
 planted = copy.deepcopy(by(widgets, "sbc-rows")); planted["spec"]["widgetData"]["notAField"] = 1
@@ -309,7 +309,7 @@ check(optv("sbc-tagkey") == ["env", "team"] and optv("sbc-tagonly") == ["env:dev
 # ---- the coverage line (Costs tab): one line under the filters, only when something is missing; a failed read is never "0 missing"
 cvg = lambda extra: filt({"month": "2026-12", "costs": {"items": BASE_ROWS}, "overview": OVER, **extra})
 c0 = cvg({"coverage": {"missingSeconds": 0, "inconsistent": False, "tenants": []}})
-check(c0["coverage"] == {"missingSeconds": 0, "unknownBefore": ""} and c0["coverageError"] is None and ids(c0) == ["filters", "note", "totals", "rows"], "coverage: nothing missing, nothing said")
+check(c0["coverage"] == {"missingSeconds": 0, "useNotMeasuredSeconds": 0, "unknownBefore": ""} and c0["coverageError"] is None and ids(c0) == ["filters", "note", "totals", "rows"], "coverage: nothing missing, nothing said")
 c1 = cvg({"coverage": {"missingSeconds": 600, "inconsistent": False, "unknownBefore": "2026-12-03T00:00:00Z", "tenants": []}})
 check(ids(c1) == ["filters", "note", "coverage", "coverage-unknown", "totals", "rows"], f"coverage: 10 minutes missing and an unknown start: both lines, between the filters and the table ({ids(c1)})")
 w1, w2 = L.resolve(by(widgets, "sbc-coverage"), c1)[0], L.resolve(by(widgets, "sbc-coverage-unknown"), c1)[0]
@@ -335,6 +335,26 @@ check(filt({**cw, "costs": {"items": BASE_ROWS}, "overview": OVER})["coverageErr
 check(filt({**cw, "tenant": "t1", "costs": {"items": BASE_ROWS}, "overview": OVER})["coverageError"] == "failed", "coverage: the same range with a tenant picked is a real failure")
 check(filt({"month": "2026-12", "dayFrom": "2026-12-01", "dayTo": "2026-12-31", "coverageError": {"status": 400}, "costs": {"items": BASE_ROWS}, "overview": OVER})["coverageError"] == "failed", "coverage: exactly 31 days is within the API's limit, so a failure there is shown")
 check(ids(cvg({"error": None, "tagsError": "boom", "coverage": {"missingSeconds": 600}})) == ["filters", "note", "errors"], "coverage: a failed cost read shows the usual notice and no coverage line")
+# the two conditions, all four combinations and the failed read: two lines at most, and the two sentences never stand in for each other
+use = lambda n: cv("app.showback.costs.use-not-measured").replace("{n, plural, one {# minute} other {# minutes}}", f"{n} minutes")
+lines = lambda c: [i for i in ids(c) if i.startswith("coverage")]
+text = lambda name, c: L.resolve(by(widgets, name), c)[0]["text"]
+for miss, res, want in ((0, 0, []), (600, 0, ["coverage"]), (0, 1200, ["coverage-use"]), (600, 1200, ["coverage", "coverage-use"])):
+    for before in ("", "2026-12-03"):
+        c = cvg({"coverage": {"missingSeconds": miss, "useNotMeasuredSeconds": res, "unknownBefore": before}})
+        exp = want + (["coverage-unknown"] if before and len(want) < 2 else [])
+        check(lines(c) == exp and len(lines(c)) <= 2, f"coverage: gap {miss} s, reserved {res} s, unknown start '{before}': {lines(c)}")
+    c = cvg({"coverage": {"missingSeconds": miss, "useNotMeasuredSeconds": res}})
+    if miss:
+        check("too low" in text("sbc-coverage", c) and "reserve" not in text("sbc-coverage", c), "coverage: the gap line says too low and nothing about reserved")
+    if res:
+        u = L.resolve(by(widgets, "sbc-coverage-use"), c)[0]
+        check(u["text"] == use(20) and u["textKey"] == "app.showback.costs.use-not-measured" and u["textParams"] == {"n": 20} and "too low" not in u["text"], f"coverage: the reserved line ({u['text']})")
+u = L.resolve(by(widgets, "sbc-coverage-use"), cvg({"coverage": {"useNotMeasuredSeconds": 9000}}))[0]
+check(u["textKey"] == "app.showback.costs.use-not-measured-long" and u["textParams"] == {"h": 2, "m": 30} and u["text"] == cv("app.showback.costs.use-not-measured-long").replace("{h}", "2").replace("{m}", "30"), f"coverage: the long reserved line ({u['text']})")
+check(text("sbc-coverage-use", cvg({"coverage": {"useNotMeasuredSeconds": 60}})) == cv("app.showback.costs.use-not-measured").replace("{n, plural, one {# minute} other {# minutes}}", "1 minute"), "coverage: the reserved line in the singular")
+cfu = cvg({"coverageError": {"status": 500}, "coverage": {"missingSeconds": 600, "useNotMeasuredSeconds": 1200}})
+check(lines(cfu) == ["coverage-failed"], f"coverage: a failed read shows its line alone ({lines(cfu)})")
 # ---- the texts: every key has its English text in the widget and both languages in the texts file for the frontend
 texts = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "costs-texts.json")))
 used = {}
@@ -357,13 +377,13 @@ for d in widgets:
     walk(d["spec"]["widgetData"])
 REUSED = {"app.showback.filter.tenant", "app.showback.usage.all-tenants", "app.showback.common.tenant"}
 check(None not in set().union(*used.values()), "every text key sits next to its English text in the widget")
-check(set(used) - REUSED <= set(texts) and set(texts) <= set(used) | REUSED | {"app.showback.costs.tab", "app.showback.costs.untagged", "app.showback.costs.not-measured-long"}, f"the texts file holds exactly the keys the tab uses (extra {sorted(set(texts) - set(used) - {"app.showback.costs.tab", "app.showback.costs.untagged", "app.showback.costs.not-measured-long"})}, missing {sorted(set(used) - REUSED - set(texts))})")
+check(set(used) - REUSED <= set(texts) and set(texts) <= set(used) | REUSED | {"app.showback.costs.tab", "app.showback.costs.untagged", "app.showback.costs.not-measured-long", "app.showback.costs.use-not-measured-long"}, f"the texts file holds exactly the keys the tab uses (extra {sorted(set(texts) - set(used) - {"app.showback.costs.tab", "app.showback.costs.untagged", "app.showback.costs.not-measured-long", "app.showback.costs.use-not-measured-long"})}, missing {sorted(set(used) - REUSED - set(texts))})")
 check(all(set(texts[k]) == {"en", "it", "where", "params"} and texts[k]["where"] for k in texts), "every key has en, it, where and params")
 check(not any(ch in texts[k][l] for k in texts for l in ("en", "it") for ch in ("'", '"')), "typographic apostrophes and quotes only (no straight ' or \")")
 check(texts["app.showback.costs.untagged"]["it"] == "Senza tag" and texts["app.showback.costs.tag-limit.description"]["params"] == [{"name": "max", "type": "number"}] and "{max}" in texts["app.showback.costs.tag-limit.description"]["en"] and "{max}" in texts["app.showback.costs.tag-limit.description"]["it"], "Senza tag; the limit is a parameter, not built into the text")
 lw = by(widgets, "sbc-taglimit")["spec"]["widgetData"]
 check(lw["descriptionParams"] == {"max": 5} and "5 tags" in lw["description"] and "5" not in texts["app.showback.costs.tag-limit.description"]["en"], "the notice passes the limit as a parameter")
-check(all(texts[k]["en"].replace("{max}", "5") in used[k] for k in texts if k in used and not k.startswith("app.showback.costs.not-measured")), "the English text of the file is the widget's own text, word for word (the coverage lines write theirs in the widget's template: checked below)")
+check(all(texts[k]["en"].replace("{max}", "5") in used[k] for k in texts if k in used and not k.startswith(("app.showback.costs.not-measured", "app.showback.costs.use-not-measured"))), "the English text of the file is the widget's own text, word for word (the coverage lines write theirs in the widget's template: checked below)")
 check(all(texts[k].get("it", "").strip() and texts[k]["it"] != texts[k]["en"] or k.endswith("col.tag") for k in texts), "every key has an Italian text (the column title Tag is the same word)")
 
 # ---- 6. the Role

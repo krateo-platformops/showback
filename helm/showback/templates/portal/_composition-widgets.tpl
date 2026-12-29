@@ -19,20 +19,23 @@ def dec(k; v): { valueKey: k, kind: "jsonSchemaType", type: "decimal", decimalVa
 {{/* What the page's coverage line reads, written into the answer of showback-tenant-costs and showback-costs-platform (GET /v1/coverage, a stage of its own).
    coverage: the seconds of the period the compute feed did not measure, and the day before which it is not known (RFC 3339, "" when known).
    coverageError: set when the read failed OR the answer says its own figures are inconsistent (an inconsistent answer is not "0 missing"); null otherwise. It never
-   carries the error's text. $covwide (admin Costs tab, no tenant picked, more than 31 days) is a range the API refuses by design: no line and no failure notice. */}}
+   carries the error's text. coverage.useNotMeasuredSeconds: the measured seconds in which not every program had a use figure (billed by use): those
+   programs are counted by what they reserve. $covwide (admin Costs tab, no tenant picked, more than 31 days) is a range the API refuses by design: no line and no failure notice. */}}
 {{- define "showback.costs.coverageFields" -}}
-coverage: { missingSeconds: ((.coverage.missingSeconds // 0) | if type == "number" then . else 0 end), unknownBefore: ((.coverage.unknownBefore // "") | tostring) },
+coverage: { missingSeconds: ((.coverage.missingSeconds // 0) | if type == "number" then . else 0 end), useNotMeasuredSeconds: ((.coverage.useNotMeasuredSeconds // 0) | if type == "number" then . else 0 end), unknownBefore: ((.coverage.unknownBefore // "") | tostring) },
     coverageError: (if $covwide then null elif (.coverageError // null) != null or ((.coverage.inconsistent // false) == true) or ([ (.coverage.tenants // [])[] | select(.inconsistent // false) ] | length) > 0 then "failed" else null end)
 {{- end }}
 
-{{/* The items of the coverage line, for a page plan: the failure line alone, or the line for the unmeasured minutes and the quieter line for the unknown start. */}}
+{{/* The items of the coverage lines, for a page plan, two at most: the failure line alone, or the line for the unmeasured minutes, the line for the minutes counted on what
+   is reserved, and the quieter line for the unknown start (left out when the other two are both shown). */}}
 {{- define "showback.costs.coveragePlanDef" -}}
 def covitems: (if (.coverageError // null) != null then [ { id: "coverage-failed", resource: "paragraphs", name: "{{ . }}-coverage-failed" } ]
   else (if (.coverage.missingSeconds // 0) > 0 then [ { id: "coverage", resource: "paragraphs", name: "{{ . }}-coverage" } ] else [] end)
-    + (if ((.coverage.unknownBefore // "") != "") then [ { id: "coverage-unknown", resource: "paragraphs", name: "{{ . }}-coverage-unknown" } ] else [] end) end);
+    + (if (.coverage.useNotMeasuredSeconds // 0) > 0 then [ { id: "coverage-use", resource: "paragraphs", name: "{{ . }}-coverage-use" } ] else [] end)
+    + (if ((.coverage.unknownBefore // "") != "") and (((.coverage.missingSeconds // 0) > 0 and (.coverage.useNotMeasuredSeconds // 0) > 0) | not) then [ { id: "coverage-unknown", resource: "paragraphs", name: "{{ . }}-coverage-unknown" } ] else [] end) end);
 {{- end }}
 
-{{/* The three lines, for the tenant Costs page (prefix costs) and the admin Costs tab (prefix sbc). Call with ns, ke (key extras), api (RESTAction), prefix. */}}
+{{/* The four lines, for the tenant Costs page (prefix costs) and the admin Costs tab (prefix sbc). Call with ns, ke (key extras), api (RESTAction), prefix. */}}
 {{- define "showback.costs.coverageWidgets" -}}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Paragraph
@@ -81,6 +84,31 @@ spec:
       expression: '${ "app.showback.costs.not-measured-unknown" }'
     - forPath: textParams
       expression: '${ { date: (((.coverage.unknownBefore // "") | .[0:10] + "T00:00:00Z" | fromdateiso8601) * 1000) } }'
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: {{ .prefix }}-coverage-use
+  namespace: {{ .ns }}
+spec:
+  keyExtras: {{ .ke }}
+  apiRef:
+    name: {{ .api }}
+    namespace: {{ .ns }}
+  widgetData:
+    text: For part of this period the use of some programs wasn’t measured; they are counted by what they reserve.
+    textKey: app.showback.costs.use-not-measured
+    type: secondary
+  widgetDataTemplate:
+    - forPath: text
+      expression: >-
+        ${ (((.coverage.useNotMeasuredSeconds // 0) / 60) | round) as $n | (if $n > 120 then (($n / 60 | floor) | tostring) + " h " + (($n % 60) | tostring) + " min" else ($n | tostring) + (if $n == 1 then " minute" else " minutes" end) end) as $d | "For " + $d + " of this period the use of some programs wasn’t measured; they are counted by what they reserve." }
+    - forPath: textKey
+      expression: '${ (((.coverage.useNotMeasuredSeconds // 0) / 60) | round) as $n | if $n > 120 then "app.showback.costs.use-not-measured-long" else "app.showback.costs.use-not-measured" end }'
+    - forPath: textParams
+      expression: '${ (((.coverage.useNotMeasuredSeconds // 0) / 60) | round) as $n | if $n > 120 then { h: ($n / 60 | floor), m: ($n % 60) } else { n: $n } end }'
   resourcesRefs:
     items: []
 ---

@@ -29,6 +29,10 @@ import (
 // change is not a gap. missingSeconds = expected - measured. A measured count above the expected one cannot happen if the rows and the
 // feed state agree: it is a 500, never clipped to zero (a read that hides its own inconsistency would hide a gap too).
 //
+// useNotMeasuredSeconds counts something else: windows that WERE measured, where use is billed and not every program had a figure (a
+// compute.cpu record of the window tagged basis "some" or "none"). Those programs are counted on what they reserve, so the costs of that time
+// can be lower than by use. A writer that tags no such basis gives 0.
+//
 // Guarded like /v1/feeds: a read that names a tenant needs no token (the tenant RESTAction guard pins it), a read across tenants needs the
 // signed-in admin's token and covers at most maxCoverageAllRange (the cost of the all-tenants read grows with the range).
 
@@ -53,13 +57,15 @@ type coverageIn struct {
 // tenantCoverage is the answer for one tenant. Inconsistent is set (and the figures are zero) when the tenant's rows cannot be reconciled with
 // its feed state: it is reported, never clipped, and never takes the other tenants' answers away.
 type tenantCoverage struct {
-	Tenant         string          `json:"tenant"`
-	WindowSeconds  int64           `json:"windowSeconds"`
-	Expected       int64           `json:"expected"`
-	Measured       int64           `json:"measured"`
-	MissingSeconds int64           `json:"missingSeconds"`
-	Lengths        []coverageCount `json:"lengths,omitempty"`
-	Inconsistent   bool            `json:"inconsistent,omitempty"`
+	Tenant         string `json:"tenant"`
+	WindowSeconds  int64  `json:"windowSeconds"`
+	Expected       int64  `json:"expected"`
+	Measured       int64  `json:"measured"`
+	MissingSeconds int64  `json:"missingSeconds"`
+	// UseNotMeasuredSeconds: measured time in which the use of some programs was not measured (see above).
+	UseNotMeasuredSeconds int64           `json:"useNotMeasuredSeconds"`
+	Lengths               []coverageCount `json:"lengths,omitempty"`
+	Inconsistent          bool            `json:"inconsistent,omitempty"`
 }
 
 type coverageCount struct {
@@ -246,6 +252,14 @@ func (h *handler) coverage(w http.ResponseWriter, r *http.Request) {
 			counts[c.Tenant] = append(counts[c.Tenant], c)
 		}
 	}
+	unmeasured := map[string]int64{}
+	if from.Before(end) {
+		if unmeasured, err = h.st.UseNotMeasured(r.Context(), tenant, from, end); err != nil {
+			h.log.Error("coverage read failed", slog.String("what", "use figures"), slog.Any("err", err))
+			writeErr(w, http.StatusInternalServerError, errors.New("coverage read failed"))
+			return
+		}
+	}
 	names := map[string]bool{}
 	for t := range byTenant {
 		names[t] = true
@@ -263,7 +277,7 @@ func (h *handler) coverage(w http.ResponseWriter, r *http.Request) {
 	sort.Strings(list)
 
 	items := make([]tenantCoverage, 0, len(list))
-	var totalMissing, inconsistent int64
+	var totalMissing, totalUnmeasured, inconsistent int64
 	for _, t := range list {
 		fs := byTenant[t]
 		c, err := coverageOf(coverageIn{From: from, To: to, Now: now, FirstSeen: fs.FirstSeenAt, Retired: fs.Retired, Counts: counts[t]})
@@ -274,15 +288,18 @@ func (h *handler) coverage(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			// Across tenants one tenant that cannot be reconciled does not take the answer away from the others.
-			items = append(items, tenantCoverage{Tenant: t, Inconsistent: true})
+			items = append(items, tenantCoverage{Tenant: t, Inconsistent: true, UseNotMeasuredSeconds: unmeasured[t]})
+			totalUnmeasured += unmeasured[t]
 			inconsistent++
 			continue
 		}
 		c.Tenant = t
+		c.UseNotMeasuredSeconds = unmeasured[t]
+		totalUnmeasured += unmeasured[t]
 		items = append(items, c)
 		totalMissing += c.MissingSeconds
 	}
-	out := map[string]any{"missingSeconds": totalMissing, "inconsistent": inconsistent, "tenants": items}
+	out := map[string]any{"missingSeconds": totalMissing, "useNotMeasuredSeconds": totalUnmeasured, "inconsistent": inconsistent, "tenants": items}
 	if unknownBefore != "" {
 		out["unknownBefore"] = unknownBefore
 	}

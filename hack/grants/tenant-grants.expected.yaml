@@ -109,6 +109,7 @@ showback-tenant-costs-page:
       - costs-coverage
       - costs-coverage-failed
       - costs-coverage-unknown
+      - costs-coverage-use
       - costs-heading-compositions
       - costs-heading-items
       - costs-heading-resources
