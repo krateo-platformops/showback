@@ -1,8 +1,9 @@
 {{- if and .Values.compositionShowback.enabled .Values.compositionShowback.alert.enabled }}
 {{- /*
 The platform Alerts (alert-provider, observability.krateo.io/v1alpha1, HyperDX log alerts) on the two conditions showback logs a marker
-for (internal/checker): observed usage that was not attributed, and a feed that has gone quiet. Same shape as the usage collector's
-platform-stale Alert: `Body LIKE '%marker%'`, counted per `interval`. thresholdType is ">= threshold", so a threshold of 0 would fire on
+for (internal/checker): observed usage that was not attributed, and a feed that has gone quiet. The marker is the msg field of the
+logged line, matched exactly on console lines only (the token test uses the log table's text index) and counted per `interval`. No
+ServiceName: the platform writes the release's name there, and the markers are showback's own. thresholdType is ">= threshold", so a threshold of 0 would fire on
 every evaluation: the schema and this template refuse anything below 1. Requires the alert-provider CRDs. Needs the checker
 (compositionShowback.checker.enabled), which writes the lines.
 */}}
@@ -22,15 +23,16 @@ metadata:
 spec:
   displayName: "Observed usage was not attributed to a composition"
   where: >-
-    ServiceName = '{{ $a.serviceName }}'
-    AND Body LIKE '%showback.unattributed.nonzero%'
+    ResourceAttributes['telemetry.source'] = ''
+    AND hasAllTokens(lower(Body), ['showback', 'unattributed', 'nonzero'])
+    AND JSONExtractString(Body, 'msg') = 'showback.unattributed.nonzero'
   interval: {{ $a.unattributed.interval }}
   threshold: {{ $u }}
   thresholdType: above
   {{- with $a.unattributed.severity }}
   severity: {{ . }}
   {{- end }}
-  message: {{ printf "In a closed window a feed observed more usage than was attributed to compositions (compute: pods with no composition; external: objects with no known composition; llm: traffic with no known key owner). The log lines marked showback.unattributed.nonzero name the feed, %s, metric and window, with the observed, attributed and unattributed amounts; there is at least one line within %s." (include "portal.tenancyText" (list $ "tenant" "organization")) $a.unattributed.interval | quote }}
+  description: {{ printf "In a closed window a feed observed more usage than was attributed to compositions (compute: pods with no composition; external: objects with no known composition; llm: traffic with no known key owner). The log lines marked showback.unattributed.nonzero name the feed, %s, metric and window, with the observed, attributed and unattributed amounts; there is at least one line within %s." (include "portal.tenancyText" (list $ "tenant" "organization")) $a.unattributed.interval | quote }}
 ---
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert
@@ -42,13 +44,14 @@ metadata:
 spec:
   displayName: "A showback feed is stale"
   where: >-
-    ServiceName = '{{ $a.serviceName }}'
-    AND Body LIKE '%showback.feed.stale%'
+    ResourceAttributes['telemetry.source'] = ''
+    AND hasAllTokens(lower(Body), ['showback', 'feed', 'stale'])
+    AND JSONExtractString(Body, 'msg') = 'showback.feed.stale'
   interval: {{ $a.stale.interval }}
   threshold: {{ $s }}
   thresholdType: above
   {{- with $a.stale.severity }}
   severity: {{ . }}
   {{- end }}
-  message: {{ printf "%s feed (compute, external or llm) has not completed a snapshot within its limit, or never started. The checker logs showback.feed.stale once a minute while it lasts, with the failure class the reader last reported (unreachable, unauthorized, forbidden_kind, no_credential, never_observed, or silent). Derivation is gated on the same watermark, so a stale feed is never billed as zero: its windows are derived when it resumes (within the lookback). There were at least %d such lines within %s." (include "portal.tenancyText" (list $ "A tenant's" "An organization's")) $s $a.stale.interval | quote }}
+  description: {{ printf "%s feed (compute, external or llm) has not completed a snapshot within its limit, or never started. The checker logs showback.feed.stale once a minute while it lasts, with the failure class the reader last reported (unreachable, unauthorized, forbidden_kind, no_credential, never_observed, or silent). Derivation is gated on the same watermark, so a stale feed is never billed as zero: its windows are derived when it resumes (within the lookback). There were at least %d such lines within %s." (include "portal.tenancyText" (list $ "A tenant's" "An organization's")) $s $a.stale.interval | quote }}
 {{- end }}

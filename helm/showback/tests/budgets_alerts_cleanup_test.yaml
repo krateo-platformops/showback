@@ -1,0 +1,47 @@
+suite: budget alerts clean-up hook
+values: [../ci/render-values.yaml]
+release: {name: t, namespace: krateo-system}
+templates: [templates/budgets-alerts-cleanup.yaml]
+tests:
+  - it: renders nothing where the Alert API is not served
+    set: {compositionShowback.enabled: true}
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: renders nothing without compositionShowback
+    capabilities: {apiVersions: [observability.krateo.io/v1alpha1/Alert]}
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: with budgets off, runs after every upgrade, never at an uninstall, with a right that goes with the run
+    set: {compositionShowback.enabled: true}
+    capabilities: {apiVersions: [observability.krateo.io/v1alpha1/Alert]}
+    asserts:
+      - hasDocuments: {count: 4}
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: post-upgrade}
+      - equal: {path: 'metadata.annotations["helm.sh/hook-delete-policy"]', value: "before-hook-creation,hook-succeeded,hook-failed"}
+        documentIndex: 0
+      - equal: {path: 'metadata.annotations["helm.sh/hook-delete-policy"]', value: "before-hook-creation,hook-succeeded,hook-failed"}
+        documentIndex: 1
+      - equal: {path: 'metadata.annotations["helm.sh/hook-delete-policy"]', value: "before-hook-creation,hook-succeeded,hook-failed"}
+        documentIndex: 2
+      - equal: {path: 'metadata.annotations["helm.sh/hook-delete-policy"]', value: "before-hook-creation,hook-succeeded"}
+        documentIndex: 3
+      - equal:
+          path: rules
+          value: [{apiGroups: [observability.krateo.io], resources: [alerts], verbs: [list, delete]}]
+        documentIndex: 1
+      - equal: {path: 'spec.template.spec.containers[0].args', value: [remove-budget-alerts]}
+        documentIndex: 3
+
+  - it: with budgets on but their alerts off, runs after upgrades too
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true}
+    capabilities: {apiVersions: [observability.krateo.io/v1alpha1/Alert]}
+    asserts:
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: post-upgrade}
+
+  - it: with the alerts on, renders nothing (an upgrade must not remove them, and nothing runs at an uninstall)
+    set: {compositionShowback.enabled: true, compositionShowback.budgets.enabled: true, compositionShowback.budgets.alerts.enabled: true}
+    capabilities: {apiVersions: [observability.krateo.io/v1alpha1/Alert]}
+    asserts:
+      - hasDocuments: {count: 0}
