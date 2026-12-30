@@ -61,3 +61,37 @@ func (s *Store) CoverageWindows(ctx context.Context, tenant string, from, to tim
 	}
 	return out, rows.Err()
 }
+
+// UseNotMeasured is, per tenant, the seconds of the compute windows in [from, to) that have a compute.cpu record billed by use without a
+// figure for every program (tag basis "some" or "none"). A window is counted once, however many records say so. Read with FINAL: a record
+// posted again may say something else.
+func (s *Store) UseNotMeasured(ctx context.Context, tenant string, from, to time.Time) (map[string]int64, error) {
+	q := fmt.Sprintf(`SELECT tenant, sum(wlen) FROM (
+	    SELECT tenant, window_start, max(dateDiff('second', window_start, window_end)) AS wlen
+	      FROM %s.usage_records FINAL
+	     WHERE metric = ? AND tags['basis'] IN ('some', 'none') AND tenant != '*'
+	       AND window_start >= toDateTime64(?, 3, 'UTC') AND window_start < toDateTime64(?, 3, 'UTC')`, s.db)
+	args := []any{CoverageMetric, from.UTC().Format(sumTime), to.UTC().Format(sumTime)}
+	if tenant != "" {
+		q += " AND tenant = ?"
+		args = append(args, tenant)
+	}
+	q += `
+	     GROUP BY tenant, window_start)
+	 GROUP BY tenant`
+	rows, err := s.conn.Query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int64{}
+	for rows.Next() {
+		var t string
+		var secs int64
+		if err := rows.Scan(&t, &secs); err != nil {
+			return nil, err
+		}
+		out[t] = secs
+	}
+	return out, rows.Err()
+}

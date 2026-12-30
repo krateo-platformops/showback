@@ -100,6 +100,26 @@ func TestCoverageThroughTheRealStore(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Use figures. alive: window at(50) has two records that say so (counted once) and one that does not; at(45) says "none"; at(40) was
+	// posted as "some" and again as "max" (the later one holds); at(35) only says "max" and "requests"; a memory record alone does not count.
+	// early has none; gone says "some" once, outside the period asked for.
+	usage := func(tenant, id, metric, basis string, start time.Time) store.UsageRecord {
+		return store.UsageRecord{RecordID: id, Org: "o", Tenant: tenant, Blueprint: "bp", ResourceID: id, Metric: metric, Quantity: 1, Unit: "core",
+			WindowStart: start, WindowEnd: start.Add(5 * time.Minute), Tags: map[string]string{"basis": basis}, Source: "host-meter"}
+	}
+	post := func(r ...store.UsageRecord) {
+		if err := st.InsertUsage(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	post(usage("alive", "a", "compute.cpu", "some", at(50)), usage("alive", "b", "compute.cpu", "none", at(50)), usage("alive", "c", "compute.cpu", "max", at(50)),
+		usage("alive", "a", "compute.cpu", "none", at(45)), usage("alive", "a", "compute.cpu", "some", at(40)),
+		usage("alive", "a", "compute.cpu", "max", at(35)), usage("alive", "b", "compute.cpu", "requests", at(35)),
+		usage("alive", "d", "compute.memory", "some", at(30)), usage("gone", "a", "compute.cpu", "some", at(600)))
+	time.Sleep(5 * time.Millisecond)
+	post(usage("alive", "a", "compute.cpu", "max", at(40)))
+	useWant := map[string]int64{"alive": 600, "early": 0, "gone": 0, "wide": 0}
+
 	// What the arithmetic must give. The period is [g-3h, now); the slots run to now minus 15 minutes.
 	tail := now.Add(-15 * time.Minute)
 	slotsFrom := func(first time.Time) int64 { // grid points of five minutes in [first, tail)
@@ -136,14 +156,23 @@ func TestCoverageThroughTheRealStore(t *testing.T) {
 		if !ok || c.Inconsistent || c.Expected != want[0] || c.Measured != want[1] || c.MissingSeconds != want[2] {
 			t.Errorf("%s: expected %d measured %d missing %d s, want %v", c.Tenant, c.Expected, c.Measured, c.MissingSeconds, want)
 		}
+		if c.UseNotMeasuredSeconds != useWant[c.Tenant] {
+			t.Errorf("%s: use not measured %d s, want %d", c.Tenant, c.UseNotMeasuredSeconds, useWant[c.Tenant])
+		}
 		// Named, the same figures.
 		var one struct {
-			MissingSeconds int64
+			MissingSeconds        int64
+			UseNotMeasuredSeconds int64
 		}
 		w1 := get(t, mux, "/v1/coverage?tenant="+c.Tenant+"&"+period)
-		if w1.Code != 200 || json.Unmarshal(w1.Body.Bytes(), &one) != nil || one.MissingSeconds != want[2] {
+		if w1.Code != 200 || json.Unmarshal(w1.Body.Bytes(), &one) != nil || one.MissingSeconds != want[2] || one.UseNotMeasuredSeconds != useWant[c.Tenant] {
 			t.Errorf("%s named: %d %s, want missing %d s", c.Tenant, w1.Code, w1.Body, want[2])
 		}
+	}
+
+	var total struct{ UseNotMeasuredSeconds int64 }
+	if err := json.Unmarshal(w.Body.Bytes(), &total); err != nil || total.UseNotMeasuredSeconds != 600 {
+		t.Errorf("across tenants: use not measured %d s, want 600", total.UseNotMeasuredSeconds)
 	}
 
 	// PLANTED CONTROLS: the OLD arithmetic over what the real store holds (the feed state as written, the windows as counted) goes red on

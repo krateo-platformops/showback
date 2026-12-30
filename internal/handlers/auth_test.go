@@ -127,6 +127,9 @@ func (f *fakeBackend) Utilization(_ context.Context, p store.UtilParams) ([]stor
 	f.utilAsked = append(f.utilAsked, p)
 	return f.util, nil
 }
+func (f *fakeBackend) UseNotMeasured(context.Context, string, time.Time, time.Time) (map[string]int64, error) {
+	return nil, nil
+}
 func (f *fakeBackend) CoverageWindows(_ context.Context, tenant string, from, to time.Time) ([]store.CoverageCount, error) {
 	f.coverageAsked = append(f.coverageAsked, coverageAsk{tenant, from, to})
 	return f.coverage, f.coverageErr

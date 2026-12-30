@@ -47,7 +47,7 @@ def by(docs, name):
 
 # ---- 1. widgets
 widgets = costs(docs)
-check(len(widgets) == 14, f"widgets: the tab, filters, 6 selects, 2 notes, 2 notices and 2 tables ({len(widgets)})")
+check(len(widgets) == 18, f"widgets: the tab, filters, 6 selects, 2 notes, 2 notices, 2 tables and the 4 coverage lines ({len(widgets)})")
 bad = [(d["metadata"]["name"], e) for d in widgets for e in L.validate(d, schemas)]
 check(not bad, f"every widget validates against frontend-crds {floor} (the chart's floor): {bad[:3]}")
 planted = copy.deepcopy(by(widgets, "sbc-rows")); planted["spec"]["widgetData"]["notAField"] = 1
@@ -306,6 +306,55 @@ cat = {"items": [{"key": "env", "values": [{"value": "prod", "cost": 1}, {"value
 oc = filt({"month": "2026-12", "tags": cat, "costs": {"items": BASE_ROWS}, "overview": OVER})
 optv = lambda n: [o["value"] for o in L.resolve(tab[n], oc)[0]["options"]]
 check(optv("sbc-tagkey") == ["env", "team"] and optv("sbc-tagonly") == ["env:dev", "env:prod", "team:a,b"], f"the choices: the keys, and key:value pairs, from the catalogue ({optv('sbc-tagonly')})")
+# ---- the coverage line (Costs tab): one line under the filters, only when something is missing; a failed read is never "0 missing"
+cvg = lambda extra: filt({"month": "2026-12", "costs": {"items": BASE_ROWS}, "overview": OVER, **extra})
+c0 = cvg({"coverage": {"missingSeconds": 0, "inconsistent": False, "tenants": []}})
+check(c0["coverage"] == {"missingSeconds": 0, "useNotMeasuredSeconds": 0, "unknownBefore": ""} and c0["coverageError"] is None and ids(c0) == ["filters", "note", "totals", "rows"], "coverage: nothing missing, nothing said")
+c1 = cvg({"coverage": {"missingSeconds": 600, "inconsistent": False, "unknownBefore": "2026-12-03T00:00:00Z", "tenants": []}})
+check(ids(c1) == ["filters", "note", "coverage", "coverage-unknown", "totals", "rows"], f"coverage: 10 minutes missing and an unknown start: both lines, between the filters and the table ({ids(c1)})")
+w1, w2 = L.resolve(by(widgets, "sbc-coverage"), c1)[0], L.resolve(by(widgets, "sbc-coverage-unknown"), c1)[0]
+check(w1["textKey"] == "app.showback.costs.not-measured" and w1["textParams"] == {"n": 10} and "10 minutes" in w1["text"] and w1["type"] == "warning", f"coverage: the line says 10 minutes, key and parameter ({w1['text']})")
+check(w2["textKey"] == "app.showback.costs.not-measured-unknown" and w2["textParams"] == {"date": 1796256000000} and w2["text"].startswith("Before 2026-12-03") and w2["type"] == "secondary", f"coverage: the quieter line carries the date ({w2['text']})")
+# the English fallback of each coverage line is the text of the file, word for word (the plural and the date written out the way the widget does)
+cv = lambda k: json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "costs-texts.json")))[k]["en"]
+fb1 = cv("app.showback.costs.not-measured").replace("{n, plural, one {# minute} other {# minutes}}", "10 minutes")
+check(w1["text"] == fb1 and w2["text"] == cv("app.showback.costs.not-measured-unknown").replace("{date, date, ::yyyyMMMd}", "2026-12-03"), f"coverage: the widget's English fallback is the file's text ({w1['text']} / {w2['text']})")
+check(L.resolve(by(widgets, "sbc-coverage"), cvg({"coverage": {"missingSeconds": 60}}))[0]["text"] == cv("app.showback.costs.not-measured").replace("{n, plural, one {# minute} other {# minutes}}", "1 minute"), "coverage: one minute is written in the singular")
+check(L.resolve(by(widgets, "sbc-coverage"), cvg({"coverage": {"missingSeconds": 9000}}))[0]["text"] == cv("app.showback.costs.not-measured-long").replace("{h}", "2").replace("{m}", "30"), "coverage: the long fallback is the file's text")
+check(by(widgets, "sbc-coverage-failed")["spec"]["widgetData"]["text"] == cv("app.showback.costs.not-measured-failed"), "coverage: the failure fallback is the file's text")
+check("wasn’t" in cv("app.showback.costs.not-measured") and "isn’t" in cv("app.showback.costs.not-measured-unknown") and "couldn’t" in cv("app.showback.costs.not-measured-failed") and "by that amount" not in cv("app.showback.costs.not-measured") + cv("app.showback.costs.not-measured-long"), "coverage: short forms with the typographic apostrophe; no 'by that amount'")
+for secs, key, par in ((7200, "app.showback.costs.not-measured", {"n": 120}), (7260, "app.showback.costs.not-measured-long", {"h": 2, "m": 1}), (9000, "app.showback.costs.not-measured-long", {"h": 2, "m": 30}), (90, "app.showback.costs.not-measured", {"n": 2})):
+    wd = L.resolve(by(widgets, "sbc-coverage"), cvg({"coverage": {"missingSeconds": secs}}))[0]
+    check(wd["textKey"] == key and wd["textParams"] == par, f"coverage: {secs} seconds read as {par} with {key}")
+check(ids(cvg({"coverage": {"missingSeconds": 0, "unknownBefore": "2026-12-03T00:00:00Z"}})) == ["filters", "note", "coverage-unknown", "totals", "rows"], "coverage: only the unknown start: only the quiet line")
+cf = cvg({"coverageError": {"status": 500, "message": "secret internal text"}, "coverage": {"missingSeconds": 0}})
+check(cf["coverageError"] == "failed" and "secret" not in json.dumps(cf) and ids(cf) == ["filters", "note", "coverage-failed", "totals", "rows"] and cf["error"] is None and len(cf["rows"]) == 3, "coverage: a failed read says so, never '0 minutes', never the error's text, and the cost page stays")
+check(cvg({"coverage": {"missingSeconds": 0, "inconsistent": True}})["coverageError"] == "failed" and cvg({"coverage": {"missingSeconds": 0, "tenants": [{"inconsistent": True}]}})["coverageError"] == "failed", "coverage: figures that say they are inconsistent are a failed read, not 0 missing")
+cw = {"month": "2026-12", "dayFrom": "2026-10-01", "dayTo": "2026-12-31", "coverageError": {"status": 400}}
+check(filt({**cw, "costs": {"items": BASE_ROWS}, "overview": OVER})["coverageError"] is None and "coverage-failed" not in ids(filt({**cw, "costs": {"items": BASE_ROWS}, "overview": OVER})), "coverage: more than 31 days across tenants is refused by the API by design: no line and no failure notice")
+check(filt({**cw, "tenant": "t1", "costs": {"items": BASE_ROWS}, "overview": OVER})["coverageError"] == "failed", "coverage: the same range with a tenant picked is a real failure")
+check(filt({"month": "2026-12", "dayFrom": "2026-12-01", "dayTo": "2026-12-31", "coverageError": {"status": 400}, "costs": {"items": BASE_ROWS}, "overview": OVER})["coverageError"] == "failed", "coverage: exactly 31 days is within the API's limit, so a failure there is shown")
+check(ids(cvg({"error": None, "tagsError": "boom", "coverage": {"missingSeconds": 600}})) == ["filters", "note", "errors"], "coverage: a failed cost read shows the usual notice and no coverage line")
+# the two conditions, all four combinations and the failed read: two lines at most, and the two sentences never stand in for each other
+use = lambda n: cv("app.showback.costs.use-not-measured").replace("{n, plural, one {# minute} other {# minutes}}", f"{n} minutes")
+lines = lambda c: [i for i in ids(c) if i.startswith("coverage")]
+text = lambda name, c: L.resolve(by(widgets, name), c)[0]["text"]
+for miss, res, want in ((0, 0, []), (600, 0, ["coverage"]), (0, 1200, ["coverage-use"]), (600, 1200, ["coverage", "coverage-use"])):
+    for before in ("", "2026-12-03"):
+        c = cvg({"coverage": {"missingSeconds": miss, "useNotMeasuredSeconds": res, "unknownBefore": before}})
+        exp = want + (["coverage-unknown"] if before and len(want) < 2 else [])
+        check(lines(c) == exp and len(lines(c)) <= 2, f"coverage: gap {miss} s, reserved {res} s, unknown start '{before}': {lines(c)}")
+    c = cvg({"coverage": {"missingSeconds": miss, "useNotMeasuredSeconds": res}})
+    if miss:
+        check("too low" in text("sbc-coverage", c) and "reserve" not in text("sbc-coverage", c), "coverage: the gap line says too low and nothing about reserved")
+    if res:
+        u = L.resolve(by(widgets, "sbc-coverage-use"), c)[0]
+        check(u["text"] == use(20) and u["textKey"] == "app.showback.costs.use-not-measured" and u["textParams"] == {"n": 20} and "too low" not in u["text"], f"coverage: the reserved line ({u['text']})")
+u = L.resolve(by(widgets, "sbc-coverage-use"), cvg({"coverage": {"useNotMeasuredSeconds": 9000}}))[0]
+check(u["textKey"] == "app.showback.costs.use-not-measured-long" and u["textParams"] == {"h": 2, "m": 30} and u["text"] == cv("app.showback.costs.use-not-measured-long").replace("{h}", "2").replace("{m}", "30"), f"coverage: the long reserved line ({u['text']})")
+check(text("sbc-coverage-use", cvg({"coverage": {"useNotMeasuredSeconds": 60}})) == cv("app.showback.costs.use-not-measured").replace("{n, plural, one {# minute} other {# minutes}}", "1 minute"), "coverage: the reserved line in the singular")
+cfu = cvg({"coverageError": {"status": 500}, "coverage": {"missingSeconds": 600, "useNotMeasuredSeconds": 1200}})
+check(lines(cfu) == ["coverage-failed"], f"coverage: a failed read shows its line alone ({lines(cfu)})")
 # ---- the texts: every key has its English text in the widget and both languages in the texts file for the frontend
 texts = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "costs-texts.json")))
 used = {}
@@ -328,13 +377,13 @@ for d in widgets:
     walk(d["spec"]["widgetData"])
 REUSED = {"app.showback.filter.tenant", "app.showback.usage.all-tenants", "app.showback.common.tenant"}
 check(None not in set().union(*used.values()), "every text key sits next to its English text in the widget")
-check(set(used) - REUSED <= set(texts) and set(texts) <= set(used) | REUSED | {"app.showback.costs.tab", "app.showback.costs.untagged"}, f"the texts file holds exactly the keys the tab uses (extra {sorted(set(texts) - set(used) - {"app.showback.costs.tab", "app.showback.costs.untagged"})}, missing {sorted(set(used) - REUSED - set(texts))})")
+check(set(used) - REUSED <= set(texts) and set(texts) <= set(used) | REUSED | {"app.showback.costs.tab", "app.showback.costs.untagged", "app.showback.costs.not-measured-long", "app.showback.costs.use-not-measured-long"}, f"the texts file holds exactly the keys the tab uses (extra {sorted(set(texts) - set(used) - {"app.showback.costs.tab", "app.showback.costs.untagged", "app.showback.costs.not-measured-long", "app.showback.costs.use-not-measured-long"})}, missing {sorted(set(used) - REUSED - set(texts))})")
 check(all(set(texts[k]) == {"en", "it", "where", "params"} and texts[k]["where"] for k in texts), "every key has en, it, where and params")
 check(not any(ch in texts[k][l] for k in texts for l in ("en", "it") for ch in ("'", '"')), "typographic apostrophes and quotes only (no straight ' or \")")
 check(texts["app.showback.costs.untagged"]["it"] == "Senza tag" and texts["app.showback.costs.tag-limit.description"]["params"] == [{"name": "max", "type": "number"}] and "{max}" in texts["app.showback.costs.tag-limit.description"]["en"] and "{max}" in texts["app.showback.costs.tag-limit.description"]["it"], "Senza tag; the limit is a parameter, not built into the text")
 lw = by(widgets, "sbc-taglimit")["spec"]["widgetData"]
 check(lw["descriptionParams"] == {"max": 5} and "5 tags" in lw["description"] and "5" not in texts["app.showback.costs.tag-limit.description"]["en"], "the notice passes the limit as a parameter")
-check(all(texts[k]["en"].replace("{max}", "5") in used[k] for k in texts if k in used), "the English text of the file is the widget's own text, word for word")
+check(all(texts[k]["en"].replace("{max}", "5") in used[k] for k in texts if k in used and not k.startswith(("app.showback.costs.not-measured", "app.showback.costs.use-not-measured"))), "the English text of the file is the widget's own text, word for word (the coverage lines write theirs in the widget's template: checked below)")
 check(all(texts[k].get("it", "").strip() and texts[k]["it"] != texts[k]["en"] or k.endswith("col.tag") for k in texts), "every key has an Italian text (the column title Tag is the same word)")
 
 # ---- 6. the Role

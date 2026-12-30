@@ -159,5 +159,74 @@
   "it": "Senza tag",
   "where": "Costs tab, rows table, Tag column: cell of a row that has no value for the tag grouped by (one tag chosen)",
   "params": []
+ },
+ "app.showback.costs.not-measured": {
+  "en": "Compute usage wasn’t measured for {n, plural, one {# minute} other {# minutes}} of this period, so the costs shown are too low.",
+  "it": "Per {n, plural, one {# minuto} other {# minuti}} di questo periodo l’uso di calcolo non è stato misurato; i costi mostrati sono quindi troppo bassi.",
+  "where": "Tenant Costs page and admin Costs tab: one line under the period filters, shown only when part of the period was not measured (up to 120 minutes)",
+  "params": [
+   {
+    "name": "n",
+    "type": "number"
+   }
+  ]
+ },
+ "app.showback.costs.not-measured-long": {
+  "en": "Compute usage wasn’t measured for {h} h {m} min of this period, so the costs shown are too low.",
+  "it": "Per {h} h {m} min di questo periodo l’uso di calcolo non è stato misurato; i costi mostrati sono quindi troppo bassi.",
+  "where": "Same line when the unmeasured time is more than 120 minutes: hours and minutes",
+  "params": [
+   {
+    "name": "h",
+    "type": "number"
+   },
+   {
+    "name": "m",
+    "type": "number"
+   }
+  ]
+ },
+ "app.showback.costs.not-measured-unknown": {
+  "en": "Before {date, date, ::yyyyMMMd} it isn’t known whether compute usage was measured.",
+  "it": "Prima del {date, date, ::yyyyMMMd} non è noto se l’uso di calcolo sia stato misurato.",
+  "where": "Quieter line, shown only when the start of the period is before the first measurement; date is a moment in milliseconds since 1970 (the day), written by the frontend in the viewer’s language",
+  "params": [
+   {
+    "name": "date",
+    "type": "date"
+   }
+  ]
+ },
+ "app.showback.costs.not-measured-failed": {
+  "en": "It couldn’t be worked out right now whether compute usage was measured for this period.",
+  "it": "Al momento non è stato possibile stabilire se l’uso di calcolo sia stato misurato in questo periodo.",
+  "where": "Shown instead of the two lines above when the read of the measurement coverage failed or its figures are inconsistent; never shown as no gap",
+  "params": []
+ },
+ "app.showback.costs.use-not-measured": {
+  "en": "For {n, plural, one {# minute} other {# minutes}} of this period the use of some programs wasn’t measured; they are counted by what they reserve.",
+  "it": "Per {n, plural, one {# minuto} other {# minuti}} di questo periodo l’uso di alcuni programmi non è stato misurato; sono conteggiati in base a quanto riservano.",
+  "where": "Tenant Costs page and admin Costs tab: one line under the period filters, shown only when use is billed and some programs had no figure (up to 120 minutes)",
+  "params": [
+   {
+    "name": "n",
+    "type": "number"
+   }
+  ]
+ },
+ "app.showback.costs.use-not-measured-long": {
+  "en": "For {h} h {m} min of this period the use of some programs wasn’t measured; they are counted by what they reserve.",
+  "it": "Per {h} h {m} min di questo periodo l’uso di alcuni programmi non è stato misurato; sono conteggiati in base a quanto riservano.",
+  "where": "Same line when the time is more than 120 minutes: hours and minutes",
+  "params": [
+   {
+    "name": "h",
+    "type": "number"
+   },
+   {
+    "name": "m",
+    "type": "number"
+   }
+  ]
  }
 }
