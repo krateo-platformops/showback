@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed (a crossed budget threshold shows on the portal's bell)
+
+- **What.** The Kubernetes Event of a crossed budget threshold has the type `Warning` (was `Normal`). The portal's bell marks and lists warnings first; a `Normal` event was only a row for somebody who opened the list. Who can read it doesn't change: whoever may list events in the release namespace. The budget Alert matches the Event by its reason and is not affected.
+- **Before you upgrade:** nothing. Events already written keep their type.
+
+### Documentation (what 0.18.0 rates again)
+
+- Since 0.18.0 the hourly derivation compares the ledger with the RATED hours. In the last 72 hours an hour that has usage and no rating, or a rating that states another quantity, other tags or another blueprint version than the ledger, is rated again, also with `rating.repairUnrated.enabled: false`. The amounts of such hours can rise or fall. Older hours are not touched.
+
 ### Added (the Costs pages say when part of the period was not measured)
 
 - **What.** The tenant Costs page and the admin Costs tab show one line under the period filters when the compute feed did not measure part of the period ("Compute usage wasn’t measured for 10 minutes of this period, so the costs shown are too low."; over two hours it says hours and minutes), a line when use is billed and some programs had no figure ("For 20 minutes of this period the use of some programs wasn’t measured; they are counted by what they reserve."), and a quieter line when the start of the period is before the first measurement. At most two lines: the quieter one is left out when the other two are both shown. Nothing is shown when there is nothing to say. It reads the coverage stage of `showback-tenant-costs` and `showback-costs-platform` (a stage of its own: a failed read never takes the cost page with it).

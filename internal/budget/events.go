@@ -77,7 +77,7 @@ func (e *EventNotifier) Notify(ctx context.Context, n Notice) error {
 		},
 		"reason":         EventReason,
 		"message":        fmt.Sprintf("Budget %s reached %d percent of its limit in %s.", n.Name, n.Threshold, n.Period),
-		"type":           "Normal",
+		"type":           "Warning", // the portal's bell counts and lists warnings first
 		"source":         map[string]any{"component": EventComponent},
 		"firstTimestamp": t.Format(time.RFC3339),
 		"lastTimestamp":  t.Format(time.RFC3339),
