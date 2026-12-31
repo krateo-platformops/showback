@@ -11,7 +11,8 @@ import (
 	"time"
 )
 
-var s0 = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+// s0 is 10:00 UTC two days ago: the samples table deletes what is older than its 30 days, so a fixed date fails once it is that old.
+var s0 = time.Now().UTC().Truncate(24 * time.Hour).AddDate(0, 0, -2).Add(10 * time.Hour)
 
 func sampleStore(t *testing.T, name string, days int) *Store {
 	t.Helper()
