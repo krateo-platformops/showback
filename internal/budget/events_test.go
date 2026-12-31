@@ -67,7 +67,7 @@ func TestEventCarriesWhatThePolicyMatches(t *testing.T) {
 	ev := listEvents(t, d)[0]
 	get := func(f ...string) string { s, _, _ := unstructured.NestedString(ev.Object, f...); return s }
 	for k, want := range map[string]string{
-		"reason": EventReason, "type": "Normal", "involvedObject.kind": "Budget", "involvedObject.name": "acme-monthly",
+		"reason": EventReason, "type": "Warning", "involvedObject.kind": "Budget", "involvedObject.name": "acme-monthly",
 		"involvedObject.uid": "uid-1", "involvedObject.apiVersion": "showback.krateo.io/v1alpha1", "source.component": "showback",
 	} {
 		if got := get(strings.Split(k, ".")...); got != want {
