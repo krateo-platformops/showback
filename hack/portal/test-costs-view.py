@@ -199,6 +199,14 @@ check("tag" not in q({"month": "2026-12", "tag": "novalue,:x,env:"}), "a choice 
 for extras in ({"tagKey": "a,b,c,d,e,f"}, {"tag": "a:1,b:1,c:1,d:1,e:1,f:1"}):
     check(set(q({"month": "2026-12", **extras})) == {"granularity", "from", "to"}, f"more than 5 tags: no tag parameter is sent ({list(extras)[0]})")
 check(len(q({"month": "2026-12", "tagKey": "a,b,c,d,e"})["tagKey"]) == 5, "5 tags are the most and are sent")
+# snowplow takes only the text written in a path as part of the address; anything computed (a join, a reduce, a format other than @uri) is escaped as
+# ONE value, so a joined "&tagKey=team" lands inside the value of the parameter before it. jq alone does not show that: the rule is checked on the text.
+looped = lambda p: bool(re.search(r"\bjoin\(|\breduce\b|\badd\b|\bmap\(|@(?!uri\b)[a-z]", p[p.index('"/v1/'):] if '"/v1/' in p else ""))
+addresses = [(d["metadata"]["name"], s["name"], s["path"]) for d in docs if d["kind"] == "RESTAction" for s in d["spec"]["api"]]
+check(len(addresses) > 8 and not [a[:2] for a in addresses if looped(a[2])], f"no address is put together in a loop: every parameter is written out ({len(addresses)} addresses, {[a[:2] for a in addresses if looped(a[2])]})")
+written = '(if ($tk | length) > 0 then "&tagKey=" + ($tk[0] | @uri) else "" end)'
+check(written in path_expr and looped(path_expr.replace(written, '([ $tk[] | "&tagKey=" + (. | @uri) ] | join(""))')), "PLANTED CONTROL: a tag parameter joined in a loop is found")
+check(len(q({"month": "2026-12", "tag": "a:1,b:1,c:1,d:1,e:1"})["tag"]) == 5, "5 choices of \"Only this tag\" are all sent")
 tp = urlsplit(L.run("jq", "-r", ra["spec"]["api"][1]["path"].strip()[2:-1], inp=json.dumps({"month": "2026-12", "org": "a&b", "tagKey": "env"})).stdout.strip())
 check(tp.path == "/v1/tags" and parse_qs(tp.query) == {"from": ["2026-12-01"], "to": ["2027-01-01"], "org": ["a&b"]}, "the tag choices are read from /v1/tags for the same window and selection (and no tag parameter)")
 check(all(s.get("exportJwt") is True for s in ra["spec"]["api"]) and [s["name"] for s in ra["spec"]["api"]] == ["costs", "tags", "coverage", "overview"], "the tag read is the admin's own JWT too")
