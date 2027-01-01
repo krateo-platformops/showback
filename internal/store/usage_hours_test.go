@@ -204,6 +204,7 @@ func TestMigrate_UsageUnits(t *testing.T) {
 		t.Fatal(err)
 	}
 	// what the earlier release had: no such column, its own views, and a day whose raw rows are gone
+	// (its tag set has one tag more, so a month by team adds a row without hours to one that has them)
 	for _, v := range append(slices.Clone(rollupViews), monthlyViews...) {
 		exec(t, st, "DROP VIEW "+st.db+"."+v)
 	}
@@ -213,7 +214,7 @@ func TestMigrate_UsageUnits(t *testing.T) {
 	exec(t, st, "CREATE VIEW "+st.db+".showback_monthly AS SELECT toStartOfMonth(day) AS month, org, tenant, blueprint, metric, currency, sum(quantity) AS quantity, sum(cost) AS cost FROM "+st.db+".showback_daily GROUP BY month, org, tenant, blueprint, metric, currency")
 	exec(t, st, "INSERT INTO "+st.db+".showback_daily (day, org, tenant, blueprint, metric, currency, quantity, cost) VALUES ('2026-12-01', 'o', 'acme', 'b', 'compute.cpu', '', 7, 14)")
 	exec(t, st, "INSERT INTO "+st.db+".showback_daily_by_tag (day, org, tenant, blueprint, metric, currency, tag_key, tag_value, quantity, cost) VALUES ('2026-12-01', 'o', 'acme', 'b', 'compute.cpu', '', 'team', 'red', 7, 14)")
-	exec(t, st, "INSERT INTO "+st.db+".showback_daily_by_tags (day, org, tenant, blueprint, metric, currency, tags, quantity, cost) VALUES ('2026-12-01', 'o', 'acme', 'b', 'compute.cpu', '', map('team', 'red'), 7, 14)")
+	exec(t, st, "INSERT INTO "+st.db+".showback_daily_by_tags (day, org, tenant, blueprint, metric, currency, tags, quantity, cost) VALUES ('2026-12-01', 'o', 'acme', 'b', 'compute.cpu', '', map('team', 'red', 'env', 'prod'), 7, 14)")
 
 	for i := 0; i < 2; i++ {
 		if err := st.Migrate(ctx); err != nil {
