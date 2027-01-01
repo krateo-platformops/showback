@@ -24,13 +24,8 @@ def c4: ((. // 0) * 10000 | round);
 def f4: (if . < 0 then "-" else "" end) + ((if . < 0 then -. else . end) as $n | (($n / 10000 | floor) | tostring) + "." + ((($n % 10000) | tostring) | ("0000" + .)[-4:]));
 {{- end }}
 
-{{- define "showback.costs.viewDefs" -}}
-{{ include "showback.costs.exportDefs" . }}
-def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
-def num(k; n): { valueKey: k, kind: "jsonSchemaType", type: "decimal", decimalValue: (n | f4) };
-def isd: test("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$");
-def nxt($m): ($m[0:4] | tonumber) as $y | ($m[5:7] | tonumber) as $n | (if $n == 12 then [$y + 1, 1] else [$y, $n + 1] end) | (.[0] | tostring) + "-" + (if .[1] < 10 then "0" else "" end) + (.[1] | tostring) + "-01";
-def star: tostring | if . == "*" then "" else . end;
+{{/* The value of a Select of several tags, as a list; and the Tag column. Shared by the admin Costs tab and the tenant Costs page. */}}
+{{- define "showback.costs.splitDef" -}}
 {{- /* splitl: the Select widget (mode multiple) writes ONE query parameter, comma-joined, a backslash before a comma or backslash inside a value: split at the commas that are not escaped, undo the escape, drop empty parts. */}}
 def splitl: ((. // "") | tostring) as $s | if $s == "" then [] else
   (reduce ($s | explode[]) as $c ({cur: [], out: [], esc: false};
@@ -38,13 +33,31 @@ def splitl: ((. // "") | tostring) as $s | if $s == "" then [] else
      elif $c == 92 then .esc = true
      elif $c == 44 then .out += [.cur] | .cur = []
      else .cur += [$c] end) | (.out + [.cur]) | map(implode) | map(select(. != ""))) end;
+{{- end }}
+
+{{- define "showback.costs.tagDefs" -}}
 {{- /* tl: the Tag column of a row: the value of the tag grouped by, or "Untagged" (no value for that tag, a translated, grey cell: tun marks it, so a real value that reads "Untagged" is a different row); with several tags "key=value, key=–" (– for no value). */}}
 def tl($n): if (.tags // null) != null then
     (.tags | to_entries | sort_by(.key) | map(if .value == "" then (if $n == 1 then "Untagged" else .key + "=–" end) else (if $n == 1 then .value else .key + "=" + .value end) end) | join(", "))
   elif (.tagKey // null) != null then (if (.untagged // false) then (if $n == 1 then "Untagged" else .tagKey + "=–" end) else (if $n == 1 then (.tagValue // "") else .tagKey + "=" + (.tagValue // "") end) end)
   else "" end;
 def tun($n): $n == 1 and (if (.tags // null) != null then ([.tags[]] | .[0] == "") elif (.tagKey // null) != null then (.untagged // false) else false end);
+{{- end }}
+
+{{- define "showback.costs.tagCellDef" -}}
 def tcell(r): if r.tagun then { valueKey: "tag", kind: "jsonSchemaType", type: "string", stringValue: "Untagged", stringValueKey: "app.showback.costs.untagged", color: "gray" } else cell("tag"; r.tag) end;
+{{- end }}
+
+{{- define "showback.costs.viewDefs" -}}
+{{ include "showback.costs.exportDefs" . }}
+def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: (v | tostring) };
+def num(k; n): { valueKey: k, kind: "jsonSchemaType", type: "decimal", decimalValue: (n | f4) };
+def isd: test("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$");
+def nxt($m): ($m[0:4] | tonumber) as $y | ($m[5:7] | tonumber) as $n | (if $n == 12 then [$y + 1, 1] else [$y, $n + 1] end) | (.[0] | tostring) + "-" + (if .[1] < 10 then "0" else "" end) + (.[1] | tostring) + "-01";
+def star: tostring | if . == "*" then "" else . end;
+{{- include "showback.costs.splitDef" . }}
+{{- include "showback.costs.tagDefs" . }}
+{{ include "showback.costs.tagCellDef" . }}
 {{- end }}
 
 {{/* The window and the selection: sets $m, $w (from, to exclusive, as dates), $g, $o, $t, $b. Followed by a pipe where it is used. */}}

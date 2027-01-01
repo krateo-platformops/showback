@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added (a tenant splits its own costs by tag)
+
+- **What.** The tenant Costs page has the two choices of the admin Costs tab, **Group by tag** and **Only this tag**, over the tenant's own tags of the month picked: the total per currency, one row per tag value with *Untagged* as a row of its own, and the rows behind them by service and metric. The values and *Untagged* add up to the total of the page. At most 5 tags at once and 2000 rows; past either the page says so and shows no cut list. A month without tags shows the page as it was. A failed read shows a notice in this section and leaves the rest of the page alone.
+- **How.** Two more stages in `showback-tenant-costs`: `tags` (`GET /v1/tags`, the choices) and `byTag` (`GET /v1/showback` with the chosen tags). The tenant comes from the namespace's label, as in every other stage, and the guard policy admits exactly these two paths, for this RESTAction only.
+- **What a tenant can read now:** its own tag keys and values. The reader is the one person the page's Role is bound to. Values are shown as they were written, so personal names don't belong in tags.
+- **Before you upgrade:** nothing to set. The Role `showback-costs-reader` names eleven more widgets, `get` only, in the tenant's own namespace (reviewed in `hack/grants/tenant-grants.expected.yaml`); no new RESTAction and no ClusterRole. The frontend and frontend-crds floor is unchanged: the texts are the ones of the admin tab. Going back to the previous chart removes the section; nothing is stored.
+
 ### Changed (a crossed budget threshold shows on the portal's bell)
 
 - **What.** The Kubernetes Event of a crossed budget threshold has the type `Warning` (was `Normal`). The portal's bell marks and lists warnings first; a `Normal` event was only a row for somebody who opened the list. Who can read it doesn't change: whoever may list events in the release namespace. The budget Alert matches the Event by its reason and is not affected.

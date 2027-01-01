@@ -915,6 +915,13 @@ frontend-crds floor of the chart (the widgets used are all declared there).
   comma-joined parameter; the RESTAction splits it at the commas that are not escaped and sends `tagKey` and `tag` as repeated, encoded parameters, so a value
   can never add another parameter. The choices come from `GET /v1/tags` over the same window and selection. The texts of the tab are in
   `hack/portal/costs-texts.json` (key, English, Italian) for the frontend's translation files.
+- **The tenant's own costs by tag** (tenant Costs page, widgets `costs-tags-*`, stages `tags` and `byTag` of `showback-tenant-costs`): the same two choices over the
+  tenant's own tags of the month, then the total per currency, one row per tag value (*Untagged* is a row of its own; several tags read `key=value, key=–`) and the rows by
+  service and metric. All three tables are summed from the same whole ten-thousandths, and the values with *Untagged* add up to the month's total. The section is there only
+  when the month has tags, or when they could not be read (then it holds a notice). The API's own words `*` and `untagged` are not taken as tag keys on this page.
+  Tag values are free text and are shown as they were written, to the one person the namespace belongs to (Role `showback-costs-reader`): **personal names don't belong in tags**.
+  Known limit: the *Month to date* tile adds up the amounts in USD only, as before; the tag tables show one total per currency, so they equal the tile when the prices are in USD.
+  `hack/kind/platform-e2e.sh` (step 11) checks it with two tenants that use the same key with different values.
 - **Export of that view** (CSV, JSON or PDF) is the **Export control of the Table widget** that the chart does not replace: the frontend sends snowplow's
   `POST /export` for the table's own read with the page's selection (`extras`), so the file holds exactly the rows of the selection, read with the
   signed-in person's rights (an export never returns more than the same `/call`), and snowplow writes the audit event and the formula guard (text cells that

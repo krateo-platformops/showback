@@ -54,6 +54,9 @@ showback-tenant-costs-page:
       - widgets.templates.krateo.io
       resourceNames:
       - costs-error-notice
+      - costs-tags-error
+      - costs-tags-limit
+      - costs-tags-narrow
       resources:
       - alerts
       verbs:
@@ -80,6 +83,8 @@ showback-tenant-costs-page:
       - widgets.templates.krateo.io
       resourceNames:
       - costs-filters
+      - costs-tags-filters
+      - costs-tags-section
       - costs-util-comps-section
       - costs-util-section
       - page-costs
@@ -116,6 +121,7 @@ showback-tenant-costs-page:
       - costs-heading-utilization
       - costs-heading-utilization-compositions
       - costs-own-dates-wait
+      - costs-tags-note
       resources:
       - paragraphs
       verbs:
@@ -157,6 +163,8 @@ showback-tenant-costs-page:
       resourceNames:
       - costs-month
       - costs-range
+      - costs-tags-key
+      - costs-tags-only
       resources:
       - selects
       verbs:
@@ -176,6 +184,9 @@ showback-tenant-costs-page:
       - costs-compositions
       - costs-items
       - costs-resources
+      - costs-tags-rows
+      - costs-tags-totals
+      - costs-tags-values
       - costs-utilization
       - costs-utilization-compositions
       resources:

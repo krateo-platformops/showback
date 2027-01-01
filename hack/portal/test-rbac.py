@@ -151,8 +151,8 @@ costs_root = next(r for r in roots if r["metadata"]["name"] == "page-costs")
 costs_role = copy.deepcopy(reader_roles(costs_root)[0])
 costs_role["rules"] = [r for r in costs_role["rules"] if "alerts" not in r["resources"]]
 costs_seen, _ = closure(costs_root)
-check([ref[2] for ref in costs_seen if costs_seen[ref] is not None and not allowed(costs_role["rules"], ref)] == ["costs-error-notice"],
-      "PLANTED CONTROL: the tenant Costs Role without its alerts rule is reported, and only costs-error-notice")
+check([ref[2] for ref in costs_seen if costs_seen[ref] is not None and not allowed(costs_role["rules"], ref)] and {ref[2] for ref in costs_seen if costs_seen[ref] is not None and not allowed(costs_role["rules"], ref)} == {"costs-error-notice", "costs-tags-error", "costs-tags-limit", "costs-tags-narrow"},
+      "PLANTED CONTROL: the tenant Costs Role without its alerts rule is reported, and only its four alerts")
 
 print(f"\n{len(fails)} failure(s)")
 sys.exit(1 if fails else 0)

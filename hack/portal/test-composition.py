@@ -71,7 +71,7 @@ check(not [d for d in gen_page_blocked if d["kind"] in ("Role", "RoleBinding")] 
 check(not [d for d in gen_ra if d["kind"] in ("Role", "RoleBinding")] and len(pol["spec"]["generate"]) == 1, "the RESTAction policy generates no Role and no RoleBinding, so it needs no access label")
 tw = [d for d in gen if d["apiVersion"].startswith(L.GROUP)]
 ras = {d["metadata"]["name"]: d for d in gen if d["kind"] == "RESTAction"}
-check(len(tw) == 35 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs", "showback-tenant-utilization"] and len(gen_ra) == 3, f"tenant page: 35 widgets (4 are the coverage lines), 3 RESTActions ({len(tw)}, {sorted(ras)})")
+check(len(tw) == 46 and sorted(ras) == ["showback-tenant-composition", "showback-tenant-costs", "showback-tenant-utilization"] and len(gen_ra) == 3, f"tenant page: 46 widgets (4 are the coverage lines, 11 the tag section), 3 RESTActions ({len(tw)}, {sorted(ras)})")
 check(all(d["apiVersion"].startswith(L.GROUP) or d["kind"] in ("Role", "RoleBinding") for d in gen_page) and all(d["kind"] == "RESTAction" for d in gen_ra), "one policy carries the RESTActions, the other the widgets and the tenant's Role and RoleBinding")
 for d in admin + tw:
     errs = L.validate(d, schemas)
@@ -257,6 +257,80 @@ check(lw["textKey"] == "app.showback.costs.not-measured-long" and lw["textParams
 covf = jqf(cf, {**STAGES, "coverageError": {"status": 500, "message": "internal detail"}, "coverage": {"missingSeconds": 0}})
 check(covf["coverageError"] == "failed" and "internal detail" not in json.dumps(covf) and covf["error"] is None and covf["lines"] and tp(covf) == ["header", "filters", "coverage-failed", "tiles", "heading", "compositions", "util"], "coverage: a failed read says so (never '0 minutes', never the error's text) and the cost page stays")
 check(jqf(cf, {**STAGES, "coverage": {"missingSeconds": 0, "inconsistent": True}})["coverageError"] == "failed", "coverage: inconsistent figures are a failed read")
+one_ = lambda row, v: {**row, "tagKey": "team", "tagValue": v, "untagged": v == ""}
+T0_ = STAGES["showback"]["items"][0]
+# the tag section: "Group by tag" and "Only this tag" over the tenant's own tags, in the tenant's own RESTAction
+from urllib.parse import parse_qsl, urlsplit
+tpath = lambda extras: L.jq(costs_api["byTag"], {"month": "2026-12", **extras})
+tq = lambda extras: parse_qsl(urlsplit(tpath(extras)).query, keep_blank_values=True)
+BASEQ = [("tenant", "acme"), ("granularity", "monthly"), ("from", "2026-12-01"), ("to", "2027-01-01")]
+check(L.jq(costs_api["tags"], {"month": "2026-12", "tenant": "globex", "tagKey": "x"}) == "/v1/tags?tenant=acme&from=2026-12-01&to=2027-01-01", "tags: the choices of the month, the tenant acme first and once, nothing of the extras")
+check(tq({}) == BASEQ and tq({"tagKey": "team"}) == BASEQ + [("tagKey", "team")] and tq({"tagKey": "team,env", "tag": "team:red"}) == BASEQ + [("tagKey", "env"), ("tagKey", "team"), ("tag", "team:red")], "tags: each chosen key and pair is one parameter after the pinned tenant")
+for bad_x in ({"tenant": "globex"}, {"tag": "team:red&tenant=globex"}, {"tagKey": "team&tenant=globex"}, {"tag": "team:a\\,b&tenant=globex#x"}, {"month": "2026-12&tenant=globex"}, {"tag": ["tenant:globex"], "tagKey": {"tenant": "globex"}}):
+    q_ = parse_qsl(urlsplit(L.jq(costs_api["byTag"], {"month": "2026-12", **bad_x})).query, keep_blank_values=True)
+    check([v for k, v in q_ if k == "tenant"] == ["acme"] and q_[0] == ("tenant", "acme") and not [k for k, _ in q_ if k not in ("tenant", "granularity", "from", "to", "tagKey", "tag")], f"tags: {bad_x} cannot name another tenant ({q_})")
+check(tq({"tagKey": "*"}) == BASEQ and tq({"tagKey": "untagged,team"}) == BASEQ + [("tagKey", "team")], "tags: the API's own words * and untagged are not taken as keys (their rows would not add up)")
+# a tag value is free text: one row each. The Select writes a backslash before a comma or a backslash; what the API receives is the one value, whole.
+sel_ = lambda v: v.replace("\\", "\\\\").replace(",", "\\,")
+for what, v in (("double quotes", 'a"b"'), ("single quotes", "a'b' OR '1'='1"), ("ampersand", "a&tenant=globex"), ("hash", "a#b"), ("percent", "a%26tenant%3Dglobex%"), ("line break", "a\nb"), ("leading line break", "\nb\r\nX: y"),
+                ("very long", "x" * 5000), ("comma", "a,b"), ("backslash", "a\\b\\"), ("colon", "a:b:c"), ("plus and space", "a+b c"), ("template text", "${ .tenant } $(id) {{ x }}"), ("markup", "<img src=x onerror=alert(1)>"), ("other script", "città-東京")):
+    check(tq({"tag": sel_("team:" + v)}) == BASEQ + [("tag", "team:" + v)], f"free text, {what}: one encoded parameter with exactly this value, the address is not extended")
+    shown_ = jqf(cf, {**STAGES, "tags": {"items": [{"key": "team", "values": [{"value": v}]}]}, "byTag": {"items": [one_(T0_, v)]}, "tagKey": "team"})
+    check(shown_["tagPairs"] == ["team:" + v] and [x["value"] for x in resolve(tw, "costs-tags-only", shown_)[0]["options"]] == ["team:" + v] and cells(resolve(tw, "costs-tags-values", shown_)[0]["dataSource"][0])["tag"] == {"valueKey": "tag", "kind": "jsonSchemaType", "type": "string", "stringValue": v}, f"free text, {what}: the page shows it as plain text, unchanged")
+check(tq({"tagKey": "team\nx,a b,a&b," + "k" * 64}) == BASEQ and tq({"tag": "a b:c,:x,team:"}) == BASEQ, "what cannot be a tag key, and a pair without a key or a value, is not sent")
+check(tq({"tagKey": "a,b,c,d,e,f"}) == BASEQ and len(tq({"tagKey": "a,b,c,d,e"})) == len(BASEQ) + 5, "tags: more than five are not sent")
+for sn in ("tags", "byTag"):
+    st = next(s_ for s_ in ras["showback-tenant-costs"]["spec"]["api"] if s_["name"] == sn)
+    check(st["verb"] == "GET" and st.get("continueOnError") is True and st["errorKey"] == sn + "Error" and "exportJwt" not in st and st["endpointRef"] == {"name": "showback-endpoint", "namespace": NS}, f"the {sn} stage is a tenant-pinned GET that cannot fail the page")
+tsec = lambda data: [i["resourceRefId"] for i in resolve(tw, "costs-tags-section", data)[0]["items"]]
+CAT = {"tags": {"items": [{"key": "team", "values": [{"value": "red", "cost": 12}, {"value": "a,b", "cost": 1}]}, {"key": "env", "values": [{"value": "prod", "cost": 5}]}]}}
+T0 = STAGES["showback"]["items"]
+one = lambda row, v: {**row, "tagKey": "team", "tagValue": v, "untagged": v == ""}
+BYTAG = {"byTag": {"items": [one(T0[0], "red"), one(T0[4], "red"), one(T0[1], "Untagged"), one(T0[2], ""), one(T0[3], ""), one(T0[5], "")]}}
+check(out["tagKeys"] == [] and "tags" not in tp(out) and "tags" not in tp(nodata), "no tags: no section, the page is as without it")
+t0 = jqf(cf, {**STAGES, **CAT})
+check(tp(t0) == ["header", "filters", "tiles", "heading", "compositions", "tags", "util"] and tsec(t0) == ["filters"] and t0["tagRows"] == [] and t0["lines"] == out["lines"] and t0["total"] == out["total"], "tags, none chosen: the two choices below the compositions, everything else unchanged")
+check("tags" not in tp({**t0, "composition": "c1"}), "the detail view has no tag section")
+check([o["value"] for o in resolve(tw, "costs-tags-key", t0)[0]["options"]] == ["env", "team"] and [o["value"] for o in resolve(tw, "costs-tags-only", t0)[0]["options"]] == ["env:prod", "team:a,b", "team:red"], "the choices are the tenant's own keys and key:value pairs")
+t1 = jqf(cf, {**STAGES, **CAT, **BYTAG, "tagKey": "team"})
+check(tsec(t1) == ["filters", "totals", "values", "rows", "note"], f"grouped: total, one row per value, the rows, the note ({tsec(t1)})")
+vals_ = [cells(x) for x in resolve(tw, "costs-tags-values", t1)[0]["dataSource"]]
+check([(v["tag"]["stringValue"], v["tag"].get("stringValueKey"), v["cost"]["decimalValue"]) for v in vals_] == [("Untagged", None, "5.0000"), ("red", None, "12.0000"), ("Untagged", "app.showback.costs.untagged", "6.5000")], f"one row per value, Untagged last and translated, a value that reads Untagged stays a row of its own ({vals_})")
+tot_ = [cells(x) for x in resolve(tw, "costs-tags-totals", t1)[0]["dataSource"]]
+check([(t["currency"]["stringValue"], t["cost"]["decimalValue"]) for t in tot_] == [("USD", "23.5000")] and float(tot_[0]["cost"]["decimalValue"]) == t1["total"], "the total of the grouping is the page's total")
+wd, _ = resolve(tw, "costs-tags-rows", t1)
+check([c["valueKey"] for c in wd["columns"]] == ["tag", "cost", "currency", "service", "metric", "quantity"] and all(sorted(cells(x)) == sorted(c["valueKey"] for c in wd["columns"]) for x in wd["dataSource"]) and round(sum(float(cells(x)["cost"]["decimalValue"]) for x in wd["dataSource"]), 4) == 23.5, "rows: a cell per column, the costs add up to the total")
+t2 = jqf(cf, {**STAGES, **CAT, "byTag": {"items": [T0[0]]}, "tag": "team:red"})
+wd, _ = resolve(tw, "costs-tags-rows", t2)
+check(tsec(t2) == ["filters", "totals", "rows"] and [c["valueKey"] for c in wd["columns"]] == ["cost", "currency", "service", "metric", "quantity"] and len(wd["dataSource"]) == 1, "only a filter: the total and the rows, no Tag column")
+t3 = jqf(cf, {**STAGES, **CAT, "byTag": {"items": [{**T0[0], "tags": {"team": "red", "env": ""}}]}, "tagKey": "team,env"})
+check(t3["tagRows"][0]["tag"] == "env=–, team=red", f"several tags: key=value, a dash for none ({t3['tagRows'][0]['tag']})")
+check(tsec(jqf(cf, {**STAGES, **CAT, "byTag": {"items": []}, "tag": "team:other"})) == ["filters", "totals", "rows"], "a value the tenant does not have: empty tables, no error")
+check(tsec(jqf(cf, {**STAGES, **CAT, "tagKey": "a,b,c,d,e,f"})) == ["filters", "limit"], "too many tags: the notice")
+check(tsec(jqf(cf, {**STAGES, **CAT, "tagKey": "team", "byTag": {"items": [one({**T0[0], "metric": f"m{i}"}, "red") for i in range(2001)]}})) == ["filters", "narrow"], "too many rows: the notice, never a cut list")
+e1 = jqf(cf, {**STAGES, "tagsError": {"message": "internal detail"}})
+e2 = jqf(cf, {**STAGES, **CAT, "tagKey": "team", "byTagError": {"message": "internal detail"}})
+check(tsec(e1) == ["errors"] and tsec(e2) == ["filters", "errors"] and all("internal detail" not in json.dumps(e) and e["error"] is None and e["lines"] == out["lines"] and tp(e)[-2:] == ["tags", "util"] for e in (e1, e2)), "a failed tag read: a notice in the section, never an empty table, the rest of the page stays")
+check(jqf(cf, {**STAGES, **CAT, "byTagError": "x"})["tagsError"] is None, "nothing chosen: a failed breakdown nobody asked for says nothing")
+for n in ("costs-tags-filters", "costs-tags-error", "costs-tags-limit", "costs-tags-narrow", "costs-tags-note"):
+    resolve(tw, n, t1)
+adm = lambda n: next(d for d in admin if d["metadata"]["name"] == n)["spec"]["widgetData"]
+ten = lambda n: next(d for d in tw if d["metadata"]["name"] == n)["spec"]["widgetData"]
+check(ten("costs-tags-key") == adm("sbc-tagkey") and ten("costs-tags-only") == adm("sbc-tagonly") and ten("costs-tags-note") == adm("sbc-tagnote") and ten("costs-tags-limit") == adm("sbc-taglimit"), "the choices, the note and the limit are the admin tab's, word for word and key for key")
+check("/v1/tags?tenant=__TENANT__&from=" in gv["costsPaths"] and all("/v1/tags" not in gv[v] and "&tag=" not in gv[v] for v in ("path", "compositionPaths", "utilizationPaths")), "guard: the tag paths are admitted for showback-tenant-costs only")
+# snowplow takes only the text written in a path as part of the address; anything computed (a join, a reduce, a format other than @uri) is escaped as one
+# value. jq alone does not show that, so the rule is checked on the text: after the address begins, nothing that puts text together in a loop.
+looped = lambda p: bool(re.search(r"\bjoin\(|\breduce\b|\badd\b|\bmap\(|@(?!uri\b)[a-z]", p[p.index('"/v1/'):] if '"/v1/' in p else ""))
+tenant_paths = [(r_, s_["name"], s_["path"]) for r_ in ras if r_.startswith("showback-tenant") for s_ in ras[r_]["spec"]["api"]]
+check(len(tenant_paths) > 8 and not [x for x in tenant_paths if looped(x[2])], f"every address of the tenant's RESTActions is written out, nothing of it is joined in a loop ({len(tenant_paths)} paths)")
+check(looped(costs_api["byTag"].replace('(if ($tk | length) > 0 then "&tagKey=" + ($tk[0] | @uri) else "" end)', '([ $tk[] | "&tagKey=" + (. | @uri) ] | join(""))')), "PLANTED FAULT caught: the tags joined in a loop")
+# no allow-list of any tenant RESTAction may hold a read of the tags, or of costs by tag, without the namespace's own tenant as its first parameter
+loose = lambda vs: sorted(n for n, e in vs.items() for m in re.finditer(r"/v1/(tags|showback)", e) if not re.match(r"\?tenant=(__TENANT__|' \+ variables\.tenant \+ ')(&|\"| )", e[m.end():]))
+check(sum(e.count("/v1/tags") for e in gv.values()) == 1 and loose(gv) == [], f"guard: every read of tags and costs in every allow-list names the namespace's tenant first ({loose(gv)})")
+for what, new in (("no tenant", "/v1/tags?from="), ("another tenant", "/v1/tags?tenant=globex&from="), ("the tenant second", "/v1/tags?from=2026&tenant=__TENANT__&x=")):
+    bad_gv = {**gv, "costsPaths": gv["costsPaths"].replace("/v1/tags?tenant=__TENANT__&from=", new)}
+    check(bad_gv != gv and loose(bad_gv) == ["costsPaths"], f"PLANTED FAULT caught: an allow-list with /v1/tags and {what}")
+check(loose({**gv, "compositionPaths": gv["compositionPaths"] + "'/v1/tags'"}) == ["compositionPaths"], "PLANTED FAULT caught: /v1/tags with no query in another allow-list")
 wd, refs = resolve(tw, "page-costs", {**out, "composition": "c1"})
 check([i["resourceRefId"] for i in wd["items"]] == ["detail-header", "filters", "back", "items-heading", "items", "resources-heading", "resources", "util-comps"], "detail view: header, back, items, resources, the composition's utilization")
 check(all(x["name"] in {d["metadata"]["name"] for d in tw} for x in refs), "every ref the root resolves is a rendered widget")
@@ -329,7 +403,7 @@ wd, _ = resolve(tw, "costs-month", out)
 check(len(wd["options"]) == 12 and wd["options"][0]["value"] == THIS and wd["defaultValue"] == THIS, "month Select: the last twelve months, this one first")
 
 cmp_f = ras["showback-tenant-composition"]["spec"]["filter"]
-DETAIL = {"month": THIS, "composition": "c1", "compositions": {"items": LEDGER},
+DETAIL = {"month": "2026-12", "composition": "c1", "compositions": {"items": LEDGER},
           "items": {"items": [
               {"blueprint": "web-app", "metric": "storage.gib", "class": "ssd", "unit": "gib", "currency": "USD", "status": "priced", "quantity": 40, "unitPrice": 0.5, "cost": 20},
               {"blueprint": "web-app", "metric": "bucket.count", "class": "std", "unit": "bucket", "currency": "", "status": "unpriced", "quantity": 1, "unitPrice": None, "cost": None},

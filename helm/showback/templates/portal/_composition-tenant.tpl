@@ -21,10 +21,19 @@ Output of the list view: month, composition (the page's selected one, "" = the l
 creditPlan, creditReason, allowanceUsd and creditUsed of the credit window, null unless the tenant is metered), total (USD), aiUsed (USD of the gateway
 LLM cost metric of the month), status (fresh|stale|unknown) with the class of the first stale feed, and lines: one per composition (current and, when it
 cost something, ended), then the tenant-wide Charges, the AI usage and what is attributed to no composition, so the lines add up to the total.
+For the tag section: tagKeys and tagPairs (the choices of the month), tagsError, and, while tags are selected, tagRows (per tag, service, metric and
+currency), tagValues (per tag and currency) and tagTotals (per currency), all summed from the same whole ten-thousandths, so they add up to each other.
 */}}
 {{- define "showback.costs.filterCosts" -}}
 {{ include "showback.costs.filterDefs" . }}
-pick(.month // "") as $m | ((.composition // "") | tostring) as $c
+{{ include "showback.costs.exportDefs" . }}
+{{ include "showback.costs.tagDefs" . }}
+{{ include "showback.costs.tenantTagPrelude" . }} pick(.month // "") as $m | ((.composition // "") | tostring) as $c
+| (($tk | length) + ($tf | length) > 0) as $tsel
+| ([ (if $tsel then (.byTag.items // [])[] else empty end) | { service: (.blueprint // ""), metric: (.metric // ""), currency: (.currency // ""), tag: tl($tk | length), tagun: tun($tk | length), q: ((.quantity // 0) | c4), c: ((.cost // 0) | c4) } ]
+   | group_by([.tagun, .tag, .service, .metric, .currency]) | map(.[0] + { q: (map(.q) | add), c: (map(.c) | add) }) | sort_by([.tagun, .tag, (0 - .c), .service, .metric])) as $trows
+| (($trows | length) > 2000) as $tmany
+| (if $tmany then [] else $trows end) as $tshown
 | [ (.showback.items // [])[] ] as $rows | [ (.byComposition.items // [])[] ] as $tagged | [ (.compositions.items // [])[] ] as $ledger
 | ($ledger | map({ key: .resource_id, value: . }) | from_entries) as $byid
 | {{ .root.Values.portal.composition.platformBlueprints | default list | toJson }} as $platform
@@ -53,6 +62,13 @@ pick(.month // "") as $m | ((.composition // "") | tostring) as $c
       + (if ($wide | fabs) > 0.00005 then [{ composition: "", name: "Charges", blueprint: "", kind: "charges", state: "", cost: ($wide | r4) }] else [] end)
       + (if ($aiCost | fabs) > 0.00005 then [{ composition: "", name: "AI usage", blueprint: "", kind: "ai", state: "", cost: ($aiCost | r4) }] else [] end)
       + (if ($rest | fabs) > 0.00005 then [{ composition: "", name: "Not attributed to a composition", blueprint: "", kind: "other", state: "", cost: ($rest | r4) }] else [] end)),
+    tagKeys: ([ (.tags.items // [])[] | (.key // "") | select(tagkey) ] | unique),
+    tagPairs: ([ (.tags.items // [])[] | (.key // "") as $k | select($k != "") | (.values // [])[] | $k + ":" + ((.value // "") | tostring) | select(tagpair) ] | unique),
+    tagsError: (if (.tagsError // null) != null then "choices" elif $tsel and (.byTagError // null) != null then "rows" else null end),
+    tagSelected: $tsel, tagGrouped: (($tk | length) > 0), tagLimit: $bad, tagTooMany: $tmany,
+    tagRows: $tshown,
+    tagValues: (if ($tk | length) > 0 then ($tshown | group_by([.tagun, .tag, .currency]) | map({ tag: .[0].tag, tagun: .[0].tagun, currency: .[0].currency, c: (map(.c) | add) })) else [] end),
+    tagTotals: ($tshown | group_by(.currency) | map({ currency: .[0].currency, c: (map(.c) | add) })),
     error: (.showbackError // .byCompositionError // .compositionsError // .feedsError),
     {{ include "showback.costs.coverageFields" . }} }
 {{- end }}
@@ -100,7 +116,7 @@ metadata:
     {{- include "showback.labels" $root | nindent 4 }}
 spec:
   api:
-    {{- range $n := list "rows" "byComposition" "compositions" "feeds" "credit" "coverage" }}
+    {{- range $n := list "rows" "byComposition" "compositions" "feeds" "credit" "coverage" "tags" "byTag" }}
     - name: {{ ternary "showback" $n (eq $n "rows") }}
       verb: GET
       continueOnError: true
@@ -181,7 +197,7 @@ rules:
     verbs: ["list"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["flexes"]
-    resourceNames: ["page-costs", "costs-filters", "costs-util-section", "costs-util-comps-section"]
+    resourceNames: ["page-costs", "costs-filters", "costs-util-section", "costs-util-comps-section", "costs-tags-section", "costs-tags-filters"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["pageheaders"]
@@ -189,11 +205,11 @@ rules:
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["alerts"]
-    resourceNames: ["costs-error-notice"]
+    resourceNames: ["costs-error-notice", "costs-tags-error", "costs-tags-limit", "costs-tags-narrow"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["selects"]
-    resourceNames: ["costs-month", "costs-range"]
+    resourceNames: ["costs-month", "costs-range", "costs-tags-key", "costs-tags-only"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["rangepickers"]
@@ -201,7 +217,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["paragraphs"]
-    resourceNames: ["costs-heading-compositions", "costs-heading-items", "costs-heading-resources", "costs-heading-utilization", "costs-heading-utilization-compositions", "costs-own-dates-wait", "costs-coverage", "costs-coverage-unknown", "costs-coverage-failed", "costs-coverage-use"]
+    resourceNames: ["costs-heading-compositions", "costs-heading-items", "costs-heading-resources", "costs-heading-utilization", "costs-heading-utilization-compositions", "costs-own-dates-wait", "costs-coverage", "costs-coverage-unknown", "costs-coverage-failed", "costs-coverage-use", "costs-tags-note"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["rows"]
@@ -229,7 +245,7 @@ rules:
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["tables"]
-    resourceNames: ["costs-compositions", "costs-items", "costs-resources", "costs-utilization", "costs-utilization-compositions"]
+    resourceNames: ["costs-compositions", "costs-items", "costs-resources", "costs-utilization", "costs-utilization-compositions", "costs-tags-totals", "costs-tags-values", "costs-tags-rows"]
     verbs: ["get"]
   - apiGroups: ["widgets.templates.krateo.io"]
     resources: ["results"]
