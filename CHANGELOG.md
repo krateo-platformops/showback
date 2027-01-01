@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed (a tag choice on the costs page could fail)
+
+- **What.** On the admin Costs tab, *Group by tag* and *Only this tag* could end in the notice that the costs can't be read or, with another filter set, in an empty table. The address of the read now writes each tag parameter out, as snowplow expects it. Without a choice nothing changes.
+- **Before you upgrade:** nothing. No value, right or text key changes.
+
 ### Changed (a crossed budget threshold shows on the portal's bell)
 
 - **What.** The Kubernetes Event of a crossed budget threshold has the type `Warning` (was `Normal`). The portal's bell marks and lists warnings first; a `Normal` event was only a row for somebody who opened the list. Who can read it doesn't change: whoever may list events in the release namespace. The budget Alert matches the Event by its reason and is not affected.
