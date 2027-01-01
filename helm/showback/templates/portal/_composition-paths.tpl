@@ -31,15 +31,6 @@ words "*" and "untagged" as something else, and their rows would not add up to t
 {{ include "showback.costs.splitDef" . }} def tagkey: . != "" and . != "untagged" and length <= 63 and (test("[^A-Za-z0-9._/-]") | not); def tagpair: split(":") | length > 1 and (.[0] | tagkey) and (.[1:] | join(":")) != ""; ((.tagKey // "") | splitl | map(select(tagkey)) | unique) as $tk0 | ((.tag // "") | splitl | map(select(tagpair)) | unique) as $tf0 | ((($tk0 | length) > {{ include "showback.costs.maxTags" . }}) or (($tf0 | length) > {{ include "showback.costs.maxTags" . }})) as $bad | (if $bad then [] else $tk0 end) as $tk | (if $bad then [] else $tf0 end) as $tf |
 {{- end }}
 
-{{/*
-The query parameters of $tk and $tf, one term each. Written out and not joined in a loop: snowplow takes only the text written in a path (also in the
-branch of an if) as part of the address, and escapes anything computed, such as a join, as ONE value. A joined "&tagKey=team" would end up inside the
-value of the parameter before it.
-*/}}
-{{- define "showback.costs.tagQuery" -}}
-{{- range $p := list (list "tagKey" "$tk") (list "tag" "$tf") }}{{ range $i := until (include "showback.costs.maxTags" $ | int) }}{{ if or $i (eq (index $p 0) "tag") }} + {{ end }}(if ({{ index $p 1 }} | length) > {{ $i }} then "&{{ index $p 0 }}=" + ({{ index $p 1 }}[{{ $i }}] | @uri) else "" end){{ end }}{{ end -}}
-{{- end }}
-
 {{/* Call: include "showback.costs.path" "rows|byComposition|compositions|feeds|credit|coverage|tags|byTag|items|resources|utilization|utilizationByComposition" */}}
 {{- define "showback.costs.path" -}}
 {{- if eq . "rows" -}}

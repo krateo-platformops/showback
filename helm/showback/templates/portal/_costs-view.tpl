@@ -18,6 +18,15 @@ a cut would give a smaller sum than the page's, so the page says "narrow the sel
 
 {{- define "showback.costs.maxTags" -}}5{{- end }}
 
+{{/*
+The query parameters of $tk and $tf, one term each. Written out and not joined in a loop: snowplow takes only the text written in a path (also in the
+branch of an if) as part of the address, and escapes anything computed, such as a join, as ONE value. A joined "&tagKey=team" would end up inside the
+value of the parameter before it.
+*/}}
+{{- define "showback.costs.tagQuery" -}}
+{{- range $p := list (list "tagKey" "$tk") (list "tag" "$tf") }}{{ range $i := until (include "showback.costs.maxTags" $ | int) }}{{ if or $i (eq (index $p 0) "tag") }} + {{ end }}(if ({{ index $p 1 }} | length) > {{ $i }} then "&{{ index $p 0 }}=" + ({{ index $p 1 }}[{{ $i }}] | @uri) else "" end){{ end }}{{ end -}}
+{{- end }}
+
 {{/* Whole ten-thousandths (integers, so sums are exact) and a number written with four decimals and a point. */}}
 {{- define "showback.costs.exportDefs" -}}
 def c4: ((. // 0) * 10000 | round);
