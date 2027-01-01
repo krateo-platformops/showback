@@ -276,6 +276,24 @@ daily. `month=*` (a cleared Select) means no month filter: no from/to, monthly. 
 {{- end }}
 
 {{/*
+The usage of a page row, from the usage, usageUnit and usageState of the API rows it is made of.
+  usum:            an array of API rows -> {u, uu, us}: the sum and its unit, or no sum and why (us: ok | unit-not-set | mixed-units |
+                   not-available). One row without a figure leaves the page row without: a partial sum would look like the whole.
+  uwhy(k; $month): the cell k when there is no sum ($month: the row is a month, not a day);
+  uname(k):        the cell k with the unit; a unit with a text key carries it.
+  uprice:          an amount per unit, up to six decimals, never rounded to 0.
+No single quote may appear (the tenant filters are single-quoted CEL strings).
+*/}}
+{{- define "showback.usageSum" -}}
+def usum: if length == 1 then .[0] | {u: (.usage // 0), uu: (.usageUnit // ""), us: (.usageState // "unit-not-set")} else (map(.usageState // "unit-not-set") | unique) as $s | (map(.usageUnit // "") | unique) as $u | if any($s[]; . == "not-available") then {u: null, uu: "", us: "not-available"} elif any($s[]; . == "unit-not-set") then {u: null, uu: "", us: "unit-not-set"} elif $s == ["ok"] and ($u | length) == 1 then {u: (map(.usage // 0) | add), uu: $u[0], us: "ok"} else {u: null, uu: "", us: "mixed-units"} end end;
+{{- end }}
+{{- define "showback.usageCells" -}}
+def uwhy(k; $month): { valueKey: k, kind: "jsonSchemaType", type: "string", color: "gray" } + (if .us == "not-available" and $month then { stringValue: "not complete for this month", stringValueKey: "app.showback.usage.not-available-month" } elif .us == "not-available" then { stringValue: "not available for this day", stringValueKey: "app.showback.usage.not-available-day" } elif .us == "mixed-units" then { stringValue: "different units", stringValueKey: "app.showback.usage.different-units" } else { stringValue: "unit not set", stringValueKey: "app.showback.usage.unit-not-set" } end);
+def uprice: (. * 1000000 | round) as $n | if $n == 0 and . > 0 then "< 0.000001" else ((if $n < 0 then -$n else $n end) as $a | (if $n < 0 then "-" else "" end) + (($a / 1000000 | floor) | tostring) + "." + (($a % 1000000 | tostring) | ("000000" + .)[-6:]) | sub("0+$"; "") | sub("[.]$"; "")) end;
+({ "core-hours": "app.showback.usage.unit-core-hours", "GiB-hours": "app.showback.usage.unit-gib-hours", "MiB-hours": "app.showback.usage.unit-mib-hours", "instance-hours": "app.showback.usage.unit-instance-hours", "floating-IP-hours": "app.showback.usage.unit-floating-ip-hours", "composition-hours": "app.showback.usage.unit-composition-hours", "compositions": "app.showback.usage.unit-compositions" }) as $unitKeys | def uname(k): (.uu // "") as $u | $unitKeys[$u] as $key | if $key then { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: $u, stringValueKey: $key } else { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: $u } end;
+{{- end }}
+
+{{/*
 jq definitions shared by the platform RESTAction and the generated tenant one, so both pages shape rows the same way:
   dlabel($m): the chart's day label ("1 Dec"), or "Dec 2026" when the rows are monthly (month=*);
   days:  the daily rows of the month, each with its `day` label, oldest first (the chart);
@@ -288,8 +306,9 @@ def mshort: ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","
 def mlab($p): mshort[($p[5:7] | tonumber) - 1];
 def dlabel($m; $p): if $m == "*" then mlab($p) + " " + $p[0:4] else (($p[8:10] | tonumber) | tostring) + " " + mlab($p) end;
 def r6: ((. * 1000000 | round) / 1000000);
+{{ include "showback.usageSum" . }}
 def days($m): [ (.showback.items // [])[] | . + { day: dlabel($m; .period) } ] | sort_by(.period);
-def agg: [ (.showback.items // [])[] ] | group_by([.period[0:7], .tenant, .blueprint, .metric, .currency]) | map({ period: (.[0].period[0:7] + "-01T00:00:00Z"), org: .[0].org, tenant: .[0].tenant, blueprint: .[0].blueprint, metric: .[0].metric, currency: .[0].currency, quantity: (map(.quantity) | add | r6), cost: (map(.cost) | add | r6) }) | sort_by([ (if (.blueprint == "_gateway" and .metric == "llm_cost_usd") then 0 else 1 end), .tenant, .blueprint, .metric, .period ]);
+def agg: [ (.showback.items // [])[] ] | group_by([.period[0:7], .tenant, .blueprint, .metric, .currency]) | map(usum as $us | { period: (.[0].period[0:7] + "-01T00:00:00Z"), org: .[0].org, tenant: .[0].tenant, blueprint: .[0].blueprint, metric: .[0].metric, currency: .[0].currency, quantity: (map(.quantity) | add | r6), cost: (map(.cost) | add | r6), u: (if $us.us == "ok" then ($us.u | r6) else null end), uu: $us.uu, us: $us.us }) | sort_by([ (if (.blueprint == "_gateway" and .metric == "llm_cost_usd") then 0 else 1 end), .tenant, .blueprint, .metric, .period ]);
 {{- end }}
 
 {{/*

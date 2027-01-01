@@ -2422,6 +2422,26 @@
        "type": "string"
       }
      },
+     "usage": {
+      "type": [
+       "number",
+       "null"
+      ],
+      "description": "What was used, as a person reads it: the hours of a level (cores held for a time are core-hours), the number of a counted thing. Null unless usageState is ok."
+     },
+     "usageUnit": {
+      "type": "string",
+      "description": "The unit of usage, for example core-hours."
+     },
+     "usageState": {
+      "type": "string",
+      "enum": [
+       "ok",
+       "unit-not-set",
+       "mixed-units",
+       "not-available"
+      ]
+     },
      "quantity": {
       "type": "number"
      },

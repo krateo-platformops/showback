@@ -75,7 +75,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 | `POST` | `/v1/pricelists` | Upsert price periods; closes overlapping open periods. The next usage row is rated with them. |
 | `GET` | `/v1/pricelists` | List price periods. Needs a reader token (see [Read authorization](#read-authorization-breaking-since-the-composition-level-pages)). |
 | `GET` | `/v1/tags` | The tag keys and values found in a range (`from`, `to`, `tenant`, `blueprint`, `metric`), with the spend each carries. Read like `/v1/showback`. |
-| `GET` | `/v1/showback` | Query rollups; name one `tenant` or send a reader token. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). With one `tagKey` the rows are that key's values plus its remainder (`untagged: true`, empty `tagValue`): together the total. Several tags: `tag=key:value` (repeated, ANDed) and `tagKey` (repeated, group by) read a rollup where each record is in one row (`tags`, `untaggedKeys`), so any sum is exact. |
+| `GET` | `/v1/showback` | Query rollups; name one `tenant` or send a reader token. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). With one `tagKey` the rows are that key's values plus its remainder (`untagged: true`, empty `tagValue`): together the total. Several tags: `tag=key:value` (repeated, ANDed) and `tagKey` (repeated, group by) read a rollup where each record is in one row (`tags`, `untaggedKeys`), so any sum is exact. Each row also says what was used as a person reads it: `usage` and `usageUnit` (see [Usage as people read it](#usage-as-people-read-it)). |
 | `POST` | `/v1/admin/rerate` | Recompute a window (`from`, `to` required). |
 | `POST` | `/v1/admin/remeter` | Re-derive the ledger windows of a range (`from`, `to` required), then re-rate it. Admin writers only. See [Derivation](#derivation-and-the-checker). |
 | `POST` | `/v1/resources` | Post resource-ledger revisions (`{"revisions": [...]}`), source `ledger-reader`. See [Composition-level showback](#composition-level-showback). |
@@ -291,6 +291,28 @@ Posting a period whose `validFrom` falls inside an open period of the same
 `(blueprint, metric, class)` closes that one at the new `validFrom`. Posting an existing
 `(blueprint, metric, class, validFrom)` again replaces it, including its `validTo`: to make
 re-posting a whole price history idempotent, give every period but the last its `validTo`.
+
+### Usage as people read it
+
+`quantity` is what rating multiplies by the price. The pages, their export and the API fields `usage`, `usageUnit` and `usageState` say what was used:
+
+- **A level** (cores, GiB, a running server) is shown as hours: every record counts as its quantity times the length of its window, so 2 cores held
+  for 3 hours are 6 core-hours, whatever the sampling interval. A piece of a window counts with the whole window's length, because its quantity is
+  already its share of it.
+- **A counted thing** (requests, an amount of money) is the sum itself, with its unit.
+- Which of the two a metric is comes from `usageMetrics` in the values. It has every metric cmp-usage-collector sends; add the metrics of your own
+  sources. A metric a MeterDefinition measures is a level and needs no entry.
+
+`usageState` is `ok`, or says why there is no `usage`, and the page writes it in the quantity's place. The cost is shown in every case.
+
+| `usageState` | On the page | When |
+|---|---|---|
+| `unit-not-set` | unit not set | the metric is not in `usageMetrics` and not in the resource ledger, or its records carry no unit |
+| `mixed-units` | different units | the records carry several units, which are never added |
+| `not-available` | not available for this day (a month: not complete for this month) | the hours were not kept for a day whose raw records have expired (`retention.rawMonths`); a month with such a day shows no partial sum |
+
+The page of one composition shows the **average price**: the cost divided by the usage of the period, for example `0.05 USD per core-hour`. It is an
+average because a price can change within the period. `GET /v1/composition-items` has it as `usagePrice`; `unitPrice` stays the cost per stored quantity.
 
 ### Class-aware pricing
 
@@ -598,7 +620,7 @@ Raw rows are kept for a configurable time, the daily rollups forever.
 | `usage_records` | raw | `retention.rawMonths` (default 13) |
 | `showback_records` | raw (rated copy of usage) | `retention.rawMonths` |
 | `usage_observed` | raw (what a feed saw per window) | `retention.rawMonths` |
-| `showback_daily`, `showback_daily_by_tag` | rollup | forever (no TTL) |
+| `showback_daily`, `showback_daily_by_tag`, `showback_daily_by_tags` | rollup | forever (no TTL) |
 | `showback_monthly`, `showback_monthly_by_tag`, `showback_unrated` | views | derived, no storage of their own |
 | `price_list` and the `price_periods` view | configuration | forever |
 

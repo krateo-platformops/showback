@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/krateo-platformops/showback/internal/units"
 )
 
 // UsageRecord is the normalized, contract-emitted usage shape ingested by the
@@ -226,4 +228,10 @@ type ShowbackRow struct {
 	UntaggedKeys []string          `json:"untaggedKeys,omitempty"`
 	Quantity     float64           `json:"quantity"`
 	Cost         float64           `json:"cost"`
+	// Usage is what a person reads (internal/units): the hours of a level, the number of a counted thing.
+	units.Figure
+	// Units and LevelHours are what Usage is made from: the units of the summed records and the sum of quantity x window length in hours
+	// (nil: a day in the range was rolled up without it).
+	Units      []string `json:"-"`
+	LevelHours *float64 `json:"-"`
 }

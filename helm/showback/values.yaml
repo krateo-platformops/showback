@@ -133,6 +133,28 @@ samples:
   # Days the raw one-minute samples are kept (at least 1). The hourly rollup carries no limit.
   retentionDays: 30
 
+# What the quantity of a metric means, so that the pages show a figure a person understands. `level`: a record states how much was held during
+# its window (cores, GiB), and the pages show it times the hours: core-hours. `count`: the sum itself was used (requests, an amount). `countOf`
+# names the things when a source's unit only says "count". The list has every metric cmp-usage-collector sends; add the metrics of your own
+# sources. A metric a MeterDefinition measures is a level and needs no entry. Any other metric reads "unit not set" on the pages, its cost
+# is shown all the same. Nothing here changes a price, a cost or what is stored.
+usageMetrics:
+  compute.cpu: {kind: level}
+  compute.memory: {kind: level}
+  storage.pvc: {kind: level}
+  instances.count: {kind: level, countOf: instance}
+  vcpu.used: {kind: level}
+  ram.used: {kind: level}
+  storage.used: {kind: level}
+  floating_ips.count: {kind: level, countOf: floating-IP}
+  vcpu.capacity: {kind: level}
+  ram.capacity: {kind: level}
+  storage.capacity: {kind: level}
+  composition.active: {kind: level}
+  composition.created: {kind: count}
+  charge: {kind: count}
+  llm_cost_usd: {kind: count}
+
 # Rating. Pricing is by (blueprint, metric), not by tenant.
 rating:
   # Tenants whose usage is never priced, whatever its source: rated as showback only (cost 0, quantity kept and listed per

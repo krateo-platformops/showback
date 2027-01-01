@@ -4,10 +4,17 @@
 
 ### Added (a tenant splits its own costs by tag)
 
-- **What.** The tenant Costs page has the two choices of the admin Costs tab, **Group by tag** and **Only this tag**, over the tenant's own tags of the month picked: the total per currency, one row per tag value with *Untagged* as a row of its own, and the rows behind them by service and metric. The values and *Untagged* add up to the total of the page. At most 5 tags at once and 2000 rows; past either the page says so and shows no cut list. A month without tags shows the page as it was. A failed read shows a notice in this section and leaves the rest of the page alone.
+- **What.** The tenant Costs page has the two choices of the admin Costs tab, **Group by tag** and **Only this tag**, over the tenant's own tags of the month picked: the total per currency, one row per tag value with *Untagged* as a row of its own, and the rows behind them by service and metric. The values and *Untagged* add up to the total of the page. At most 5 tags at once and 2000 rows; past either the page says so and shows no cut list. The quantity of each row has its unit. A month without tags shows the page as it was. A failed read shows a notice in this section and leaves the rest of the page alone.
 - **How.** Two more stages in `showback-tenant-costs`: `tags` (`GET /v1/tags`, the choices) and `byTag` (`GET /v1/showback` with the chosen tags). The tenant comes from the namespace's label, as in every other stage, and the guard policy admits exactly these two paths, for this RESTAction only.
 - **What a tenant can read now:** its own tag keys and values. The reader is the one person the page's Role is bound to. Values are shown as they were written, so personal names don't belong in tags.
-- **Before you upgrade:** nothing to set. The Role `showback-costs-reader` names eleven more widgets, `get` only, in the tenant's own namespace (reviewed in `hack/grants/tenant-grants.expected.yaml`); no new RESTAction and no ClusterRole. The frontend and frontend-crds floor is unchanged: the texts are the ones of the admin tab. Going back to the previous chart removes the section; nothing is stored.
+- **Before you upgrade:** nothing to set. The Role `showback-costs-reader` names eleven more widgets, `get` only, in the tenant's own namespace (reviewed in `hack/grants/tenant-grants.expected.yaml`); no new RESTAction and no ClusterRole. The frontend and frontend-crds floor is unchanged: the texts are the ones of the admin tab, and the average price has one sentence per unit (seven new keys `app.showback.usage.price-per-*`); an earlier frontend shows the English text. Going back to the previous chart removes the section; nothing is stored.
+
+### Added (the Costs pages show usage in core-hours and GiB-hours, with the unit)
+
+- **What.** The Costs pages, the usage table and their export have a *Unit* column, and the quantity is what a person used: the hours of a level (core-hours, GiB-hours, instance-hours), the number of a counted thing, an amount in its currency. The page of one composition shows the average price per unit (`0.05 USD per core-hour`). Where a quantity cannot be given the page says why in its place; the cost is always shown.
+- **Costs, prices, what is rated and what was stored don't change.** `GET /v1/showback` and `GET /v1/composition-items` keep every field and gain `usage`, `usageUnit`, `usageState` (and `usagePrice` on composition items).
+- **New value `usageMetrics`**: which metrics are levels and which are counts. The default has every metric cmp-usage-collector sends; add those of your own sources. A metric of a MeterDefinition needs no entry.
+- **Before you upgrade:** nothing. The three daily tables get two columns at the first start and every day within `retention.rawMonths` is filled by the refresh that follows; older days read "not available". 14 new text keys are in `hack/portal/usage-texts.json`; a frontend that does not have them yet shows the English text. No right changes.
 
 ### Fixed (a tag choice on the costs page could fail)
 
@@ -56,7 +63,6 @@
 - **Metrics.** `metrics.enabled: true` serves `GET /metrics` (numbers only) on a port of its own (9090), never on the API port; off by default. With `networkPolicy.ingress.enabled` only `metrics.peers` may connect.
 - **Alert.** With the platform Alerts on (`compositionShowback.enabled` and `compositionShowback.alert.enabled`), an alert-provider Alert fires on `showback.rating.missing` and `showback.rating.repair_failed`.
 - **Before you upgrade:** nothing changes unless `rating.repairUnrated.enabled` is set (default false). Before setting it, note that totals of past periods can rise; keep it off while a backup is being restored.
-
 
 ### Fixed (way-back instructions: delete only the 0.13.3 pod)
 

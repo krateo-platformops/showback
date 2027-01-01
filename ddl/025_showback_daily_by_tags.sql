@@ -7,6 +7,8 @@
 -- The platform's own keys (composition_id, blueprint_version, class, basis, registry, storage_class, sandbox_run_id, charge, charge_type, krateo.io/request-defaults)
 -- are not tags of the owner and are left out of the map (the list is in ddl/026 and in store.ReservedTagNames; a test keeps them equal).
 -- Plain MergeTree, content replaced atomically by the refreshable view (ddl/026), as ddl/008.
+-- units: the units of the usage summed in the row (one, unless a metric was sent in several). level_hours: the sum of quantity x window length in
+-- hours, NULL for a day that was rolled up before this column existed and whose raw rows are gone.
 CREATE TABLE IF NOT EXISTS {{database}}.showback_daily_by_tags
 (
     day       Date,
@@ -17,7 +19,9 @@ CREATE TABLE IF NOT EXISTS {{database}}.showback_daily_by_tags
     currency  LowCardinality(String),
     tags      Map(String, String),
     quantity  Float64,
-    cost      Float64
+    cost      Float64,
+    units       Array(String),
+    level_hours Nullable(Float64)
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMM(day)

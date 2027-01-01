@@ -224,6 +224,20 @@
       }
     },
     "metrics": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}, "port": {"type": "integer", "minimum": 1024, "maximum": 65535, "not": {"const": 8080}}, "peers": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["namespace", "podLabels"], "properties": {"namespace": {"type": "string", "minLength": 1}, "podLabels": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "string"}}}}}}},
+    "usageMetrics": {
+      "type": "object",
+      "description": "What the quantity of a metric means on the pages: level (held during the window: shown as hours, for example core-hours) or count (shown as it is).",
+      "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": {
+          "kind": {"type": "string", "enum": ["level", "count"]},
+          "countOf": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9 -]*$", "description": "The name of the things when the source's unit only says count."}
+        }
+      }
+    },
     "rating": {
       "type": "object",
       "additionalProperties": false,

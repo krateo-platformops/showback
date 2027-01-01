@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/krateo-platformops/showback/internal/units"
 )
 
 // Reads for the portal pages (the composition-level Costs page and the admin Showback page). They are read paths like QueryShowback:
@@ -94,6 +96,11 @@ type CompositionItem struct {
 	Quantity  float64  `json:"quantity"`
 	UnitPrice *float64 `json:"unitPrice"` // cost / quantity when priced and the quantity is not zero
 	Cost      *float64 `json:"cost"`      // null when unpriced
+	// Usage is what a person reads (internal/units), UsagePrice the average price of one of it over the range: cost / usage, null when there is
+	// no price or no usage.
+	units.Figure
+	UsagePrice *float64 `json:"usagePrice"`
+	LevelHours float64  `json:"-"` // the sum of quantity x window length in hours
 }
 
 // CompositionItems returns the items of one composition over the usage windows starting in [from, to), read from the deduplicated
@@ -102,13 +109,14 @@ func (s *Store) CompositionItems(ctx context.Context, tenant, compositionID stri
 	rows, err := s.conn.Query(ctx, fmt.Sprintf(
 		`SELECT blueprint, metric, class, unit, currency,
 		        multiIf(rated = 1, 'priced', rating_status = 'showback_only', 'showback_only', 'unpriced') AS status,
-		        sum(quantity) AS quantity, sum(ifNull(cost, 0)) AS cost
+		        sum(quantity) AS quantity, sum(ifNull(cost, 0)) AS cost, sum(lh) AS level_hours
 		   FROM
 		   (
 		       -- The rated rows with the lease-epoch fence applied (the same as showback_rated, ddl/005c), the factors read for this tenant and
 		       -- these windows only so the filter reaches usage_records.
 		       SELECT r.blueprint AS blueprint, r.metric AS metric, r.class AS class, r.unit AS unit, r.currency AS currency, r.rated AS rated,
 		              r.rating_status AS rating_status,
+		              r.quantity * ff * (toUnixTimestamp64Milli(r.window_end) - toUnixTimestamp64Milli(r.window_start)) / 3600000 AS lh,
 		              r.quantity * ff AS quantity, if(r.rated = 1, r.quantity * ff * r.unit_price, r.cost) AS cost
 		         FROM (SELECT *, if(ifNull(f_id, '') = '', toFloat64(1), ifNull(f_factor, toFloat64(1))) AS ff
 		                 FROM %[1]s.showback_records AS r FINAL
@@ -128,7 +136,7 @@ func (s *Store) CompositionItems(ctx context.Context, tenant, compositionID stri
 	for rows.Next() {
 		var it CompositionItem
 		var cost float64
-		if err := rows.Scan(&it.Blueprint, &it.Metric, &it.Class, &it.Unit, &it.Currency, &it.Status, &it.Quantity, &cost); err != nil {
+		if err := rows.Scan(&it.Blueprint, &it.Metric, &it.Class, &it.Unit, &it.Currency, &it.Status, &it.Quantity, &cost, &it.LevelHours); err != nil {
 			return nil, err
 		}
 		if it.Status == ItemPriced {

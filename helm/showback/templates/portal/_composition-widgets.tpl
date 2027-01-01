@@ -143,7 +143,8 @@ Texts: the keys of the admin tab. Call with ns and ke (the key extras).
 {{- $rest := list
   (dict "valueKey" "service" "title" "Service" "titleKey" "app.showback.costs.service")
   (dict "valueKey" "metric" "title" "Metric" "titleKey" "app.showback.costs.col.metric")
-  (dict "valueKey" "quantity" "title" "Quantity" "titleKey" "app.showback.costs.col.quantity" "numberFormat" "grouped") -}}
+  (dict "valueKey" "quantity" "title" "Quantity" "titleKey" "app.showback.costs.col.quantity" "numberFormat" "grouped")
+  (dict "valueKey" "unit" "title" "Unit" "titleKey" "app.showback.common.unit") -}}
 {{- $plain := concat (list $cost $currency) $rest -}}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
@@ -263,7 +264,7 @@ spec:
 {{- range $t := list
   (dict "n" "totals" "list" "tagTotals" "cols" (list $currency (dict "valueKey" "cost" "title" "Total of the rows below" "titleKey" "app.showback.costs.col.total" "numberFormat" "grouped")) "row" "cell(\"currency\"; .currency), num(\"cost\"; .c)")
   (dict "n" "values" "list" "tagValues" "cols" (list $tag $cost $currency) "row" "tcell(.), num(\"cost\"; .c), cell(\"currency\"; .currency)")
-  (dict "n" "rows" "list" "tagRows" "cols" $plain "row" "(if $grouped then tcell(.) else empty end), num(\"cost\"; .c), cell(\"currency\"; .currency), cell(\"service\"; .service), cell(\"metric\"; .metric), num(\"quantity\"; .q)" "grouped" (concat (list $tag) $plain)) }}
+  (dict "n" "rows" "list" "tagRows" "cols" $plain "row" "(if $grouped then tcell(.) else empty end), num(\"cost\"; .c), cell(\"currency\"; .currency), cell(\"service\"; .service), cell(\"metric\"; .metric), (if .us == \"ok\" then num(\"quantity\"; .u) else uwhy(\"quantity\"; true) end), uname(\"unit\")" "grouped" (concat (list $tag) $plain)) }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Table
@@ -287,7 +288,7 @@ spec:
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} (.tagGrouped // false) as $grouped | [ (.{{ $t.list }} // [])[] | [ {{ $t.row }} ] ] }
+        ${ {{ $defs }} {{ if eq $t.n "rows" }}{{ include "showback.usageCells" . | replace "\n" " " }} {{ end }}(.tagGrouped // false) as $grouped | [ (.{{ $t.list }} // [])[] | [ {{ $t.row }} ] ] }
     {{- if $t.grouped }}
     - forPath: columns
       expression: >-
@@ -826,8 +827,8 @@ spec:
         title: Unit
         titleKey: app.showback.common.unit
       - valueKey: unitPrice
-        title: Unit price
-        titleKey: app.showback.common.unit-price
+        title: Average price
+        titleKey: app.showback.usage.average-price
       - valueKey: class
         title: Class
         titleKey: app.showback.common.class
@@ -835,12 +836,16 @@ spec:
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} [ (.items // [])[] | [
+        ${ {{ $defs }} {{ include "showback.usageCells" . | replace "\n" " " }} ({ "core-hours": "app.showback.usage.price-per-core-hours", "GiB-hours": "app.showback.usage.price-per-gib-hours", "MiB-hours": "app.showback.usage.price-per-mib-hours", "instance-hours": "app.showback.usage.price-per-instance-hours", "floating-IP-hours": "app.showback.usage.price-per-floating-ip-hours", "composition-hours": "app.showback.usage.price-per-composition-hours", "compositions": "app.showback.usage.price-per-compositions" }) as $priceKeys | [ (.items // [])[] | [
              cell("metric"; .metric),
              cell("class"; (.class // "")),
-             cell("quantity"; (.quantity | money)),
-             cell("unit"; (.unit // "")),
-             (if .status == "priced" then cell("unitPrice"; ((.unitPrice // 0) | money | tostring) + " " + .currency) else cell("unitPrice"; "") end),
+             (if .us == "ok" then { valueKey: "quantity", kind: "jsonSchemaType", type: "decimal", decimalValue: (.u | money | tostring) } else uwhy("quantity"; true) end),
+             uname("unit"),
+             (if .status == "showback_only" then cell("unitPrice"; "")
+              elif .status != "priced" then cell("unitPrice"; "") + { stringValue: "No price set", stringValueKey: "app.showback.tenant.not-priced", color: "gray" }
+              elif .price == null then cell("unitPrice"; "") + { stringValue: "not available", stringValueKey: "app.showback.usage.price-not-available", color: "gray" }
+              elif .uu == .currency then cell("unitPrice"; "")
+              else (.uu | sub("s$"; "")) as $one | (.price | uprice) as $p | cell("unitPrice"; $p + " " + .currency + " per " + $one) + (if ($p | startswith("<")) then {} elif $priceKeys[.uu] then { stringValueKey: $priceKeys[.uu], stringValueParams: { price: $p, currency: .currency } } else { stringValueKey: "app.showback.usage.price-per", stringValueParams: { price: $p, currency: .currency, unit: $one } } end) end),
              (if .status == "priced" then { valueKey: "cost", kind: "jsonSchemaType", type: "decimal", decimalValue: (.cost | fix2) }
               elif .status == "showback_only" then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", stringValueKey: "app.showback.common.not-billed", color: "info" }
               else { valueKey: "cost", kind: "tag", stringValue: "No price set", stringValueKey: "app.showback.tenant.not-priced", color: "warning" } end)

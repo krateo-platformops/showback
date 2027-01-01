@@ -196,6 +196,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if err := s.dropStaleRollupViews(ctx); err != nil {
 		return err
 	}
+	// The unit and the hours of the daily figures (026): only now, with no refresh of an older view running.
+	if err := s.migrateUsageUnits(ctx); err != nil {
+		return err
+	}
 	// The rating view embeds the zero-price list and the columns it copies: one on another definition has its query replaced in place.
 	if err := s.refreshStaleRatingView(ctx); err != nil {
 		return err
@@ -362,6 +366,10 @@ type QueryParams struct {
 	TagKeys    []string
 }
 
+// usageColumns are the units and the hours of a group of rollup rows. One row without hours leaves the group without: a partial sum would look
+// like the whole.
+const usageColumns = "groupUniqArrayArray(units) AS units, if(countIf(isNull(level_hours)) > 0, NULL, sum(level_hours)) AS level_hours"
+
 // QueryShowback reads the rollups. With TagKey set it queries the per-tag
 // tables ("" tag_key = untagged null bucket, "*" = all keys).
 //
@@ -385,7 +393,7 @@ func (s *Store) QueryShowback(ctx context.Context, q QueryParams) ([]ShowbackRow
 		sel += ", tag_key, tag_value"
 		group += ", tag_key, tag_value"
 	}
-	sel += fmt.Sprintf(", sum(quantity) AS quantity, sum(cost) AS cost FROM %s.%s WHERE 1 = 1", s.db, table)
+	sel += fmt.Sprintf(", sum(quantity) AS quantity, sum(cost) AS cost, %s FROM %s.%s WHERE 1 = 1", usageColumns, s.db, table)
 
 	var args []any
 	where := func(cond string, v any) {
@@ -429,7 +437,7 @@ func (s *Store) QueryShowback(ctx context.Context, q QueryParams) ([]ShowbackRow
 	return s.runShowback(ctx, sel, args, byTag)
 }
 
-// runShowback runs a showback SELECT (period, org, tenant, blueprint, metric, currency[, tag_key, tag_value], quantity, cost).
+// runShowback runs a showback SELECT (period, org, tenant, blueprint, metric, currency[, tag_key, tag_value], quantity, cost, units, level_hours).
 func (s *Store) runShowback(ctx context.Context, sel string, args []any, byTag bool) ([]ShowbackRow, error) {
 	rows, err := s.conn.Query(ctx, sel, args...)
 	if err != nil {
@@ -446,7 +454,7 @@ func (s *Store) runShowback(ctx context.Context, sel string, args []any, byTag b
 			r.TagKey, r.TagValue = new(string), new(string)
 			dest = append(dest, r.TagKey, r.TagValue)
 		}
-		dest = append(dest, &r.Quantity, &r.Cost)
+		dest = append(dest, &r.Quantity, &r.Cost, &r.Units, &r.LevelHours)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}

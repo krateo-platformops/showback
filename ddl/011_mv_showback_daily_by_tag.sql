@@ -16,7 +16,7 @@ REFRESH EVERY 5 MINUTE
 TO {{database}}.showback_daily_by_tag
 AS
 WITH if({{raw_months}} = 0, toDate('1970-01-02'), toDate(now() - INTERVAL {{raw_months}} MONTH) + 1) AS live_from
-SELECT day, org, tenant, blueprint, metric, currency, tag_key, tag_value, quantity, cost
+SELECT day, org, tenant, blueprint, metric, currency, tag_key, tag_value, quantity, cost, units, level_hours
 FROM
 (
     SELECT
@@ -29,15 +29,17 @@ FROM
         tag.1 AS tag_key,
         tag.2 AS tag_value,
         sum(quantity)             AS quantity,
-        sum(assumeNotNull(cost))  AS cost
-    FROM {{database}}.showback_rated
+        sum(assumeNotNull(cost))  AS cost,
+        groupUniqArray(toString(r.unit)) AS units,
+        CAST(sum(r.quantity * (toUnixTimestamp64Milli(r.window_end) - toUnixTimestamp64Milli(r.window_start)) / 3600000), 'Nullable(Float64)') AS level_hours
+    FROM {{database}}.showback_rated AS r
     ARRAY JOIN if(empty(tags), [('', '')], arrayZip(mapKeys(tags), mapValues(tags))) AS tag
     WHERE window_start >= toDateTime64(live_from, 3, 'UTC') AND (rated = 1 OR rating_status = 'showback_only')
     GROUP BY day, org, tenant, blueprint, metric, currency, tag_key, tag_value
 
     UNION ALL
 
-    SELECT day, org, tenant, blueprint, metric, currency, tag_key, tag_value, quantity, cost
+    SELECT day, org, tenant, blueprint, metric, currency, tag_key, tag_value, quantity, cost, units, level_hours
     FROM {{database}}.showback_daily_by_tag
     WHERE day NOT IN (SELECT DISTINCT toDate(window_start) FROM {{database}}.showback_records WHERE window_start >= toDateTime64(live_from, 3, 'UTC'))
 )

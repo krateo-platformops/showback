@@ -28,10 +28,11 @@ currency), tagValues (per tag and currency) and tagTotals (per currency), all su
 {{ include "showback.costs.filterDefs" . }}
 {{ include "showback.costs.exportDefs" . }}
 {{ include "showback.costs.tagDefs" . }}
+{{ include "showback.usageSum" . }}
 {{ include "showback.costs.tenantTagPrelude" . }} pick(.month // "") as $m | ((.composition // "") | tostring) as $c
 | (($tk | length) + ($tf | length) > 0) as $tsel
-| ([ (if $tsel then (.byTag.items // [])[] else empty end) | { service: (.blueprint // ""), metric: (.metric // ""), currency: (.currency // ""), tag: tl($tk | length), tagun: tun($tk | length), q: ((.quantity // 0) | c4), c: ((.cost // 0) | c4) } ]
-   | group_by([.tagun, .tag, .service, .metric, .currency]) | map(.[0] + { q: (map(.q) | add), c: (map(.c) | add) }) | sort_by([.tagun, .tag, (0 - .c), .service, .metric])) as $trows
+| ([ (if $tsel then (.byTag.items // [])[] else empty end) | { service: (.blueprint // ""), metric: (.metric // ""), currency: (.currency // ""), tag: tl($tk | length), tagun: tun($tk | length), usage: .usage, usageUnit: .usageUnit, usageState: .usageState, c: ((.cost // 0) | c4) } ]
+   | group_by([.tagun, .tag, .service, .metric, .currency]) | map(usum as $us | (map(.c) | add) as $c | .[0] | { service, metric, currency, tag, tagun, u: (if $us.us == "ok" then ($us.u | c4) else null end), uu: $us.uu, us: $us.us, c: $c }) | sort_by([.tagun, .tag, (0 - .c), .service, .metric])) as $trows
 | (($trows | length) > 2000) as $tmany
 | (if $tmany then [] else $trows end) as $tshown
 | [ (.showback.items // [])[] ] as $rows | [ (.byComposition.items // [])[] ] as $tagged | [ (.compositions.items // [])[] ] as $ledger
@@ -82,7 +83,7 @@ pick(.month // "") as $m | ((.composition // "") | tostring) as $c
 | { month: $m, composition: $c, name: (($l.attributes // {}).name // $c), blueprint: ($l.blueprint // ($items[0].blueprint // "")),
     state: (if $l == {} then "unknown" elif ($l.ended_at // null) != null then "ended" else "active" end),
     total: ([ $items[] | select(.status == "priced") | .cost ] | add // 0 | r4),
-    items: [ $items[] | { metric: .metric, class: (.class // ""), unit: (.unit // ""), currency: (.currency // ""), quantity: (.quantity // 0), status: .status, unitPrice: .unitPrice, cost: .cost } ],
+    items: [ $items[] | { metric: .metric, class: (.class // ""), unit: (.unit // ""), currency: (.currency // ""), u: .usage, uu: (.usageUnit // ""), us: (.usageState // "unit-not-set"), price: .usagePrice, status: .status, cost: .cost } ],
     resources: [ (.resources.items // [])[] | select(.type == "managed-resource") | { id: .resource_id, name: ((.attributes // {}).name // .resource_id), metric: .metric, class: ((.attributes // {}).class // ""), quantity: (.quantity // 0), unit: (.unit // ""), ended: ((.ended_at // null) != null), estimated: (.ended_estimated // false), startedAt: (.started_at // ""), endedAt: (.ended_at // "") } ],
     error: (.itemsError // .resourcesError // .compositionsError) }
 {{- end }}

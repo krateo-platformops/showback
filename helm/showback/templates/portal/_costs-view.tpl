@@ -30,7 +30,7 @@ value of the parameter before it.
 {{/* Whole ten-thousandths (integers, so sums are exact) and a number written with four decimals and a point. */}}
 {{- define "showback.costs.exportDefs" -}}
 def c4: ((. // 0) * 10000 | round);
-def f4: (if . < 0 then "-" else "" end) + ((if . < 0 then -. else . end) as $n | (($n / 10000 | floor) | tostring) + "." + ((($n % 10000) | tostring) | ("0000" + .)[-4:]));
+def f4: (if . < 0 then "-" else "" end) + ((if . < 0 then -. else . end) as $n | (($n / 10000 | floor) | tostring) + "." + (($n % 10000 + 10000 | tostring)[1:]));
 {{- end }}
 
 {{/* The value of a Select of several tags, as a list; and the Tag column. Shared by the admin Costs tab and the tenant Costs page. */}}
@@ -83,12 +83,13 @@ def star: tostring | if . == "*" then "" else . end;
 
 {{- define "showback.costs.viewFilter" -}}
 {{ include "showback.costs.viewDefs" . }}
+{{ include "showback.usageSum" . }}
 {{ include "showback.costs.viewPrelude" . }}
 | 2000 as $cap
 | (($t == "") and ((($w[1] + "T00:00:00Z") | fromdateiso8601) - (($w[0] + "T00:00:00Z") | fromdateiso8601) > 2678400)) as $covwide
-| ([ (.costs.items // [])[] | { period: (if $g == "monthly" then .period[0:7] else .period[0:10] end), organization: (.org // ""), tenant: (.tenant // ""), service: (.blueprint // ""), metric: (.metric // ""), currency: (.currency // ""), tag: tl($tk | length), tagun: tun($tk | length), q: ((.quantity // 0) | c4), c: ((.cost // 0) | c4) } ]
+| ([ (.costs.items // [])[] | { period: (if $g == "monthly" then .period[0:7] else .period[0:10] end), organization: (.org // ""), tenant: (.tenant // ""), service: (.blueprint // ""), metric: (.metric // ""), currency: (.currency // ""), tag: tl($tk | length), tagun: tun($tk | length), usage: .usage, usageUnit: .usageUnit, usageState: .usageState, c: ((.cost // 0) | c4) } ]
    | group_by([.period, .organization, .tenant, .service, .metric, .currency, .tag, .tagun])
-   | map(.[0] + { q: (map(.q) | add), c: (map(.c) | add) })) as $rows
+   | map(usum as $us | (map(.c) | add) as $c | .[0] | { period, organization, tenant, service, metric, currency, tag, tagun, u: (if $us.us == "ok" then ($us.u | c4) else null end), uu: $us.uu, us: $us.us, c: $c })) as $rows
 | ($rows | length) as $n
 | ($n > $cap) as $many
 | (if $many or $bad then [] else $rows end) as $shown
@@ -177,7 +178,8 @@ spec:
   (dict "valueKey" "tenant" "title" (include "portal.tenancyText" (list $ "Tenant" "Organization")) "titleKey" (include "portal.tenancyKey" (list $ "app.showback.common.tenant")))
   (dict "valueKey" "service" "title" "Service" "titleKey" "app.showback.costs.service")
   (dict "valueKey" "metric" "title" "Metric" "titleKey" "app.showback.costs.col.metric")
-  (dict "valueKey" "quantity" "title" "Quantity" "titleKey" "app.showback.costs.col.quantity" "numberFormat" "grouped") -}}
+  (dict "valueKey" "quantity" "title" "Quantity" "titleKey" "app.showback.costs.col.quantity" "numberFormat" "grouped")
+  (dict "valueKey" "unit" "title" "Unit" "titleKey" "app.showback.common.unit") -}}
 {{- /* the cost and its currency come right after the period: on a phone the table scrolls sideways and the main figure must be in view without it */ -}}
 {{- $colsAll := concat (slice $colsPlain 0 7) (list (dict "valueKey" "tag" "title" "Tag" "titleKey" "app.showback.costs.col.tag")) (slice $colsPlain 7) -}}
 {{ include "showback.costs.viewRESTAction" . }}
@@ -447,11 +449,14 @@ spec:
         title: Quantity
         titleKey: app.showback.costs.col.quantity
         numberFormat: grouped
+      - valueKey: unit
+        title: Unit
+        titleKey: app.showback.common.unit
     dataSource: []
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} (.grouped // false) as $grouped | [ (.rows // [])[] | [ cell("period"; .period), num("cost"; .c), cell("currency"; .currency), cell("organization"; .organization), cell("tenant"; .tenant), cell("service"; .service), cell("metric"; .metric), (if $grouped then tcell(.) else empty end), num("quantity"; .q) ] ] }
+        ${ {{ $defs }} {{ include "showback.usageCells" . | replace "\n" " " }} (.grouped // false) as $grouped | ((.window.granularity // "") == "monthly") as $pm | [ (.rows // [])[] | [ cell("period"; .period), num("cost"; .c), cell("currency"; .currency), cell("organization"; .organization), cell("tenant"; .tenant), cell("service"; .service), cell("metric"; .metric), (if $grouped then tcell(.) else empty end), (if .us == "ok" then num("quantity"; .u) else uwhy("quantity"; $pm) end), uname("unit") ] ] }
     - forPath: columns
       expression: >-
         ${ if (.grouped // false) then {{ $colsAll | toJson }} else {{ $colsPlain | toJson }} end }

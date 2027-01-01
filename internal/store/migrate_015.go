@@ -60,8 +60,9 @@ func (s *Store) dropStaleRollupViews(ctx context.Context) error {
 		if !ok {
 			continue
 		}
-		// A rollup that still reads showback_records directly (before the lease-epoch fence, migration 023) is recreated too, to read showback_rated.
-		if m := viewRetention.FindStringSubmatch(q); m != nil && m[1] == strconv.Itoa(s.rawMonths) && strings.Contains(q, "showback_rated") && leavesOutEveryReservedName(v, q) {
+		// A rollup that still reads showback_records directly (before the lease-epoch fence, migration 023) is recreated too, to read showback_rated,
+		// and so is one that does not fill the units and the hours (migration 026).
+		if m := viewRetention.FindStringSubmatch(q); m != nil && m[1] == strconv.Itoa(s.rawMonths) && strings.Contains(q, "showback_rated") && strings.Contains(q, levelHoursColumn) && leavesOutEveryReservedName(v, q) {
 			continue
 		}
 		if err := s.conn.Exec(ctx, fmt.Sprintf("DROP VIEW IF EXISTS %s.%s", s.db, v)); err != nil {

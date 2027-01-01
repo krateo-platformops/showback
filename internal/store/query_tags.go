@@ -71,13 +71,13 @@ func (s *Store) queryKeyWithRemainder(ctx context.Context, q QueryParams, values
 	total, byTag, period := periodOf(q)
 	cond, fargs := commonFilters(q, period)
 	cols := fmt.Sprintf("%s AS period, org, tenant, blueprint, metric, currency", period)
-	sel := fmt.Sprintf(`SELECT period, org, tenant, blueprint, metric, currency, sum(quantity) AS quantity, sum(cost) AS cost FROM (
-  SELECT %[1]s, quantity, cost FROM %[2]s.%[3]s WHERE 1 = 1%[5]s
+	sel := fmt.Sprintf(`SELECT period, org, tenant, blueprint, metric, currency, sum(quantity) AS quantity, sum(cost) AS cost, %[7]s FROM (
+  SELECT %[1]s, quantity, cost, units, level_hours FROM %[2]s.%[3]s WHERE 1 = 1%[5]s
   UNION ALL
-  SELECT %[1]s, -quantity AS quantity, -cost AS cost FROM %[2]s.%[4]s WHERE tag_key = ?%[5]s
+  SELECT %[1]s, -quantity AS quantity, -cost AS cost, units, -level_hours AS level_hours FROM %[2]s.%[4]s WHERE tag_key = ?%[5]s
 ) GROUP BY period, org, tenant, blueprint, metric, currency
 HAVING abs(quantity) > %[6]g OR abs(cost) > %[6]g
-ORDER BY period, org, tenant, blueprint, metric`, cols, s.db, total, byTag, cond, remainderEpsilon)
+ORDER BY period, org, tenant, blueprint, metric`, cols, s.db, total, byTag, cond, remainderEpsilon, usageColumns)
 	// the placeholders appear in this order: the total's filters, the key, the by-tag filters
 	args := append(append([]any{}, fargs...), append([]any{q.TagKey}, fargs...)...)
 	rem, err := s.runShowback(ctx, sel, args, false)
@@ -155,7 +155,7 @@ func (s *Store) QueryShowbackTags(ctx context.Context, q QueryParams) ([]Showbac
 		group += fmt.Sprintf(", t%d", i)
 	}
 	cond, fargs := commonFilters(q, period)
-	sel += fmt.Sprintf(", sum(quantity) AS quantity, sum(cost) AS cost FROM %s.%s WHERE 1 = 1", s.db, table) + cond
+	sel += fmt.Sprintf(", sum(quantity) AS quantity, sum(cost) AS cost, %s FROM %s.%s WHERE 1 = 1", usageColumns, s.db, table) + cond
 	args = append(args, fargs...)
 	for _, f := range q.TagFilters {
 		sel += " AND tags[?] = ?"
@@ -180,7 +180,7 @@ func (s *Store) QueryShowbackTags(ctx context.Context, q QueryParams) ([]Showbac
 		for i := range vals {
 			dest = append(dest, &vals[i])
 		}
-		dest = append(dest, &r.Quantity, &r.Cost)
+		dest = append(dest, &r.Quantity, &r.Cost, &r.Units, &r.LevelHours)
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
 		}
