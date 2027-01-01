@@ -67,14 +67,23 @@ cd $SHB
 export JWKS_E2E_CA=$A/ca.crt JWKS_E2E_WRONG_CA=$A/wrong.crt JWKS_E2E_URL=https://authn.krateo-system.svc:8443/.well-known/jwks.json JWKS_E2E_HTTP_URL=http://authn.krateo-system.svc:8082/.well-known/jwks.json
 step e2e-A-small-https-server go test -count=1 -run TestJWKSCAEndToEnd -v ./internal/auth/
 step e2e-A-test-ran-once ran_once $R/e2e-A-small-https-server.log
-kill $SRV
+kill $SRV; wait $SRV 2>/dev/null   # its port is free again: the cluster below publishes its own port there
 step e2e-A-curl-without-ca-fails bash -c '! curl -sf --max-time 3 https://authn.krateo-system.svc:8443/ >/dev/null'
 
 # ---- B: authn 0.95.0 in kind, tls.issuerRef from a cert-manager CA issuer
 unset JWKS_E2E_HTTP_URL
 need kind-install bash -c 'curl -fsSL -o /tmp/kind https://kind.sigs.k8s.io/dl/v0.33.0/kind-linux-amd64 && sudo install /tmp/kind /usr/local/bin/kind && curl -fsSL -o /tmp/kubectl https://dl.k8s.io/release/v1.36.0/bin/linux/amd64/kubectl && sudo install /tmp/kubectl /usr/local/bin/kubectl'
 # node image: the digest the repository's other kind jobs use (the node image must be one the installed kind knows; v0.33.0 does)
-need kind-create sudo kind create cluster --name e2e --image mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 120s
+# authn is reached through a fixed path: 127.0.0.1:8443 is published by the node and ends at the NodePort Service made below. A kubectl port-forward can end
+# by itself, and then "no fetch may fail during a renewal" can't be told from a broken test.
+cat > $W/kind.yaml <<Y
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+- role: control-plane
+  extraPortMappings: [{containerPort: 30443, hostPort: 8443, listenAddress: "127.0.0.1", protocol: TCP}]
+Y
+need kind-create sudo kind create cluster --name e2e --config $W/kind.yaml --image mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5 --wait 120s
 sudo kind get kubeconfig --name e2e > $W/kubeconfig; export KUBECONFIG=$W/kubeconfig
 # cert-manager SERVES when its three Deployments are Available, the webhook has a ready endpoint and it answers a dry run (hack/wait-cert-manager-ready.sh): the Issuer and Certificate below go through that webhook.
 need cert-manager bash -c "kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.21.1/cert-manager.yaml && bash $SHB/hack/wait-cert-manager-ready.sh kubectl"
@@ -100,24 +109,26 @@ need authn-install bash -c 'helm upgrade --install authn-crds oci://ghcr.io/krat
 kubectl -n krateo-system get pods,svc,certificate > $R/authn-state.txt 2>&1; kubectl -n krateo-system logs deploy/authn --tail=40 >> $R/authn-state.txt 2>&1
 kubectl -n krateo-system get secret authn-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > $W/authn-ca.crt 2>/dev/null
 need authn-ca-extracted test -s $W/authn-ca.crt
-( while true; do kubectl -n krateo-system port-forward svc/authn 8443:8443 >> $R/pf.log 2>&1; sleep 1; done ) &
-PF=$!; sleep 5
+# the NodePort Service takes its selector and target port from authn's own Service
+need authn-nodeport bash -c 'kubectl -n krateo-system get svc authn -o json | python3 -c "
+import json, sys
+s = json.load(sys.stdin)[\"spec\"]; p = [x for x in s[\"ports\"] if x[\"port\"] == 8443]
+assert len(p) == 1, s[\"ports\"]
+print(json.dumps({\"apiVersion\": \"v1\", \"kind\": \"Service\", \"metadata\": {\"name\": \"authn-e2e\", \"namespace\": \"krateo-system\"}, \"spec\": {\"type\": \"NodePort\", \"selector\": s[\"selector\"], \"ports\": [{\"port\": 8443, \"targetPort\": p[0][\"targetPort\"], \"nodePort\": 30443}]}}))" | kubectl apply -f -'
 export JWKS_E2E_CA=$W/authn-ca.crt JWKS_E2E_URL=https://authn.krateo-system.svc:8443/.well-known/jwks.json
-# the port-forward is restarted by its loop whenever it ends: before each use wait (30 s at most, no fixed sleep) until authn answers TLS with its CA
+# once, after the Service is made: wait (30 s at most) until authn answers TLS with its CA. From here on nothing waits or tries again.
 tls_up() { for i in $(seq 1 60); do curl -sf --max-time 2 --cacert $W/authn-ca.crt $JWKS_E2E_URL >/dev/null && return 0; sleep 0.5; done; echo "authn did not answer TLS on 8443 within 30 s"; return 1; }
-step wait-tls-before-B tls_up
+need wait-tls tls_up
 step e2e-B-authn-0.95.0 go test -count=1 -run TestJWKSCAEndToEnd -v ./internal/auth/
 step e2e-B-test-ran-once ran_once $R/e2e-B-authn-0.95.0.log
 # planted control against authn itself: the wrong CA must not verify its certificate
 step e2e-B-curl-wrong-ca-fails bash -c '! curl -sf --max-time 5 --cacert '$A'/wrong.crt https://authn.krateo-system.svc:8443/.well-known/jwks.json >/dev/null'
-step wait-tls-before-curl tls_up
 step e2e-B-curl-right-ca-works curl -sf --max-time 5 --cacert $W/authn-ca.crt https://authn.krateo-system.svc:8443/.well-known/jwks.json
 # renewal while a verifier keeps fetching (same process, no restart): serials seen from outside must change, no fetch may fail
 step cmctl-install bash -c 'curl -fsSL https://github.com/cert-manager/cmctl/releases/download/v2.7.0/cmctl_linux_amd64.tar.gz | sudo tar -xz -C /usr/local/bin cmctl'
 POD0=$(kubectl -n krateo-system get pod -l app.kubernetes.io/name=authn -o jsonpath='{.items[0].metadata.uid}.{.items[0].status.containerStatuses[0].restartCount}')
 ( for i in $(seq 1 60); do echo | openssl s_client -connect authn.krateo-system.svc:8443 -servername authn.krateo-system.svc 2>/dev/null | openssl x509 -noout -serial; sleep 3; done > $R/serials.txt ) &
 SER=$!
-step wait-tls-before-watch tls_up
 export JWKS_E2E_WATCH_SECONDS=150
 ( sleep 20; sudo cmctl renew authn-tls -n krateo-system > $R/renew.log 2>&1 ) &
 step e2e-B-renewal-watch go test -count=1 -run TestJWKSCAEndToEnd -v ./internal/auth/
@@ -126,7 +137,9 @@ wait $SER 2>/dev/null
 unset JWKS_E2E_WATCH_SECONDS
 step renewal-new-serial-served bash -c 'test $(sort -u '$R'/serials.txt | wc -l) -ge 2'
 step authn-pod-not-restarted bash -c 'test "$(kubectl -n krateo-system get pod -l app.kubernetes.io/name=authn -o jsonpath="{.items[0].metadata.uid}.{.items[0].status.containerStatuses[0].restartCount}")" = "'$POD0'"'
-kill $PF
+# planted control: a path that breaks during the watch must turn it red, as a failed fetch of the watch and not as a failed start
+( sleep 12; kubectl -n krateo-system scale deploy/authn --replicas=0 > $R/interrupt.log 2>&1 ) &
+step planted-interruption-turns-the-watch-red bash -c '! JWKS_E2E_WATCH_SECONDS=40 go test -count=1 -run TestJWKSCAEndToEnd -v ./internal/auth/ > '$R'/interrupted-watch.txt 2>&1 && cat '$R'/interrupted-watch.txt && grep -qE "fetch [1-9][0-9]* during the watch failed" '$R'/interrupted-watch.txt'
 [ $E2E_ONLY = 0 ] && cp /tmp/Chart.bak $SHB/helm/showback/Chart.yaml
 
 # ---- D: a changed ConfigMap reaches a running pod that mounts it the way the chart does (a directory, items, no subPath)

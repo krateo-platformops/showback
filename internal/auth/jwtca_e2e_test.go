@@ -70,20 +70,14 @@ func TestJWKSCAEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		n, infra := 0, 0
+		n := 0
 		for end := time.Now().Add(time.Duration(secs) * time.Second); time.Now().Before(end); time.Sleep(2 * time.Second) {
 			if _, err := v.fetchJWKS(ctx); err != nil {
-				// A certificate problem is the finding. A refused or reset connection is the test's own port-forward restarting.
-				if strings.Contains(err.Error(), "certificate") || strings.Contains(err.Error(), "x509") || strings.Contains(err.Error(), "tls:") {
-					t.Fatalf("fetch %d during the watch failed on the certificate: %v", n, err)
-				}
-				infra++
-				t.Logf("fetch %d: not a certificate problem (the port-forward): %v", n, err)
-				continue
+				t.Fatalf("fetch %d during the watch failed: %v", n+1, err)
 			}
 			n++
 		}
-		t.Logf("watch: %d fetches ok, %d connection errors from the port-forward, in %d s, no certificate error", n, infra, secs)
+		t.Logf("watch: %d fetches in %d s, none failed", n, secs)
 		if n < secs/4 {
 			t.Fatalf("only %d fetches succeeded", n)
 		}
