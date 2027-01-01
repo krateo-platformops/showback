@@ -9,6 +9,11 @@
 - **What a tenant can read now:** its own tag keys and values. The reader is the one person the page's Role is bound to. Values are shown as they were written, so personal names don't belong in tags.
 - **Before you upgrade:** nothing to set. The Role `showback-costs-reader` names eleven more widgets, `get` only, in the tenant's own namespace (reviewed in `hack/grants/tenant-grants.expected.yaml`); no new RESTAction and no ClusterRole. The frontend and frontend-crds floor is unchanged: the texts are the ones of the admin tab. Going back to the previous chart removes the section; nothing is stored.
 
+### Fixed (a tag choice on the costs page could fail)
+
+- **What.** On the admin Costs tab, *Group by tag* and *Only this tag* could end in the notice that the costs can't be read or, with another filter set, in an empty table. The address of the read now writes each tag parameter out, as snowplow expects it. Without a choice nothing changes.
+- **Before you upgrade:** nothing. No value, right or text key changes.
+
 ### Changed (a crossed budget threshold shows on the portal's bell)
 
 - **What.** The Kubernetes Event of a crossed budget threshold has the type `Warning` (was `Normal`). The portal's bell marks and lists warnings first; a `Normal` event was only a row for somebody who opened the list. Who can read it doesn't change: whoever may list events in the release namespace. The budget Alert matches the Event by its reason and is not affected.

@@ -128,7 +128,7 @@ spec:
         name: showback-endpoint
         namespace: {{ $ns }}
       path: >-
-        ${ {{ include "showback.costs.viewDefs" . | replace "\n" " " }} {{ include "showback.costs.viewPrelude" . | replace "\n" " " }} | "/v1/showback?granularity=daily&from=" + $w[0] + "&to=" + $w[1] + (if $o != "" then "&org=" + ($o | @uri) else "" end) + (if $t != "" then "&tenant=" + ($t | @uri) else "" end) + (if $b != "" then "&blueprint=" + ($b | @uri) else "" end) + ([ $tk[] | "&tagKey=" + (. | @uri) ] | join("")) + ([ $tf[] | "&tag=" + (. | @uri) ] | join("")) }
+        ${ {{ include "showback.costs.viewDefs" . | replace "\n" " " }} {{ include "showback.costs.viewPrelude" . | replace "\n" " " }} | "/v1/showback?granularity=daily&from=" + $w[0] + "&to=" + $w[1] + (if $o != "" then "&org=" + ($o | @uri) else "" end) + (if $t != "" then "&tenant=" + ($t | @uri) else "" end) + (if $b != "" then "&blueprint=" + ($b | @uri) else "" end) + {{ include "showback.costs.tagQuery" . }} }
     - name: tags
       verb: GET
       continueOnError: true
