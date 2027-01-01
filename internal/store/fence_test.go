@@ -484,7 +484,7 @@ func TestMigrateRecreatesRollupsToReadTheFencedRows(t *testing.T) {
 		t.Fatalf("the rollup does not read showback_rated: %s", q)
 	}
 	exec(t, st, "DROP VIEW "+st.db+".mv_showback_daily")
-	oldQ := strings.ReplaceAll(strings.Replace(q, "CREATE MATERIALIZED VIEW "+st.db+".mv_showback_daily", "CREATE MATERIALIZED VIEW "+st.db+".mv_showback_daily", 1), st.db+".showback_rated", st.db+".showback_records FINAL")
+	oldQ := strings.ReplaceAll(strings.Replace(q, "CREATE MATERIALIZED VIEW "+st.db+".mv_showback_daily", "CREATE MATERIALIZED VIEW "+st.db+".mv_showback_daily", 1), st.db+".showback_rated AS r", st.db+".showback_records AS r FINAL")
 	exec(t, st, oldQ)
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)

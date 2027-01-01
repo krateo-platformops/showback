@@ -331,9 +331,9 @@ check(len(wd["options"]) == 12 and wd["options"][0]["value"] == THIS and wd["def
 cmp_f = ras["showback-tenant-composition"]["spec"]["filter"]
 DETAIL = {"month": "2026-12", "composition": "c1", "compositions": {"items": LEDGER},
           "items": {"items": [
-              {"blueprint": "web-app", "metric": "storage.gib", "class": "ssd", "unit": "gib", "currency": "USD", "status": "priced", "quantity": 40, "unitPrice": 0.5, "cost": 20},
-              {"blueprint": "web-app", "metric": "bucket.count", "class": "std", "unit": "bucket", "currency": "", "status": "unpriced", "quantity": 1, "unitPrice": None, "cost": None},
-              {"blueprint": "web-app", "metric": "compute.cpu", "class": "", "unit": "core", "currency": "", "status": "showback_only", "quantity": 3, "unitPrice": None, "cost": 0}]},
+              {"blueprint": "web-app", "metric": "storage.gib", "class": "ssd", "unit": "gib", "currency": "USD", "status": "priced", "quantity": 480, "unitPrice": 0.0416667, "cost": 20, "usage": 40, "usageUnit": "GiB-hours", "usageState": "ok", "usagePrice": 0.5},
+              {"blueprint": "web-app", "metric": "bucket.count", "class": "std", "unit": "bucket", "currency": "", "status": "unpriced", "quantity": 1, "unitPrice": None, "cost": None, "usage": None, "usageUnit": "", "usageState": "unit-not-set", "usagePrice": None},
+              {"blueprint": "web-app", "metric": "compute.cpu", "class": "", "unit": "core", "currency": "", "status": "showback_only", "quantity": 36, "unitPrice": None, "cost": 0, "usage": 3, "usageUnit": "core-hours", "usageState": "ok", "usagePrice": None}]},
           "resources": {"items": [
               {"type": "composition", "resource_id": "c1"},
               {"type": "managed-resource", "resource_id": "v1", "metric": "storage.gib", "attributes": {"class": "ssd", "name": "data"}, "quantity": 40, "unit": "gib", "started_at": "2026-12-01T10:00:00Z", "ended_at": None, "ended_estimated": False},
@@ -346,8 +346,19 @@ check(wd["title"] == "shop" and "Blueprint web-app" in wd["subtitle"] and "20.00
 check(wd["subtitleKey"] == "app.showback.tenant.detail.subtitle-blueprint-month" and isinstance(wd["subtitleParams"]["month"], int) and "December 2026" in wd["subtitle"] and "1768" not in wd["subtitle"], f"detail header: month key in ms, readable fallback ({wd['subtitle']})")
 wd, _ = resolve(tw, "costs-items", dout)
 ir = [cells(x) for x in wd["dataSource"]]
-check([c["metric"]["stringValue"] for c in ir] == ["storage.gib", "bucket.count", "compute.cpu"] and ir[0]["unitPrice"]["stringValue"] == "0.5 USD" and ir[0]["cost"]["decimalValue"] == "20.00" and ir[0]["class"]["stringValue"] == "ssd", "items: metric, class, quantity, unit price, cost")
-check(ir[1]["cost"]["stringValue"] == "No price set" and ir[1]["cost"]["kind"] == "tag" and ir[1]["unitPrice"]["stringValue"] == "" and ir[2]["cost"]["stringValue"] == "Measured, not billed", "an unpriced item is a 'No price set' tag, never a zero; a measured-only one says so")
+check([c["metric"]["stringValue"] for c in ir] == ["storage.gib", "bucket.count", "compute.cpu"] and ir[0]["unitPrice"]["stringValue"] == "0.5 USD per GiB-hour" and ir[0]["unitPrice"]["stringValueParams"] == {"price": "0.5", "currency": "USD", "unit": "GiB-hour"} and ir[0]["quantity"]["decimalValue"] == "40" and ir[0]["unit"]["stringValue"] == "GiB-hours" and ir[0]["cost"]["decimalValue"] == "20.00" and ir[0]["class"]["stringValue"] == "ssd", "items: metric, class, quantity, unit price, cost")
+check(ir[1]["cost"]["stringValue"] == "No price set" and ir[1]["cost"]["kind"] == "tag" and ir[1]["unitPrice"]["stringValue"] == "No price set" and ir[1]["quantity"]["stringValue"] == "unit not set" and ir[2]["cost"]["stringValue"] == "Measured, not billed", "an unpriced item is a 'No price set' tag, never a zero; a measured-only one says so")
+for usage, text in ((48.25, "48.25"), (1234567.89012, "1234567.8901"), (0.0001, "0.0001"), (0, "0")):
+    c = cells(resolve(tw, "costs-items", jqf(cmp_f, {**DETAIL, "items": {"items": [{**DETAIL["items"]["items"][0], "usage": usage}]}}))[0]["dataSource"][0])["quantity"]
+    check(c["type"] == "decimal" and c["decimalValue"] == text and "stringValue" not in c, f"items: a quantity of {usage} is a decimal value like the cost next to it ({c.get('decimalValue')})")
+for price, usage, text in ((0.0123456, 2, "0.012346 USD per GiB-hour"), (0.00000004, 2, "< 0.000001 USD per GiB-hour"), (12, 2, "12 USD per GiB-hour"), (None, 0, "not available")):
+    one = {**DETAIL["items"]["items"][0], "usagePrice": price, "usage": usage}
+    c = cells(resolve(tw, "costs-items", jqf(cmp_f, {**DETAIL, "items": {"items": [one]}}))[0]["dataSource"][0])
+    check(c["unitPrice"]["stringValue"] == text, f"items: average price {price} of {usage} hours reads {c['unitPrice']['stringValue']!r}, never 0")
+    par = c["unitPrice"].get("stringValueParams", {}).get("price")
+    check(par == (None if text.startswith(("<", "not")) else text.split(" ")[0]) and (par is None or re.fullmatch(r"[0-9]+([.][0-9]{1,6})?", par)), f"items: the price of the translated text is a plain decimal text with at most six decimals, and never 0 for a price that is there ({par!r})")
+c = cells(resolve(tw, "costs-items", jqf(cmp_f, {**DETAIL, "items": {"items": [{"metric": "charge", "unit": "EUR", "currency": "EUR", "status": "priced", "quantity": 12, "cost": 12, "usage": 12, "usageUnit": "EUR", "usageState": "ok", "usagePrice": 1}]}}))[0]["dataSource"][0])
+check(c["quantity"]["decimalValue"] == "12" and c["unit"]["stringValue"] == "EUR" and c["unitPrice"]["stringValue"] == "", "items: an amount has its currency as unit and no price of its own")
 wd, _ = resolve(tw, "costs-resources", dout)
 rr = [cells(x) for x in wd["dataSource"]]
 check(rr[0]["state"]["stringValue"] == "Current" and rr[1]["state"]["stringValue"] == "Ended" and rr[1]["ended"]["stringValue"] == "2026-12-05 (estimated)" and rr[0]["name"]["stringValue"] == "data" and rr[0]["quantity"]["stringValue"] == "40 gib", "resources: current and ended, the estimated end marked")

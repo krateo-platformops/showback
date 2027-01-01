@@ -242,6 +242,16 @@ tests:
       - matchRegex: {path: metadata.name, pattern: '^t-showback-pricelist-loader-[0-9a-f]{10}$'}
         documentIndex: 1
 
+  # ---- usageMetrics
+  - it: passes the kind of every metric, and an added one next to the defaults
+    template: templates/deployment.yaml
+    set: {usageMetrics: {queue.depth: {kind: level}}}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: USAGE_METRICS}
+          any: true
+      - matchRegex: {path: 'spec.template.spec.containers[0].env[?(@.name=="USAGE_METRICS")].value', pattern: '"compute.cpu":\{"kind":"level"\}.*"llm_cost_usd":\{"kind":"count"\}.*"queue.depth":\{"kind":"level"\}'}
   # ---- rating.zeroPriceTenants
   - it: zero-prices the sandbox-test tenant by default
     template: templates/deployment.yaml

@@ -8,6 +8,8 @@
 --
 -- Plain MergeTree: content is atomically replaced by the refreshable rollup
 -- view (ddl/011), see ddl/008 for the rationale.
+-- units: the units of the usage summed in the row (one, unless a metric was sent in several). level_hours: the sum of quantity x window length in
+-- hours, NULL for a day that was rolled up before this column existed and whose raw rows are gone.
 CREATE TABLE IF NOT EXISTS {{database}}.showback_daily_by_tag
 (
     day       Date,
@@ -19,7 +21,9 @@ CREATE TABLE IF NOT EXISTS {{database}}.showback_daily_by_tag
     tag_key   LowCardinality(String),
     tag_value String,
     quantity  Float64,
-    cost      Float64
+    cost      Float64,
+    units       Array(String),
+    level_hours Nullable(Float64)
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMM(day)

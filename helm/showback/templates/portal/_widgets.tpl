@@ -402,6 +402,9 @@ spec:
         title: Quantity
         titleKey: app.showback.common.quantity
         numberFormat: grouped
+      - valueKey: unit
+        title: Unit
+        titleKey: app.showback.common.unit
       - valueKey: cost
         title: Cost
         titleKey: app.showback.common.cost
@@ -412,14 +415,15 @@ spec:
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} [ (.rows // [])[] | [
+        ${ {{ $defs }} {{ include "showback.usageCells" . | replace "\n" " " }} [ (.rows // [])[] | [
         {{- if eq $mode "platform" }}
              cell("tenant"; .tenant),
         {{- end }}
              cell("blueprint"; .blueprint),
              cell("metric"; .metric),
              cell("period"; (.period | plabel)),
-             cell("quantity"; .quantity),
+             (if .us == "ok" then cell("quantity"; .u) else uwhy("quantity"; true) end),
+             uname("unit"),
              (if unbilled then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", stringValueKey: "app.showback.common.not-billed", color: "info" } else { valueKey: "cost", kind: "jsonSchemaType", type: "decimal", decimalValue: (.cost | fix2) } end),
              cell("currency"; (.currency // ""))
            ] ] }

@@ -652,8 +652,8 @@ spec:
         title: Unit
         titleKey: app.showback.common.unit
       - valueKey: unitPrice
-        title: Unit price
-        titleKey: app.showback.common.unit-price
+        title: Average price
+        titleKey: app.showback.usage.average-price
       - valueKey: class
         title: Class
         titleKey: app.showback.common.class
@@ -661,12 +661,16 @@ spec:
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} [ (.items // [])[] | [
+        ${ {{ $defs }} {{ include "showback.usageCells" . | replace "\n" " " }} [ (.items // [])[] | [
              cell("metric"; .metric),
              cell("class"; (.class // "")),
-             cell("quantity"; (.quantity | money)),
-             cell("unit"; (.unit // "")),
-             (if .status == "priced" then cell("unitPrice"; ((.unitPrice // 0) | money | tostring) + " " + .currency) else cell("unitPrice"; "") end),
+             (if .us == "ok" then { valueKey: "quantity", kind: "jsonSchemaType", type: "decimal", decimalValue: (.u | money | tostring) } else uwhy("quantity"; true) end),
+             uname("unit"),
+             (if .status == "showback_only" then cell("unitPrice"; "")
+              elif .status != "priced" then cell("unitPrice"; "") + { stringValue: "No price set", stringValueKey: "app.showback.tenant.not-priced", color: "gray" }
+              elif .price == null then cell("unitPrice"; "") + { stringValue: "not available", stringValueKey: "app.showback.usage.price-not-available", color: "gray" }
+              elif .uu == .currency then cell("unitPrice"; "")
+              else (.uu | sub("s$"; "")) as $one | (.price | uprice) as $p | cell("unitPrice"; $p + " " + .currency + " per " + $one) + (if ($p | startswith("<")) then {} else { stringValueKey: "app.showback.usage.price-per", stringValueParams: { price: $p, currency: .currency, unit: $one } } end) end),
              (if .status == "priced" then { valueKey: "cost", kind: "jsonSchemaType", type: "decimal", decimalValue: (.cost | fix2) }
               elif .status == "showback_only" then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", stringValueKey: "app.showback.common.not-billed", color: "info" }
               else { valueKey: "cost", kind: "tag", stringValue: "No price set", stringValueKey: "app.showback.tenant.not-priced", color: "warning" } end)

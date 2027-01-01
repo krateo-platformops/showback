@@ -1,0 +1,99 @@
+{
+ "app.showback.usage.unit-not-set": {
+  "en": "unit not set",
+  "it": "unità non impostata",
+  "where": "Costs pages: in place of a quantity whose metric is not described in the chart's usageMetrics",
+  "params": []
+ },
+ "app.showback.usage.different-units": {
+  "en": "different units",
+  "it": "unità diverse",
+  "where": "Costs pages: in place of a quantity whose records carry several units",
+  "params": []
+ },
+ "app.showback.usage.not-available-day": {
+  "en": "not available for this day",
+  "it": "non disponibile per questo giorno",
+  "where": "Costs tab, one row per day: in place of a quantity that was not kept for that day",
+  "params": []
+ },
+ "app.showback.usage.not-available-month": {
+  "en": "not complete for this month",
+  "it": "non completa per questo mese",
+  "where": "Costs pages, one row per month: in place of a quantity that was not kept for at least one day",
+  "params": []
+ },
+ "app.showback.usage.average-price": {
+  "en": "Average price",
+  "it": "Prezzo medio",
+  "where": "Page of one composition, items table: column title",
+  "params": []
+ },
+ "app.showback.usage.price-per": {
+  "en": "{price} {currency} per {unit}",
+  "it": "{price} {currency} per {unit}",
+  "where": "Page of one composition, items table: the average price, for example 0.05 USD per core-hour (unit as the source names it). price is a plain decimal text with at most six decimals; an average price below 0.000001 is sent without this key",
+  "params": [
+   {
+    "name": "price",
+    "type": "string"
+   },
+   {
+    "name": "currency",
+    "type": "string"
+   },
+   {
+    "name": "unit",
+    "type": "string"
+   }
+  ]
+ },
+ "app.showback.usage.price-not-available": {
+  "en": "not available",
+  "it": "non disponibile",
+  "where": "Page of one composition, items table: in place of an average price when nothing was used or the quantity is not known",
+  "params": []
+ },
+ "app.showback.usage.unit-core-hours": {
+  "en": "core-hours",
+  "it": "ore-core",
+  "where": "unit of a quantity",
+  "params": []
+ },
+ "app.showback.usage.unit-gib-hours": {
+  "en": "GiB-hours",
+  "it": "ore-GiB",
+  "where": "unit of a quantity",
+  "params": []
+ },
+ "app.showback.usage.unit-mib-hours": {
+  "en": "MiB-hours",
+  "it": "ore-MiB",
+  "where": "unit of a quantity",
+  "params": []
+ },
+ "app.showback.usage.unit-instance-hours": {
+  "en": "instance-hours",
+  "it": "ore-istanza",
+  "where": "unit of a quantity",
+  "params": []
+ },
+ "app.showback.usage.unit-floating-ip-hours": {
+  "en": "floating-IP-hours",
+  "it": "ore-IP floating",
+  "where": "unit of a quantity",
+  "params": []
+ },
+ "app.showback.usage.unit-composition-hours": {
+  "en": "composition-hours",
+  "it": "ore-composition",
+  "where": "unit of a quantity",
+  "params": []
+ },
+ "app.showback.usage.unit-compositions": {
+  "en": "compositions",
+  "it": "composition",
+  "where": "unit of a quantity",
+  "params": []
+ }
+}

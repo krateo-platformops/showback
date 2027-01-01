@@ -38,6 +38,9 @@ type fakeBackend struct {
 	asked         []string
 	resources     []store.ResourceRevision
 	items         []store.CompositionItem
+	rows          []store.ShowbackRow
+	ledgerReads   int
+	ledgerErr     error
 	feedStates    []store.FeedState
 	unattrib      []store.UnattributedRow
 	util          []store.UtilItem
@@ -72,12 +75,12 @@ func (f *fakeBackend) TagCatalog(_ context.Context, q store.QueryParams) ([]stor
 }
 func (f *fakeBackend) QueryShowbackTags(_ context.Context, q store.QueryParams) ([]store.ShowbackRow, error) {
 	f.tagQuery = &q
-	return nil, nil
+	return f.rows, nil
 }
 
 func (f *fakeBackend) QueryShowback(_ context.Context, q store.QueryParams) ([]store.ShowbackRow, error) {
 	f.plainQuery = &q
-	return nil, nil
+	return f.rows, nil
 }
 func (f *fakeBackend) RawMonths() int                                     { return f.rawMonths }
 func (f *fakeBackend) Rerate(context.Context, time.Time, time.Time) error { f.rerated++; return nil }
@@ -110,6 +113,10 @@ func (f *fakeBackend) CompositionResources(_ context.Context, tenant, id string)
 func (f *fakeBackend) Compositions(_ context.Context, tenant string) ([]store.ResourceRevision, error) {
 	f.asked = append(f.asked, "compositions:"+tenant)
 	return f.resources, nil
+}
+func (f *fakeBackend) LedgerMetrics(context.Context) (map[string]bool, error) {
+	f.ledgerReads++
+	return map[string]bool{"storage.gib": true}, f.ledgerErr
 }
 func (f *fakeBackend) CompositionItems(_ context.Context, tenant, id string, from, to time.Time) ([]store.CompositionItem, error) {
 	f.asked = append(f.asked, "items:"+tenant+":"+id+":"+from.Format("2006-01-02")+":"+to.Format("2006-01-02"))
