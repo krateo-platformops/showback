@@ -16,6 +16,7 @@ import (
 	"github.com/krateo-platformops/showback/internal/checker"
 	"github.com/krateo-platformops/showback/internal/credit"
 	"github.com/krateo-platformops/showback/internal/store"
+	"github.com/krateo-platformops/showback/internal/units"
 )
 
 // Routes registers all endpoints on a mux: exactly the routes of the table in routes.go, which the OpenAPI document (openapi.json,
@@ -24,7 +25,7 @@ import (
 // Write endpoints (POST /v1/usage, POST /v1/pricelists, POST /v1/admin/rerate) are protected by
 // az when its mode is enforce; mode off lifts that (tests only). A nil az refuses every write. Read endpoints are not: see the README.
 func Routes(mux *http.ServeMux, st Backend, log *slog.Logger, az *auth.Authenticator, opts ...Option) {
-	h := &handler{st: st, log: log, auth: az, fresh: checker.Config{}.WithDefaults(), now: func() time.Time { return time.Now().UTC() }}
+	h := &handler{st: st, log: log, auth: az, fresh: checker.Config{}.WithDefaults(), metrics: units.Default(), now: func() time.Time { return time.Now().UTC() }}
 	for _, o := range opts {
 		o(h)
 	}
@@ -55,6 +56,11 @@ func WithBudgets(src BudgetSource) Option {
 	return func(h *handler) { h.budgets = src }
 }
 
+// WithUsageMetrics sets which metrics are levels and which are counts (see internal/units). Without it the built-in table applies.
+func WithUsageMetrics(m units.Metrics) Option {
+	return func(h *handler) { h.metrics = m }
+}
+
 // Backend is the part of the store the handlers use.
 type Backend interface {
 	Ping(ctx context.Context) error
@@ -74,6 +80,8 @@ type Backend interface {
 	CompositionResources(ctx context.Context, tenant, compositionID string) ([]store.ResourceRevision, error)
 	Compositions(ctx context.Context, tenant string) ([]store.ResourceRevision, error)
 	CompositionItems(ctx context.Context, tenant, compositionID string, from, to time.Time) ([]store.CompositionItem, error)
+	// LedgerMetrics are the metrics of the resource ledger (MeterDefinitions): levels without an entry in the table.
+	LedgerMetrics(ctx context.Context) (map[string]bool, error)
 	FeedStatesOf(ctx context.Context, tenant string) ([]store.FeedState, error)
 	UnattributedOf(ctx context.Context, tenant string, from, to time.Time) ([]store.UnattributedRow, error)
 	Utilization(ctx context.Context, p store.UtilParams) ([]store.UtilItem, error)
@@ -97,6 +105,7 @@ type handler struct {
 	auth    *auth.Authenticator
 	fresh   checker.Config
 	now     func() time.Time
+	metrics units.Metrics // level or count, by metric
 	ready   func() error  // nil: always ready; set, a non-nil error keeps /readyz at 503 (the daemon is still waiting for ClickHouse)
 	budgets BudgetSource  // nil: budgets are not configured (GET /v1/budgets answers 503)
 	credit  credit.Source // nil: the credit state is not configured (GET /v1/credit answers 503)
@@ -266,7 +275,28 @@ func (h *handler) queryShowback(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
+	inLedger := h.inLedger(r.Context())
+	for i := range rows {
+		rows[i].Figure = h.metrics.Of(rows[i].Metric, rows[i].Units, rows[i].Quantity, rows[i].LevelHours, inLedger)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": rows})
+}
+
+// inLedger says whether a metric is one of the resource ledger. The ledger is read at most once per request, and only when a row has a metric
+// the table does not know. A failed read is logged and leaves such a metric without a figure: the amounts are still answered.
+func (h *handler) inLedger(ctx context.Context) func(string) bool {
+	var known map[string]bool
+	read := false
+	return func(metric string) bool {
+		if !read {
+			read = true
+			var err error
+			if known, err = h.st.LedgerMetrics(ctx); err != nil {
+				h.log.Error("reading the metrics of the resource ledger failed: usage of metrics outside usageMetrics has no figure", slog.Any("err", err))
+			}
+		}
+		return known[metric]
+	}
 }
 
 // GET /v1/tags: the tag keys and values found in [from, to) (default: this month so far is up to the caller; no range = everything), with the

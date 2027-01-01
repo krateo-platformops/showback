@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added (the Costs pages show usage in core-hours and GiB-hours, with the unit)
+
+- **What.** The Costs pages, the usage table and their export have a *Unit* column, and the quantity is what a person used: the hours of a level (core-hours, GiB-hours, instance-hours), the number of a counted thing, an amount in its currency. The page of one composition shows the average price per unit (`0.05 USD per core-hour`). Where a quantity cannot be given the page says why in its place; the cost is always shown.
+- **Costs, prices, what is rated and what was stored don't change.** `GET /v1/showback` and `GET /v1/composition-items` keep every field and gain `usage`, `usageUnit`, `usageState` (and `usagePrice` on composition items).
+- **New value `usageMetrics`**: which metrics are levels and which are counts. The default has every metric cmp-usage-collector sends; add those of your own sources. A metric of a MeterDefinition needs no entry.
+- **Before you upgrade:** nothing. The three daily tables get two columns at the first start and every day within `retention.rawMonths` is filled by the refresh that follows; older days read "not available". 14 new text keys are in `hack/portal/usage-texts.json`; a frontend that does not have them yet shows the English text. No right changes.
+
 ### Fixed (a tag choice on the costs page could fail)
 
 - **What.** On the admin Costs tab, *Group by tag* and *Only this tag* could end in the notice that the costs can't be read or, with another filter set, in an empty table. The address of the read now writes each tag parameter out, as snowplow expects it. Without a choice nothing changes.

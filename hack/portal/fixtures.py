@@ -6,7 +6,8 @@ THIS = time.strftime("%Y-%m", time.gmtime())
 
 def row(day, tenant, blueprint, metric, currency, quantity, cost, month=None):
     return {"period": f"{month or THIS}-{day:02d}T00:00:00Z", "org": "o", "tenant": tenant, "blueprint": blueprint, "metric": metric,
-            "currency": currency, "quantity": quantity, "cost": cost}
+            "currency": currency, "quantity": quantity, "cost": cost,
+            "usage": quantity, "usageUnit": "USD" if metric == "llm_cost_usd" else "core-hours", "usageState": "ok"}
 
 
 DAILY = [

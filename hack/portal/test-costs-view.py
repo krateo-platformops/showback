@@ -112,7 +112,7 @@ filt = lambda data: json.loads(L.run("jq", "-c", FILT, inp=json.dumps(data)).std
 
 
 def row(day, org, tenant, bp, metric, cur, q, c):
-    return {"period": day + "T00:00:00Z", "org": org, "tenant": tenant, "blueprint": bp, "metric": metric, "currency": cur, "quantity": q, "cost": c}
+    return {"period": day + "T00:00:00Z", "org": org, "tenant": tenant, "blueprint": bp, "metric": metric, "currency": cur, "quantity": q * 12, "cost": c, "usage": q, "usageUnit": "core-hours", "usageState": "ok"}
 
 
 ITEMS = [row("2026-12-01", "acme", "t1", "web", "cpu", "USD", 1.5, 0.123456), row("2026-12-02", "acme", "t1", "web", "cpu", "USD", 2.25, 0.2),
@@ -137,7 +137,7 @@ def cells(table):
 
 
 tab = {n: by(widgets, n) for n in ("sbc-rows", "sbc-totals", "sbc-tab", "sbc-org", "sbc-tenant", "sbc-service", "sbc-tagkey", "sbc-tagonly")}
-COLS = ("period", "cost", "currency", "organization", "tenant", "service", "metric", "tag", "quantity")   # the cost and its currency come right after the period: on a phone it is in view
+COLS = ("period", "cost", "currency", "organization", "tenant", "service", "metric", "tag", "quantity", "unit")   # the cost and its currency come right after the period: on a phone it is in view
 for grain in ("daily", "monthly"):
     out = filt({"month": "2026-12", "grain": grain, "costs": {"items": ITEMS}, "overview": OVER})
     rows_w, _ = L.resolve(tab["sbc-rows"], out)
@@ -165,6 +165,34 @@ check(cell["type"] == "decimal" and cell["decimalValue"] == "-1.5000", "a negati
 odd = filt({"month": "2026-12", "costs": {"items": [row("2026-12-05", "=SUM(1)", "@t", "-web", "+m", "USD", 1, 1)]}, "overview": OVER})
 text = [c["stringValue"] for c in L.resolve(tab["sbc-rows"], odd)[0]["dataSource"][0] if c["type"] == "string"]
 check("=SUM(1)" in text and "@t" in text, "a text cell is passed on as it is (the export's own guard prefixes cells that start like a formula)")
+
+# the quantity column: the usage the API states, with its unit in the column after it; a row without one says why and keeps its cost
+def qcell(items, **extra):
+    o = filt({"month": "2026-12", "costs": {"items": items}, "overview": OVER, **extra})
+    r = L.resolve(tab["sbc-rows"], o)[0]["dataSource"]
+    return [{c["valueKey"]: c for c in x} for x in r]
+
+
+U = lambda day, usage, unit, state, metric="compute.cpu", c=1: {**row(day, "o", "t", "web", metric, "USD", 1, c), "usage": usage, "usageUnit": unit, "usageState": state}
+r = qcell([U("2026-12-05", 2, "core-hours", "ok"), U("2026-12-05", 8, "GiB-hours", "ok", "compute.memory"), U("2026-12-05", 3, "widget-hours", "ok", "x")])
+check([(x["quantity"]["decimalValue"], x["unit"]["stringValue"]) for x in r] == [("2.0000", "core-hours"), ("8.0000", "GiB-hours"), ("3.0000", "widget-hours")] and "24" not in json.dumps(r), "quantity: the usage and its unit, not the stored sum")
+check(r[0]["unit"]["stringValueKey"] == "app.showback.usage.unit-core-hours" and "stringValueKey" not in r[2]["unit"], "unit: a known unit carries its text key, another one is written as it is")
+for state, grain, text, key in (("unit-not-set", "daily", "unit not set", "unit-not-set"), ("mixed-units", "daily", "different units", "different-units"), ("not-available", "daily", "not available for this day", "not-available-day"), ("not-available", "monthly", "not complete for this month", "not-available-month")):
+    r = qcell([U("2026-12-05", None, "", state, c=7)], grain=grain)[0]
+    check(r["quantity"]["stringValue"] == text and r["quantity"]["stringValueKey"] == "app.showback.usage." + key and r["unit"]["stringValue"] == "" and r["cost"]["decimalValue"] == "7.0000", f"{state}, {grain}: the quantity says \"{text}\", the cost stays")
+part = [U("2026-12-05", 2, "core-hours", "ok", c=3), U("2026-12-06", None, "", "not-available", c=4)]
+r = qcell(part, grain="monthly")
+check(len(r) == 1 and "decimalValue" not in r[0]["quantity"] and r[0]["cost"]["decimalValue"] == "7.0000", "a month with a day without hours: no partial sum, the cost of every day")
+r = qcell([U("2026-12-05", None, "", "not-available", c=3), U("2026-12-06", None, "", "not-available", c=4)], grain="monthly")
+check(len(r) == 1 and r[0]["quantity"]["stringValue"] == "not complete for this month" and r[0]["cost"]["decimalValue"] == "7.0000", "a month with no day that has hours: the same text, the cost stays")
+r = qcell(part, grain="daily")
+check(r[0]["quantity"]["decimalValue"] == "2.0000" and r[1]["quantity"]["stringValue"] == "not available for this day", "the same days one by one: the day that has hours shows them")
+r = qcell([U("2026-12-05", 2, "core-hours", "ok"), U("2026-12-06", 2, "GiB-hours", "ok")], grain="monthly")
+check(r[0]["quantity"]["stringValue"] == "different units", "two units in one row are not added")
+r = qcell([U("2026-12-05", 0, "core-hours", "ok")])
+check(r[0]["quantity"]["decimalValue"] == "0.0000", "zero hours is a figure, not a missing one")
+broken = qcell([{**x, "usageState": "ok", "usage": x["usage"] or 0, "usageUnit": "core-hours"} for x in part], grain="monthly")
+check("decimalValue" in broken[0]["quantity"], "PLANTED FAULT: a day without hours passed as 0 gives a partial sum (the check above can fail)")
 
 # more rows than the cap are not cut
 many = [row("2026-12-01", "o", "t%d" % i, "web", "cpu", "USD", 1, 1) for i in range(2001)]
@@ -240,7 +268,7 @@ PAGE = total(plain)
 
 
 def keyed(r, key, value, share_q, share_c, untagged=False):
-    return {**r, "quantity": r["quantity"] * share_q, "cost": r["cost"] * share_c, "tagKey": key, "tagValue": value, **({"untagged": True} if untagged else {})}
+    return {**r, "quantity": r["quantity"] * share_q, "usage": r["usage"] * share_q, "cost": r["cost"] * share_c, "tagKey": key, "tagValue": value, **({"untagged": True} if untagged else {})}
 
 
 ONE = []
@@ -256,7 +284,7 @@ check(total(no_rem) != PAGE and cells_sum(no_rem) != PAGE, "PLANTED FAULT: the r
 TWO = []
 for r in BASE_ROWS:
     for ev, tv, sq in (("prod", "a", 0.25), ("prod", "", 0.25), ("", "a", 0.25), ("", "", 0.25)):
-        TWO.append({**r, "quantity": r["quantity"] * sq, "cost": r["cost"] * sq, "tags": {"env": ev, "team": tv}, "untaggedKeys": [k for k, v in (("env", ev), ("team", tv)) if v == ""]})
+        TWO.append({**r, "quantity": r["quantity"] * sq, "usage": r["usage"] * sq, "cost": r["cost"] * sq, "tags": {"env": ev, "team": tv}, "untaggedKeys": [k for k, v in (("env", ev), ("team", tv)) if v == ""]})
 two = filt({"month": "2026-12", "tagKey": "env,team", "costs": {"items": TWO}, "overview": OVER})
 check(total(two) == PAGE and cells_sum(two) == PAGE, "two tags: the cells of the grouped table add up to the page total of the plain table")
 check(sorted({r["tag"] for r in rows_of(two)}) == sorted(["env=–, team=–", "env=–, team=a", "env=prod, team=–", "env=prod, team=a"]), "two tags: key=value for each, a dash for a key the row has no value for (no English word in a cell that cannot be translated per key)")
@@ -383,11 +411,19 @@ def walk(o):
 
 for d in widgets:
     walk(d["spec"]["widgetData"])
-REUSED = {"app.showback.filter.tenant", "app.showback.usage.all-tenants", "app.showback.common.tenant"}
+REUSED = {"app.showback.common.unit", "app.showback.filter.tenant", "app.showback.usage.all-tenants", "app.showback.common.tenant"}
 check(None not in set().union(*used.values()), "every text key sits next to its English text in the widget")
 check(set(used) - REUSED <= set(texts) and set(texts) <= set(used) | REUSED | {"app.showback.costs.tab", "app.showback.costs.untagged", "app.showback.costs.not-measured-long", "app.showback.costs.use-not-measured-long"}, f"the texts file holds exactly the keys the tab uses (extra {sorted(set(texts) - set(used) - {"app.showback.costs.tab", "app.showback.costs.untagged", "app.showback.costs.not-measured-long", "app.showback.costs.use-not-measured-long"})}, missing {sorted(set(used) - REUSED - set(texts))})")
-check(all(set(texts[k]) == {"en", "it", "where", "params"} and texts[k]["where"] for k in texts), "every key has en, it, where and params")
-check(not any(ch in texts[k][l] for k in texts for l in ("en", "it") for ch in ("'", '"')), "typographic apostrophes and quotes only (no straight ' or \")")
+# the texts of the quantity, its unit and the average price (usage-texts.json): written by the cells' expressions, so each key is looked for there, next to its English text
+utexts = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "usage-texts.json")))
+helpers = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../helm/showback/templates/_helpers.tpl")).read() + open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../helm/showback/templates/portal/_composition-widgets.tpl")).read()
+for k, v in utexts.items():
+    pairs = (f'stringValue: "{v["en"]}", stringValueKey: "{k}"', f'"{v["en"]}": "{k}"', f'title: {v["en"]}\n        titleKey: {k}')
+    check(any(x in helpers for x in pairs) or k.endswith(".price-per") and f'stringValueKey: "{k}"' in helpers, f"{k}: written next to its English text {v['en']!r}")
+check(set(re.findall(r"app[.]showback[.]usage[.](?:unit-|different|not-available|average|price-)[a-z-]+", helpers)) == set(utexts), "usage-texts.json holds exactly the keys the cells use")
+texts_all = {**texts, **utexts}
+check(all(set(texts_all[k]) == {"en", "it", "where", "params"} and texts_all[k]["where"] for k in texts_all), "every key has en, it, where and params")
+check(not any(ch in texts_all[k][l] for k in texts_all for l in ("en", "it") for ch in ("'", '"')), "typographic apostrophes and quotes only (no straight ' or \")")
 check(texts["app.showback.costs.untagged"]["it"] == "Senza tag" and texts["app.showback.costs.tag-limit.description"]["params"] == [{"name": "max", "type": "number"}] and "{max}" in texts["app.showback.costs.tag-limit.description"]["en"] and "{max}" in texts["app.showback.costs.tag-limit.description"]["it"], "Senza tag; the limit is a parameter, not built into the text")
 lw = by(widgets, "sbc-taglimit")["spec"]["widgetData"]
 check(lw["descriptionParams"] == {"max": 5} and "5 tags" in lw["description"] and "5" not in texts["app.showback.costs.tag-limit.description"]["en"], "the notice passes the limit as a parameter")

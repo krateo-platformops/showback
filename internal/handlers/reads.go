@@ -262,5 +262,14 @@ func (h *handler) compositionItems(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, errors.New("composition items failed"))
 		return
 	}
+	inLedger := h.inLedger(r.Context())
+	for i := range items {
+		it := &items[i]
+		it.Figure = h.metrics.Of(it.Metric, []string{it.Unit}, it.Quantity, &it.LevelHours, inLedger)
+		if it.Cost != nil && it.Usage != nil && *it.Usage != 0 {
+			p := *it.Cost / *it.Usage
+			it.UsagePrice = &p
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }

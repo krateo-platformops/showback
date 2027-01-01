@@ -32,6 +32,7 @@ import (
 	"github.com/krateo-platformops/showback/internal/startup"
 	"github.com/krateo-platformops/showback/internal/store"
 	"github.com/krateo-platformops/showback/internal/telemetry"
+	"github.com/krateo-platformops/showback/internal/units"
 )
 
 // The fence report looks back this far and runs this often (it limits the report only: the fence itself has no horizon).
@@ -155,6 +156,15 @@ func main() {
 	}
 
 	opts := []handlers.Option{handlers.WithFreshness(cc), handlers.WithReady(gate.Ready)}
+	// USAGE_METRICS: which metrics are levels and which are counts, as JSON (the chart's usageMetrics). Unset, the built-in table applies.
+	if v := os.Getenv("USAGE_METRICS"); v != "" {
+		m, err := units.Parse(v)
+		if err != nil {
+			log.Error("USAGE_METRICS", slog.Any("err", err))
+			os.Exit(1)
+		}
+		opts = append(opts, handlers.WithUsageMetrics(m))
+	}
 	// GET /v1/credit: the credit state ConfigMap. Unset (the chart sets both with the composition pages), the endpoint answers 503; nothing
 	// here defaults to a cluster's names.
 	if ns, name := os.Getenv("CREDIT_STATE_NAMESPACE"), os.Getenv("CREDIT_STATE_NAME"); ns != "" || name != "" {

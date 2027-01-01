@@ -66,7 +66,7 @@ pick(.month // "") as $m | ((.composition // "") | tostring) as $c
 | { month: $m, composition: $c, name: (($l.attributes // {}).name // $c), blueprint: ($l.blueprint // ($items[0].blueprint // "")),
     state: (if $l == {} then "unknown" elif ($l.ended_at // null) != null then "ended" else "active" end),
     total: ([ $items[] | select(.status == "priced") | .cost ] | add // 0 | r4),
-    items: [ $items[] | { metric: .metric, class: (.class // ""), unit: (.unit // ""), currency: (.currency // ""), quantity: (.quantity // 0), status: .status, unitPrice: .unitPrice, cost: .cost } ],
+    items: [ $items[] | { metric: .metric, class: (.class // ""), unit: (.unit // ""), currency: (.currency // ""), u: .usage, uu: (.usageUnit // ""), us: (.usageState // "unit-not-set"), price: .usagePrice, status: .status, cost: .cost } ],
     resources: [ (.resources.items // [])[] | select(.type == "managed-resource") | { id: .resource_id, name: ((.attributes // {}).name // .resource_id), metric: .metric, class: ((.attributes // {}).class // ""), quantity: (.quantity // 0), unit: (.unit // ""), ended: ((.ended_at // null) != null), estimated: (.ended_estimated // false), startedAt: (.started_at // ""), endedAt: (.ended_at // "") } ],
     error: (.itemsError // .resourcesError // .compositionsError) }
 {{- end }}

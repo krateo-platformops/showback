@@ -51,3 +51,9 @@ tests:
   - it: refuses the charge source
     set: {auth.writers: [{user: "system:serviceaccount:a:b", sources: [charge]}]}
     asserts: [{failedTemplate: {}}]
+  - it: refuses a usage metric of another kind
+    set: {usageMetrics: {queue.depth: {kind: gauge}}}
+    asserts: [{failedTemplate: {}}]
+  - it: refuses an unknown field of a usage metric
+    set: {usageMetrics: {queue.depth: {kind: level, unit: x}}}
+    asserts: [{failedTemplate: {}}]
