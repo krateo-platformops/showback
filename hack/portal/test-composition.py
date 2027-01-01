@@ -329,7 +329,7 @@ wd, _ = resolve(tw, "costs-month", out)
 check(len(wd["options"]) == 12 and wd["options"][0]["value"] == THIS and wd["defaultValue"] == THIS, "month Select: the last twelve months, this one first")
 
 cmp_f = ras["showback-tenant-composition"]["spec"]["filter"]
-DETAIL = {"month": THIS, "composition": "c1", "compositions": {"items": LEDGER},
+DETAIL = {"month": "2026-12", "composition": "c1", "compositions": {"items": LEDGER},
           "items": {"items": [
               {"blueprint": "web-app", "metric": "storage.gib", "class": "ssd", "unit": "gib", "currency": "USD", "status": "priced", "quantity": 40, "unitPrice": 0.5, "cost": 20},
               {"blueprint": "web-app", "metric": "bucket.count", "class": "std", "unit": "bucket", "currency": "", "status": "unpriced", "quantity": 1, "unitPrice": None, "cost": None},
