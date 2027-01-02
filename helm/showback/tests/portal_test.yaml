@@ -234,6 +234,7 @@ tests:
             - {apiGroups: [templates.krateo.io], resources: [restactions], verbs: [get, list, watch, create, update, patch, delete]}
             - {apiGroups: [widgets.templates.krateo.io], resources: [flexes, pageheaders, selects, paragraphs, rows, cards, statistics, barcharts, tables, results], verbs: [get, list, watch, create, update, patch, delete]}
             - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, list, watch, create, update, patch, delete]}
+            - {apiGroups: [""], resources: [namespaces], verbs: [get]}
         documentIndex: 0
       - equal: {path: metadata.name, value: showback-kyverno-reports}
         documentIndex: 1

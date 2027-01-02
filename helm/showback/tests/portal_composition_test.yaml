@@ -28,7 +28,7 @@ tests:
         template: templates/tenant-view-guard-policy.yaml
       - notMatchRegex: {path: 'spec.validations[3].message', pattern: 'showback-tenant-costs'}
         template: templates/tenant-view-guard-policy.yaml
-      - lengthEqual: {path: rules, count: 3}
+      - lengthEqual: {path: rules, count: 4}
         template: templates/kyverno-rbac.yaml
         documentIndex: 0
   - it: refuses portal.composition.enabled without the portal
