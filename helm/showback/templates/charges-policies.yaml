@@ -75,7 +75,7 @@ spec:
 The tenant's read access to its own Charges: in every tenant namespace (krateo.io/tenant=true and a non-empty krateo.io/tenant-user label),
 a namespaced Role (get and list on charges) and a RoleBinding to the user of the label. The user is read from the label, never from the
 namespace name; never a ClusterRole. With the namespace label identity.krateo.io/access at the exact value "none" the Role has no rules
-(showback.accessList), so the user reads none of them.
+(showback.accessList), so the user reads none of them; the same where the namespace is no tenant's any more.
 */}}
 {{- $docs := list }}
 {{- range $d := regexSplit "\n---\n" (include "showback.charges.tenantObjects" (dict "ns" "__NS__" "user" "__USER__" "root" .)) -1 }}
@@ -103,11 +103,8 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [namespaces]
-    objectSelector:
-      matchLabels:
-        krateo.io/tenant: "true"
   variables:
-    {{- include "showback.accessVariables" . | nindent 4 }}
+    {{- include "showback.accessVariables" (dict "policy" "showback-tenant-charges" "docs" $docs) | nindent 4 }}
     # The namespace and the user enter the objects as VALUES (the name of the namespace, variables.tenant), never as spliced text.
     - name: access
       expression: |-

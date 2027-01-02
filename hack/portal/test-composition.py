@@ -77,6 +77,8 @@ for g in givers:
     free, none = (L.policy_objects(g, "acme", "acme", blocked=b) for b in (False, True))
     check(none == L.emptied(free) and sum(1 for d in free if d["kind"] == "Role" and d["rules"]) == 1 == sum(1 for d in none if d["kind"] == "Role"),
           f"{g['metadata']['name']}: with access=none the same objects, the Role without rules")
+    lost = L.policy_objects(g, "acme", "", former=True)
+    check(lost == [d for d in none if d["kind"] == "Role"] and len(lost) == 1, f"{g['metadata']['name']}: where the tenant label is gone, the same Role without rules and nothing else")
     check(L.access_reads_now(g), f"{g['metadata']['name']}: tenant, user and block are read from the namespace when the Role is written")
 check(not [d for d in gen_ra if d["kind"] in ("Role", "RoleBinding")] and len(pol["spec"]["generate"]) == 1, "the RESTAction policy generates no Role and no RoleBinding, so it needs no access label")
 tw = [d for d in gen if d["apiVersion"].startswith(L.GROUP)]

@@ -149,29 +149,29 @@ tests:
       - equal: {path: spec.evaluation.synchronize.enabled, value: true}
       - equal: {path: spec.evaluation.generateExisting.enabled, value: true}
       - equal: {path: spec.evaluation.skipBackgroundRequests, value: false}
-      - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {"krateo.io/tenant": "true"}}
+      - notExists: {path: spec.matchConstraints.objectSelector}
       # no condition on the labels the namespace had: who is a tenant is read when the Role is written
       - equal: {path: 'spec.matchConditions', value: [{name: not-listed-in-values, expression: '!(object.metadata.name in [])'}]}
       - equal: {path: 'spec.variables[0].expression', value: 'dyn(resource.Get("v1", "namespaces", "", object.metadata.name))'}
-      - matchRegex: {path: 'spec.variables[1].expression', pattern: '^variables.now != null && !has\(variables.now.metadata.deletionTimestamp\) && string\(variables.now.metadata.uid\) == string\(object.metadata.uid\) && variables.now.metadata.\?labels\[\?"krateo.io/tenant"\].orValue\(""\) == "true" && variables.now.metadata.\?labels\[\?"krateo.io/tenant-user"\].orValue\(""\) != ""$'}
-      - equal: {path: 'spec.variables[2].expression', value: 'variables.isTenant ? string(variables.now.metadata.labels["krateo.io/tenant-user"]) : ""'}
-      - matchRegex: {path: 'spec.variables[4].expression', pattern: '\] : \[\]$'}
+      - matchRegex: {path: 'spec.variables[2].expression', pattern: '^variables.stands && variables.now.metadata.\?labels\[\?"krateo.io/tenant"\].orValue\(""\) == "true" && variables.now.metadata.\?labels\[\?"krateo.io/tenant-user"\].orValue\(""\) != ""$'}
+      - equal: {path: 'spec.variables[3].expression', value: 'variables.isTenant ? string(variables.now.metadata.labels["krateo.io/tenant-user"]) : ""'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '\] : \(variables.leftover \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*\}\)\] : \[\]\)$'}
       - equal: {path: spec.generate, value: [{expression: 'generator.Apply(object.metadata.name, variables.access)'}]}
-      - matchRegex: {path: 'spec.variables[4].expression', pattern: '"kind": dyn\("Role"\)[\s\S]*"name": dyn\("showback-page-access"\)[\s\S]*"namespace": dyn\(string\(object.metadata.name\)\)'}
-      - matchRegex: {path: 'spec.variables[4].expression', pattern: '"kind": dyn\("RoleBinding"\)[\s\S]*"subjects": dyn\(\[dyn\(\{[^\]]*"name": dyn\(variables.tenant\)'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"kind": dyn\("Role"\)[\s\S]*"name": dyn\("showback-page-access"\)[\s\S]*"namespace": dyn\(string\(object.metadata.name\)\)'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"kind": dyn\("RoleBinding"\)[\s\S]*"subjects": dyn\(\[dyn\(\{[^\]]*"name": dyn\(variables.tenant\)'}
       # not the old name: Kyverno would skip the object, which carries the page policy's label
-      - notMatchRegex: {path: 'spec.variables[4].expression', pattern: 'ClusterRole|__NS__|__USER__|showback-page-reader|Flex'}
+      - notMatchRegex: {path: 'spec.variables[7].expression', pattern: 'ClusterRole|__NS__|__USER__|showback-page-reader|Flex'}
   - it: the access policy follows the access label, generating the Role without rules for "none"
     set: {portal.enabled: true, tenantView.enabled: true}
     template: templates/portal/tenant-access-generating-policies.yaml
     asserts:
-      - equal: {path: 'spec.variables[3].name', value: blocked}
-      - equal: {path: 'spec.variables[3].expression', value: 'variables.isTenant && variables.now.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
-      - equal: {path: 'spec.variables[4].name', value: access}
-      - matchRegex: {path: 'spec.variables[4].expression', pattern: '^variables.isTenant \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*"rules": variables.blocked \? dyn\(\[\]\) : dyn\(\[dyn\(\{'}
+      - equal: {path: 'spec.variables[4].name', value: blocked}
+      - equal: {path: 'spec.variables[4].expression', value: '!variables.isTenant || variables.now.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
+      - equal: {path: 'spec.variables[7].name', value: access}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '^variables.isTenant \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*"rules": variables.blocked \? dyn\(\[\]\) : dyn\(\[dyn\(\{'}
       # the match conditions never read the label: the policy must still run for a namespace with "none", to empty the Role
       - notMatchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'access'}
-      - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {"krateo.io/tenant": "true"}}
+      - notExists: {path: spec.matchConstraints.objectSelector}
   - it: after an upgrade, never at an install or an uninstall, a Job removes the old Roles and RoleBindings, by name only
     set: {portal.enabled: true, tenantView.enabled: true}
     template: templates/portal/access-cleanup.yaml

@@ -25,7 +25,9 @@ all of its widgets again once per widget.
 ---
 # In every tenant namespace (krateo.io/tenant=true and a non-empty krateo.io/tenant-user label): the namespaced Role and RoleBinding that let that
 # tenant's user read the {{ $p.page }} (the widgets and RESTActions by name; never a ClusterRole). The user is read from the label, never from the
-# namespace name. synchronize is on: an edited or deleted Role or RoleBinding is put back, and they go when the namespace stops being a tenant.
+# namespace name. synchronize is on: an edited or deleted Role or RoleBinding is put back. When the namespace stops being a tenant the Role stays without
+# rules. The policy looks at every namespace, so that it does this also at the next pass or start of Kyverno's controller; where there is no such Role it
+# makes nothing.
 # With the namespace label identity.krateo.io/access at the exact value "none" the Role has no rules, so the user reads nothing of the page; any
 # other value, or no label, gives the rules back. The Role is emptied, not removed (why: showback.accessList). The widgets stay.
 # The object names differ from those of the releases in which the page's own policy made them (showback-*-reader): Kyverno leaves an object alone that
@@ -51,16 +53,13 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [namespaces]
-    objectSelector:
-      matchLabels:
-        krateo.io/tenant: "true"
   {{- if $p.skipListed }}
   matchConditions:
     - name: not-listed-in-values
       expression: '!(object.metadata.name in {{ $root.Values.portal.tenant.namespaces | default list | toJson }})'
   {{- end }}
   variables:
-    {{- include "showback.accessVariables" $root | nindent 4 }}
+    {{- include "showback.accessVariables" (dict "policy" $p.name "docs" $parts.access) | nindent 4 }}
     - name: access
       expression: |-
         {{ include "showback.accessList" $parts.access }}

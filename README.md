@@ -859,7 +859,8 @@ Optional, with Kyverno (`policies.kyverno.io/v1` `ValidatingPolicy`, `MutatingPo
 - `showback-tenant-charges` (GeneratingPolicy): in every tenant namespace (label `krateo.io/tenant=true` and a non-empty `krateo.io/tenant-user`) a
   Role `showback-charges-reader` (get and list on `charges`) and a RoleBinding to the user of the label: a tenant reads the Charges of its own
   namespace only, never a ClusterRole. In a namespace with the label `identity.krateo.io/access=none` this Role and the Roles of the tenant pages
-  have no rules, so the user reads nothing there; without the label the rules are back. The grants Kyverno's background controller needs ship with the chart (`rbac.aggregateToKyverno`).
+  have no rules, so the user reads nothing there; without the label the rules are back. The same Roles stay without rules in a namespace that is no
+  longer a tenant's. The grants Kyverno's background controller needs ship with the chart (`rbac.aggregateToKyverno`).
 
 The service reads the resources with a dynamic client; with more than one replica the controllers run in each (idempotent writes).
 
@@ -882,7 +883,9 @@ A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds
   RESTAction policy, and generates in each the page widgets. A second one, `showback-tenant-page-access`, generates a namespaced Role
   and RoleBinding (both named `showback-page-access`) that let that tenant's user (the label's value) read exactly the page's widgets and the one
   RESTAction, and nothing else (never a ClusterRole). Tenants that exist at install are covered (`generateExisting`) and so are
-  tenants onboarded later: nobody edits values. `synchronize` is on for the Role, the RoleBinding and the RESTAction: a deleted or
+  tenants onboarded later: nobody edits values. The access policies look at every namespace
+  and decide by what it is at that moment: one that has lost the label keeps the Role without rules, one that never was a tenant's gets nothing (two
+  reads per policy). `synchronize` is on for the Role, the RoleBinding and the RESTAction: a deleted or
   edited one is put back at once. It is off for the widgets, because with it Kyverno writes all widgets of a page again once for every
   widget. A deleted part of the page comes back with Kyverno's next pass, by default within an hour; so does an edited one (`BACKGROUND_SCAN_INTERVAL` of its background controller, one hour by
   default), or as soon as its namespace changes.

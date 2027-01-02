@@ -66,7 +66,7 @@ pol_access = next(d for d in gen if d["kind"] == "GeneratingPolicy" and d["metad
 check(blocked == L.emptied(generated) and [d["rules"] for d in blocked if d["kind"] == "Role"] == [[]],
       f"access=none: the same {len(blocked)} objects, only the Role has no rules")
 check(blocked != generated and [d for d in generated if d["kind"] == "Role" and d["rules"]], "PLANTED CONTROL: without the label the same policies generate the Role with its rules")
-check(next(v["expression"] for v in pol_access["spec"]["variables"] if v["name"] == "blocked") == 'variables.isTenant && variables.now.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"',
+check(next(v["expression"] for v in pol_access["spec"]["variables"] if v["name"] == "blocked") == '!variables.isTenant || variables.now.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"',
       "the access label is read from the namespace itself, and only the exact value none blocks")
 check(not [d for d in gen if d["metadata"].get("namespace") == "acme"], "no static tenant objects when portal.tenant.namespaces is empty (the policy alone serves the tenants)")
 check(all(any(c["expression"] == '!(object.metadata.name in ["acme"])' for c in next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == n)["spec"]["matchConditions"]) for n in ("showback-tenant-page", "showback-tenant-page-access")), "a namespace rendered by Helm is skipped by both policies (never two owners)")

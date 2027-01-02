@@ -174,7 +174,7 @@ tests:
         documentIndex: 1
       - isKind: {of: GeneratingPolicy}
         documentIndex: 2
-      - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {krateo.io/tenant: "true"}}
+      - notExists: {path: spec.matchConstraints.objectSelector}
         documentIndex: 2
       # The tenant's read access: get and list on charges, in its own namespace, to the user of the label, never a ClusterRole.
       # Applied from the list `access`, in which the Role has no rules for a namespace marked identity.krateo.io/access=none.
@@ -184,17 +184,17 @@ tests:
         documentIndex: 2
       - equal: {path: 'spec.variables[0].expression', value: 'dyn(resource.Get("v1", "namespaces", "", object.metadata.name))'}
         documentIndex: 2
-      - equal: {path: 'spec.variables[3].expression', value: 'variables.isTenant && variables.now.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
+      - equal: {path: 'spec.variables[4].expression', value: '!variables.isTenant || variables.now.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
         documentIndex: 2
-      - matchRegex: {path: 'spec.variables[4].expression', pattern: '^variables.isTenant \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*"rules": variables.blocked \? dyn\(\[\]\) : dyn\(\[dyn\(\{'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '^variables.isTenant \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*"rules": variables.blocked \? dyn\(\[\]\) : dyn\(\[dyn\(\{'}
         documentIndex: 2
-      - matchRegex: {path: 'spec.variables[4].expression', pattern: '"resources": dyn\(\[dyn\("charges"\)\]\), "verbs": dyn\(\[dyn\("get"\), dyn\("list"\)\]\)'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"resources": dyn\(\[dyn\("charges"\)\]\), "verbs": dyn\(\[dyn\("get"\), dyn\("list"\)\]\)'}
         documentIndex: 2
-      - matchRegex: {path: 'spec.variables[4].expression', pattern: '"kind": dyn\("Role"\)'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"kind": dyn\("Role"\)'}
         documentIndex: 2
-      - matchRegex: {path: 'spec.variables[4].expression', pattern: '"namespace": dyn\(string\(object.metadata.name\)\)'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"namespace": dyn\(string\(object.metadata.name\)\)'}
         documentIndex: 2
-      - notMatchRegex: {path: 'spec.variables[4].expression', pattern: 'ClusterRole|__NS__|__USER__'}
+      - notMatchRegex: {path: 'spec.variables[7].expression', pattern: 'ClusterRole|__NS__|__USER__'}
         documentIndex: 2
       - notExists: {path: spec.matchConditions}
         documentIndex: 2
