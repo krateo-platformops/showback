@@ -254,12 +254,13 @@ tests:
       - equal: {path: 'spec.variables[5].name', value: utilizationPaths}
       - matchRegex: {path: 'spec.variables[5].expression', pattern: '/v1/utilization\?tenant=__TENANT__&series=false&"\s+\+ \$win'}
       - matchRegex: {path: 'spec.variables[5].expression', pattern: "by=composition&\"\\s+\\+ \\$win"}
-      # /v1/tags lists the tag keys and values of a tenant (a tag can be a person's name): no tenant RESTAction may reach it, and none of the
-      # three allow-lists names it, so a tenant namespace can read neither the catalogue nor a tag breakdown (tagKey/tag are not in an exact path).
-      - notMatchRegex: {path: 'spec.variables[3].expression', pattern: "/v1/tags"}
+      # /v1/tags lists the tag keys and values of a tenant (a tag can be a person's name): only showback-tenant-costs may reach it, for the tenant
+      # of its own namespace, through two exact paths (the choices, and the cost by the chosen tags). The other two allow-lists name neither.
+      - matchRegex: {path: 'spec.variables[3].expression', pattern: '"/v1/tags\?tenant=__TENANT__&from=" \+ \$r\[0\] \+ "&to=" \+ \$r\[1\] \}'}
+      - notMatchRegex: {path: 'spec.variables[3].expression', pattern: '/v1/tags(\?[^t]|\?tenant=[^_]|[^?])'}
+      - matchRegex: {path: 'spec.variables[3].expression', pattern: '"/v1/showback\?tenant=__TENANT__&granularity=monthly&from=" \+ \$r\[0\] \+ "&to=" \+ \$r\[1\] \+ \(if \(\$tk \| length\) > 0 then "&tagKey=" \+ \(\$tk\[0\] \| @uri\) else "" end\) \+ \(if \(\$tk \| length\) > 1 then "&tagKey=" \+ \(\$tk\[1\] \| @uri\) else "" end\) \+ \(if \(\$tk \| length\) > 2 then "&tagKey=" \+ \(\$tk\[2\] \| @uri\) else "" end\) \+ \(if \(\$tk \| length\) > 3 then "&tagKey=" \+ \(\$tk\[3\] \| @uri\) else "" end\) \+ \(if \(\$tk \| length\) > 4 then "&tagKey=" \+ \(\$tk\[4\] \| @uri\) else "" end\) \+ \(if \(\$tf \| length\) > 0 then "&tag=" \+ \(\$tf\[0\] \| @uri\) else "" end\) \+ \(if \(\$tf \| length\) > 1 then "&tag=" \+ \(\$tf\[1\] \| @uri\) else "" end\) \+ \(if \(\$tf \| length\) > 2 then "&tag=" \+ \(\$tf\[2\] \| @uri\) else "" end\) \+ \(if \(\$tf \| length\) > 3 then "&tag=" \+ \(\$tf\[3\] \| @uri\) else "" end\) \+ \(if \(\$tf \| length\) > 4 then "&tag=" \+ \(\$tf\[4\] \| @uri\) else "" end\) \}'}
       - notMatchRegex: {path: 'spec.variables[4].expression', pattern: "/v1/tags"}
       - notMatchRegex: {path: 'spec.variables[5].expression', pattern: "/v1/tags"}
-      - notMatchRegex: {path: 'spec.variables[3].expression', pattern: "[?&]tag=|tagKey=[^c]"}
       - notMatchRegex: {path: 'spec.variables[4].expression', pattern: "[?&]tag=|tagKey=[^c]"}
       - notMatchRegex: {path: 'spec.variables[5].expression', pattern: "[?&]tag=|tagKey=[^c]"}
       - matchRegex: {path: 'spec.variables[5].expression', pattern: '\(\.from // ""\) \| tostring \| if test\("\^\[0-9\]\{1,10\}\$"\) then \(tonumber \| todate\) else \. end\) as \$wf'}

@@ -41,7 +41,7 @@ jobs:
           version: v3.19.0
       # The script prints PASS or FAIL per step and ends red on one FAIL; it also checks that TestJWKSCAEndToEnd ran exactly
       # once in each of its three runs (count of its PASS line = 1, no SKIP line) and carries planted controls (an empty log
-      # must fail that check, a wrong CA must not verify). Node image and every other image: mirror.gcr.io by digest or ghcr.io/quay.io.
+      # must fail that check, a wrong CA must not verify, a path that breaks during the watch must turn it red). Node image and every other image: mirror.gcr.io by digest or ghcr.io/quay.io.
       - name: Run the CA end to end
         env:
           E2E_ONLY: "1"

@@ -127,13 +127,186 @@ spec:
     items: []
 {{- end }}
 
+{{/*
+The tag section of the tenant Costs page: the same two choices as the admin Costs tab ("Group by tag", "Only this tag") over the tenant's own tags of
+the month, and, once a tag is chosen, the total per currency, one row per tag value ("Untagged" a row of its own) and the rows behind them. The page
+root shows the section only when the month has tags (or they could not be read), so a tenant without tags sees the page without it.
+Texts: the keys of the admin tab. Call with ns and ke (the key extras).
+*/}}
+{{- define "showback.costs.tagWidgets" -}}
+{{- $ns := .ns -}}
+{{- $ke := .ke -}}
+{{- $defs := printf "%s\n%s\n%s" (include "showback.costs.exportDefs" .) "def cell(k; v): { valueKey: k, kind: \"jsonSchemaType\", type: \"string\", stringValue: (v | tostring) };\ndef num(k; n): { valueKey: k, kind: \"jsonSchemaType\", type: \"decimal\", decimalValue: (n | f4) };" (include "showback.costs.tagCellDef" .) | replace "\n" " " -}}
+{{- $tag := dict "valueKey" "tag" "title" "Tag" "titleKey" "app.showback.costs.col.tag" -}}
+{{- $cost := dict "valueKey" "cost" "title" "Cost" "titleKey" "app.showback.costs.col.cost" "numberFormat" "grouped" -}}
+{{- $currency := dict "valueKey" "currency" "title" "Currency" "titleKey" "app.showback.costs.col.currency" -}}
+{{- $rest := list
+  (dict "valueKey" "service" "title" "Service" "titleKey" "app.showback.costs.service")
+  (dict "valueKey" "metric" "title" "Metric" "titleKey" "app.showback.costs.col.metric")
+  (dict "valueKey" "quantity" "title" "Quantity" "titleKey" "app.showback.costs.col.quantity" "numberFormat" "grouped")
+  (dict "valueKey" "unit" "title" "Unit" "titleKey" "app.showback.common.unit") -}}
+{{- $plain := concat (list $cost $currency) $rest -}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: costs-tags-section
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-costs
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: [flexes, tables, paragraphs, alerts]
+    vertical: true
+    gap: middle
+    items: []
+  widgetDataTemplate:
+    # a failed read: the notice instead of a table that would say "no rows" for data that was not read; too many rows: no table
+    - forPath: items
+      expression: >-
+        ${ (if .tagsError == "choices" then [ "errors" ] else [ "filters" ] + (if .tagsError != null then [ "errors" ] elif .tagLimit then [ "limit" ] elif .tagTooMany then [ "narrow" ]
+           elif .tagSelected then [ "totals" ] + (if .tagGrouped then [ "values" ] else [] end) + [ "rows" ] + (if .tagGrouped then [ "note" ] else [] end) else [] end) end) | map({ resourceRefId: . }) }
+  resourcesRefs:
+    items:
+      {{- range $r := list (list "filters" "flexes" "filters") (list "errors" "alerts" "error") (list "limit" "alerts" "limit") (list "narrow" "alerts" "narrow") (list "totals" "tables" "totals") (list "values" "tables" "values") (list "rows" "tables" "rows") (list "note" "paragraphs" "note") }}
+      - {id: {{ index $r 0 }}, apiVersion: widgets.templates.krateo.io/v1beta1, resource: {{ index $r 1 }}, verb: GET, name: costs-tags-{{ index $r 2 }}, namespace: {{ $ns }}}
+      {{- end }}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: costs-tags-filters
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    allowedResources: [selects]
+    gap: middle
+    wrap: true
+    items:
+      - resourceRefId: key
+      - resourceRefId: only
+  resourcesRefs:
+    items:
+      - {id: key, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: costs-tags-key, namespace: {{ $ns }}}
+      - {id: only, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: costs-tags-only, namespace: {{ $ns }}}
+{{- range $s := list (dict "n" "key" "param" "tagKey" "prefix" "Group by tag" "pk" "app.showback.costs.tag" "ph" "No grouping" "phk" "app.showback.costs.no-tag" "list" "tagKeys")
+                      (dict "n" "only" "param" "tag" "prefix" "Only this tag" "pk" "app.showback.costs.only-tag" "ph" "All rows" "phk" "app.showback.costs.all-tags" "list" "tagPairs") }}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Select
+metadata:
+  name: costs-tags-{{ $s.n }}
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-costs
+    namespace: {{ $ns }}
+  widgetData:
+    name: {{ $s.param }}
+    prefix: {{ $s.prefix }}
+    prefixKey: {{ $s.pk }}
+    placeholder: {{ $s.ph }}
+    placeholderKey: {{ $s.phk }}
+    queryParam: {{ $s.param }}
+    mode: multiple
+    allowClear: true
+    size: middle
+    options: []
+  widgetDataTemplate:
+    - forPath: options
+      expression: '${ [ (.{{ $s.list }} // [])[] | { label: ., value: . } ] }'
+  resourcesRefs:
+    items: []
+{{- end }}
+{{- range $a := list (dict "n" "error" "type" "error" "title" "Some of this data can't be read right now" "tk" "app.showback.admin.error.title" "d" "What could not be read is not shown below as empty. Try again in a few minutes." "dk" "app.showback.admin.error.description")
+                      (dict "n" "limit" "type" "warning" "title" "Too many tags chosen" "tk" "app.showback.costs.tag-limit.title" "d" (printf "At most %s tags can be grouped or filtered at once. Remove some and apply again." (include "showback.costs.maxTags" .)) "dk" "app.showback.costs.tag-limit.description" "max" true)
+                      (dict "n" "narrow" "type" "warning" "title" "Too many rows to show or export" "tk" "app.showback.costs.narrow.title") }}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: costs-tags-{{ $a.n }}
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    type: {{ $a.type }}
+    showIcon: true
+    title: {{ $a.title | quote }}
+    titleKey: {{ $a.tk }}
+    {{- if $a.d }}
+    description: {{ $a.d | quote }}
+    descriptionKey: {{ $a.dk }}
+    {{- end }}
+    {{- if $a.max }}
+    descriptionParams:
+      max: {{ include "showback.costs.maxTags" $ }}
+    {{- end }}
+  resourcesRefs:
+    items: []
+{{- end }}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: costs-tags-note
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  widgetData:
+    text: "Untagged means the row has no value for the tag chosen, not that it has no tag at all. With several tags, – stands for no value. Each tag in “Only this tag” must be a different tag; a row must have all of them."
+    textKey: app.showback.costs.tag-note
+  resourcesRefs:
+    items: []
+{{- range $t := list
+  (dict "n" "totals" "list" "tagTotals" "cols" (list $currency (dict "valueKey" "cost" "title" "Total of the rows below" "titleKey" "app.showback.costs.col.total" "numberFormat" "grouped")) "row" "cell(\"currency\"; .currency), num(\"cost\"; .c)")
+  (dict "n" "values" "list" "tagValues" "cols" (list $tag $cost $currency) "row" "tcell(.), num(\"cost\"; .c), cell(\"currency\"; .currency)")
+  (dict "n" "rows" "list" "tagRows" "cols" $plain "row" "(if $grouped then tcell(.) else empty end), num(\"cost\"; .c), cell(\"currency\"; .currency), cell(\"service\"; .service), cell(\"metric\"; .metric), (if .us == \"ok\" then num(\"quantity\"; .u) else uwhy(\"quantity\"; true) end), uname(\"unit\")" "grouped" (concat (list $tag) $plain)) }}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: costs-tags-{{ $t.n }}
+  namespace: {{ $ns }}
+spec:
+  keyExtras: {{ $ke }}
+  apiRef:
+    name: showback-tenant-costs
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    size: middle
+    pagination:
+      defaultPageSize: 20
+      hideOnSinglePage: true
+    columns:
+      {{- toYaml $t.cols | nindent 6 }}
+    dataSource: []
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${ {{ $defs }} {{ if eq $t.n "rows" }}{{ include "showback.usageCells" . | replace "\n" " " }} {{ end }}(.tagGrouped // false) as $grouped | [ (.{{ $t.list }} // [])[] | [ {{ $t.row }} ] ] }
+    {{- if $t.grouped }}
+    - forPath: columns
+      expression: >-
+        ${ if (.tagGrouped // false) then {{ $t.grouped | toJson }} else {{ $t.cols | toJson }} end }
+    {{- end }}
+  resourcesRefs:
+    items: []
+{{- end }}
+{{- end }}
+
 {{- define "showback.costs.plan" -}}
 {{ include "showback.costs.coveragePlanDef" "costs" }}
 def util: [ { id: "util", resource: "flexes", name: "costs-util-section" } ];
+def tagsec: if (.tagsError // null) != null or ((.tagKeys // []) | length) > 0 then [ { id: "tags", resource: "flexes", name: "costs-tags-section" } ] else [] end;
 def plan: if (.composition // "") != "" then [ { id: "detail-header", resource: "pageheaders", name: "costs-detail-header" }, { id: "filters", resource: "flexes", name: "costs-filters" }, { id: "back", resource: "buttons", name: "costs-back" }, { id: "items-heading", resource: "paragraphs", name: "costs-heading-items" }, { id: "items", resource: "tables", name: "costs-items" }, { id: "resources-heading", resource: "paragraphs", name: "costs-heading-resources" }, { id: "resources", resource: "tables", name: "costs-resources" }, { id: "util-comps", resource: "flexes", name: "costs-util-comps-section" } ]
   else [ { id: "header", resource: "pageheaders", name: "costs-header" }, { id: "filters", resource: "flexes", name: "costs-filters" } ]
     + covitems
-    + (if (.lines | length) > 0 then [ { id: "tiles", resource: "rows", name: "costs-tiles" }, { id: "heading", resource: "paragraphs", name: "costs-heading-compositions" }, { id: "compositions", resource: "tables", name: "costs-compositions" } ] else [ { id: "empty", resource: "results", name: "costs-empty" } ] end)
+    + (if (.lines | length) > 0 then [ { id: "tiles", resource: "rows", name: "costs-tiles" }, { id: "heading", resource: "paragraphs", name: "costs-heading-compositions" }, { id: "compositions", resource: "tables", name: "costs-compositions" } ] + tagsec else [ { id: "empty", resource: "results", name: "costs-empty" } ] end)
     + util end;
 {{- end }}
 
@@ -144,6 +317,8 @@ def plan: if (.composition // "") != "" then [ { id: "detail-header", resource: 
 {{- $ke := "[month, composition]" -}}
 {{- $keR := "[month, composition, range, from, to]" -}}
 {{- $keU := "[range, from, to, composition]" -}}
+{{- $keT := "[month, composition, tagKey, tag]" -}}
+{{- $keP := "[month, composition, range, from, to, tagKey, tag]" -}}
 {{- $defs := include "showback.costs.defs" . | replace "\n" " " -}}
 {{- $plan := include "showback.costs.plan" . | replace "\n" " " -}}
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -159,10 +334,10 @@ metadata:
     krateo.io/nav-label-key: app.showback.nav.costs
     krateo.io/nav-icon: {{ $nav.icon | quote }}
     krateo.io/nav-order: {{ $nav.order | quote }}
-    krateo.io/filter-keys: "month,composition,range,from,to"
+    krateo.io/filter-keys: "month,composition,range,from,to,tagKey,tag"
     krateo.io/verbose: "true"
 spec:
-  keyExtras: {{ $keR }}
+  keyExtras: {{ $keP }}
   apiRef:
     name: showback-tenant-costs
     namespace: {{ $ns }}
@@ -661,7 +836,7 @@ spec:
   widgetDataTemplate:
     - forPath: dataSource
       expression: >-
-        ${ {{ $defs }} {{ include "showback.usageCells" . | replace "\n" " " }} [ (.items // [])[] | [
+        ${ {{ $defs }} {{ include "showback.usageCells" . | replace "\n" " " }} ({ "core-hours": "app.showback.usage.price-per-core-hours", "GiB-hours": "app.showback.usage.price-per-gib-hours", "MiB-hours": "app.showback.usage.price-per-mib-hours", "instance-hours": "app.showback.usage.price-per-instance-hours", "floating-IP-hours": "app.showback.usage.price-per-floating-ip-hours", "composition-hours": "app.showback.usage.price-per-composition-hours", "compositions": "app.showback.usage.price-per-compositions" }) as $priceKeys | [ (.items // [])[] | [
              cell("metric"; .metric),
              cell("class"; (.class // "")),
              (if .us == "ok" then { valueKey: "quantity", kind: "jsonSchemaType", type: "decimal", decimalValue: (.u | money | tostring) } else uwhy("quantity"; true) end),
@@ -670,7 +845,7 @@ spec:
               elif .status != "priced" then cell("unitPrice"; "") + { stringValue: "No price set", stringValueKey: "app.showback.tenant.not-priced", color: "gray" }
               elif .price == null then cell("unitPrice"; "") + { stringValue: "not available", stringValueKey: "app.showback.usage.price-not-available", color: "gray" }
               elif .uu == .currency then cell("unitPrice"; "")
-              else (.uu | sub("s$"; "")) as $one | (.price | uprice) as $p | cell("unitPrice"; $p + " " + .currency + " per " + $one) + (if ($p | startswith("<")) then {} else { stringValueKey: "app.showback.usage.price-per", stringValueParams: { price: $p, currency: .currency, unit: $one } } end) end),
+              else (.uu | sub("s$"; "")) as $one | (.price | uprice) as $p | cell("unitPrice"; $p + " " + .currency + " per " + $one) + (if ($p | startswith("<")) then {} elif $priceKeys[.uu] then { stringValueKey: $priceKeys[.uu], stringValueParams: { price: $p, currency: .currency } } else { stringValueKey: "app.showback.usage.price-per", stringValueParams: { price: $p, currency: .currency, unit: $one } } end) end),
              (if .status == "priced" then { valueKey: "cost", kind: "jsonSchemaType", type: "decimal", decimalValue: (.cost | fix2) }
               elif .status == "showback_only" then { valueKey: "cost", kind: "tag", stringValue: "Measured, not billed", stringValueKey: "app.showback.common.not-billed", color: "info" }
               else { valueKey: "cost", kind: "tag", stringValue: "No price set", stringValueKey: "app.showback.tenant.not-priced", color: "warning" } end)
@@ -813,6 +988,8 @@ spec:
     level: 4
   resourcesRefs:
     items: []
+---
+{{ include "showback.costs.tagWidgets" (dict "ns" $ns "ke" $keT) }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex

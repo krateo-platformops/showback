@@ -32,7 +32,7 @@
  "app.showback.usage.price-per": {
   "en": "{price} {currency} per {unit}",
   "it": "{price} {currency} per {unit}",
-  "where": "Page of one composition, items table: the average price, for example 0.05 USD per core-hour (unit as the source names it). price is a plain decimal text with at most six decimals; an average price below 0.000001 is sent without this key",
+  "where": "Page of one composition, items table: the average price, for example 0.05 USD per core-hour (unit as the source names it). price is a plain decimal text with at most six decimals; an average price below 0.000001 is sent without this key; for a unit that has no sentence of its own",
   "params": [
    {
     "name": "price",
@@ -95,5 +95,110 @@
   "it": "composition",
   "where": "unit of a quantity",
   "params": []
+ },
+ "app.showback.usage.price-per-core-hours": {
+  "en": "{price} {currency} per core-hour",
+  "it": "{price} {currency} per ora-core",
+  "where": "Page of one composition, items table: the average price of a metric in core-hours. price is a plain decimal text with at most six decimals",
+  "params": [
+   {
+    "name": "price",
+    "type": "string"
+   },
+   {
+    "name": "currency",
+    "type": "string"
+   }
+  ]
+ },
+ "app.showback.usage.price-per-gib-hours": {
+  "en": "{price} {currency} per GiB-hour",
+  "it": "{price} {currency} per ora-GiB",
+  "where": "Page of one composition, items table: the average price of a metric in GiB-hours. price is a plain decimal text with at most six decimals",
+  "params": [
+   {
+    "name": "price",
+    "type": "string"
+   },
+   {
+    "name": "currency",
+    "type": "string"
+   }
+  ]
+ },
+ "app.showback.usage.price-per-mib-hours": {
+  "en": "{price} {currency} per MiB-hour",
+  "it": "{price} {currency} per ora-MiB",
+  "where": "Page of one composition, items table: the average price of a metric in MiB-hours. price is a plain decimal text with at most six decimals",
+  "params": [
+   {
+    "name": "price",
+    "type": "string"
+   },
+   {
+    "name": "currency",
+    "type": "string"
+   }
+  ]
+ },
+ "app.showback.usage.price-per-instance-hours": {
+  "en": "{price} {currency} per instance-hour",
+  "it": "{price} {currency} per ora-istanza",
+  "where": "Page of one composition, items table: the average price of a metric in instance-hours. price is a plain decimal text with at most six decimals",
+  "params": [
+   {
+    "name": "price",
+    "type": "string"
+   },
+   {
+    "name": "currency",
+    "type": "string"
+   }
+  ]
+ },
+ "app.showback.usage.price-per-floating-ip-hours": {
+  "en": "{price} {currency} per floating-IP-hour",
+  "it": "{price} {currency} per ora-IP floating",
+  "where": "Page of one composition, items table: the average price of a metric in floating-IP-hours. price is a plain decimal text with at most six decimals",
+  "params": [
+   {
+    "name": "price",
+    "type": "string"
+   },
+   {
+    "name": "currency",
+    "type": "string"
+   }
+  ]
+ },
+ "app.showback.usage.price-per-composition-hours": {
+  "en": "{price} {currency} per composition-hour",
+  "it": "{price} {currency} per ora-composition",
+  "where": "Page of one composition, items table: the average price of a metric in composition-hours. price is a plain decimal text with at most six decimals",
+  "params": [
+   {
+    "name": "price",
+    "type": "string"
+   },
+   {
+    "name": "currency",
+    "type": "string"
+   }
+  ]
+ },
+ "app.showback.usage.price-per-compositions": {
+  "en": "{price} {currency} per composition",
+  "it": "{price} {currency} per composition",
+  "where": "Page of one composition, items table: the average price of a metric in compositions. price is a plain decimal text with at most six decimals",
+  "params": [
+   {
+    "name": "price",
+    "type": "string"
+   },
+   {
+    "name": "currency",
+    "type": "string"
+   }
+  ]
  }
 }

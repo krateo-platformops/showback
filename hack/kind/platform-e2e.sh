@@ -620,4 +620,105 @@ expect "$(k -n alice get charge "$NAME" -o jsonpath='{.metadata.annotations.show
 expect "$(k -n alice get charge "$NAME" -o jsonpath='{.spec.description}')" "Support from the form" "the typed description reached the Charge"
 k -n alice delete charge "$NAME" --as boss --as-group admins >/dev/null
 
+step "11. Costs by tag on the tenant Costs page: two tenants, the same tag keys, different values"
+# Two new tenants (the namespace is not the tenant's name) whose usage carries the key `team`, with one value they share and one of their own,
+# and a key only one of them has. What the page shows is the whole RESTAction as the cluster holds it: each stage's path evaluated over the page's
+# query, read from a pod in snowplow's network position, and the RESTAction's own filter over the answers.
+for t in gina hank; do
+  k create ns "team-$t" >/dev/null; k label ns "team-$t" krateo.io/tenant=true "krateo.io/tenant-user=$t" >/dev/null
+  waitFor 180 sh -c "kubectl -n team-$t get restaction showback-tenant-costs && kubectl -n team-$t get flex costs-tags-section && kubectl -n team-$t get rolebinding showback-costs-reader" \
+    && pass "team-$t: the Costs page with the tag section was generated (the guard admitted its RESTAction)" || fail "team-$t: no Costs page"
+done
+cat <<'EOF2' | k apply --as boss --as-group admins -f - >/dev/null
+apiVersion: showback.krateo.io/v1alpha1
+kind: PriceList
+metadata: {name: e2e-tags}
+spec:
+  validFrom: "2026-01-01T00:00:00Z"
+  currency: USD
+  prices:
+    - {blueprint: tag-blueprint, metric: m.two, unitPrice: "2", per: unit-hour}
+    - {blueprint: tag-blueprint, metric: m.three, unitPrice: "3", per: unit-hour}
+EOF2
+waitFor 60 sh -c "[ \"\$(kubectl get pricelist e2e-tags -o jsonpath='{.status.loaded}')\" = true ]" && pass "the prices of this step are loaded" || fail "PriceList e2e-tags: $(k get pricelist e2e-tags -o jsonpath='{.status}')"
+MONTH=$(date -u +%Y-%m)
+use() { printf "('tag-%s-%s','o','%s','tag-blueprint','%s','%s',%s,'unit','%s-01 00:00:00','%s-01 01:00:00',%s,'e2e')" "$1" "$2" "$1" "$2" "$3" "$4" "$MONTH" "$MONTH" "$5"; }
+CH "INSERT INTO showback.usage_records (record_id, org, tenant, blueprint, resource_id, metric, quantity, unit, window_start, window_end, tags, source) VALUES
+ $(use gina r1 m.two 10 "{'team':'red','env':'prod'}"), $(use gina r2 m.three 5 "{'team':'red'}"), $(use gina r3 m.two 2 "{'team':'shared'}"), $(use gina r4 m.two 1 "{}"),
+ $(use hank r1 m.two 100 "{'team':'blue','owner':'zoe'}"), $(use hank r2 m.three 1 "{'team':'shared'}"), $(use hank r3 m.two 1 "{'owner':'zoe'}")" && pass "usage of both tenants stored" || fail "usage insert"
+for v in mv_showback_daily mv_showback_daily_by_tag mv_showback_daily_by_tags; do CH "SYSTEM REFRESH VIEW showback.$v" && CH "SYSTEM WAIT VIEW showback.$v" || fail "refresh $v"; done
+k -n $NS run tag-reader --restart=Never --labels=app.kubernetes.io/name=snowplow --image=mirror.gcr.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c --command -- sleep 3600 >/dev/null
+k -n $NS wait --for=condition=Ready pod/tag-reader --timeout=180s >/dev/null || fail "tag-reader pod"
+tget() { k -n $NS exec tag-reader -- curl -sS --max-time 10 -w '\n%{http_code}' "$SBU$1"; }
+page_of() { # page_of RESTACTION_JSON EXTRAS_JSON: what the RESTAction answers at /call
+  local ra=$1 acc=$2 extras=$2 st name ek out code body
+  while IFS= read -r st; do
+    name=$(jq -r .name <<<"$st"); ek=$(jq -r .errorKey <<<"$st")
+    out=$(tget "$(render_path "$(jq -r .path <<<"$st")" "$extras")"); code=${out##*$'\n'}; body=${out%$'\n'*}
+    if [ "$code" = 200 ]; then acc=$(jq -c --arg n "$name" --argjson b "$body" '.[$n] = $b' <<<"$acc"); else acc=$(jq -c --arg n "$ek" --arg c "$code" '.[$n] = $c' <<<"$acc"); fi
+  done < <(jq -c '.spec.api[]' <<<"$ra")
+  jq -c "$(jq -r .spec.filter <<<"$ra")" <<<"$acc"; }
+tags_page() { page_of "$(rapi "team-$1" showback-tenant-costs)" "$2"; }
+values() { jq -r '[.tagValues[] | (if .tagun then "(none)" else .tag end) + "=" + (.c / 10000 | tostring)] | join(" ")' <<<"$1"; }
+# The rule of this step, as a function so that the planted faults below go through the same check: no word of the other tenant anywhere in the answer, and
+# the values, the rows and the total of the grouping are all the tenant's own total.
+own_only() { # own_only ANSWER TOTAL OTHER_WORDS_REGEX
+  [ -n "$1" ] && ! grep -qwE "$3" <<<"$1" \
+    && jq -e --argjson t "$2" '.total == $t and .tagsError == null and ([.tagRows[].c] | add) == $t * 10000 and ([.tagValues[].c] | add) == $t * 10000 and ([.tagTotals[].c] | add) == $t * 10000' <<<"$1" >/dev/null; }
+OTHER_GINA='blue|owner|zoe|hank'; OTHER_HANK='red|env|prod|gina'
+G=$(tags_page gina "{\"month\":\"$MONTH\",\"tagKey\":\"team\"}"); H=$(tags_page hank "{\"month\":\"$MONTH\",\"tagKey\":\"team\"}")
+expect "$(jq -c '[.tagKeys, .tagPairs]' <<<"$G")" '[["env","team"],["env:prod","team:red","team:shared"]]' "gina's choices are her own keys and values"
+expect "$(jq -c '[.tagKeys, .tagPairs]' <<<"$H")" '[["owner","team"],["owner:zoe","team:blue","team:shared"]]' "hank's choices are his own keys and values"
+expect "$(values "$G")" "red=35 shared=4 (none)=2" "gina by team: her amounts, the value both use holds only hers, Untagged is a row"
+expect "$(values "$H")" "blue=200 shared=3 (none)=2" "hank by team: his amounts"
+own_only "$G" 41 "$OTHER_GINA" && pass "gina: nothing of hank in the answer, and values, rows and total all add up to 41" || fail "gina: $G"
+own_only "$H" 205 "$OTHER_HANK" && pass "hank: nothing of gina in the answer, and values, rows and total all add up to 205" || fail "hank: $H"
+M=$(tags_page gina "{\"month\":\"$MONTH\",\"tagKey\":\"team,env\"}"); own_only "$M" 41 "$OTHER_GINA" && pass "gina by two tags: still adds up to 41 ($(values "$M"))" || fail "gina, two tags: $M"
+F=$(tags_page gina "{\"month\":\"$MONTH\",\"tag\":\"team:red\"}"); expect "$(jq -c '[(.tagTotals[0].c / 10000), (.tagRows | length), .total]' <<<"$F")" "[35,2,41]" "gina, only team:red: 35 of her 41"
+N=$(tags_page gina "{\"month\":\"$MONTH\"}"); expect "$(jq -c '[.tagSelected, .tagRows, .tagKeys]' <<<"$N")" '[false,[],["env","team"]]' "nothing chosen: the choices and no table"
+A=$(page_of "$(rapi alice showback-tenant-costs)" "{\"month\":\"$MONTH\"}"); expect "$(jq -c '[.tagKeys, .tagPairs, .tagsError]' <<<"$A")" '[[],[],null]' "a tenant without tags has no choices (the page leaves the section out)"
+
+# A request changed by hand. Through the page: another tenant's name, its values, a parameter smuggled into a value: gina's own answer or nothing.
+for x in '"tenant":"hank"' '"tenant":"hank","org":"o","blueprint":"","granularity":"daily"' '"from":"2020-01-01","to":"2030-01-01","tenant":""'; do
+  expect "$(tags_page gina "{\"month\":\"$MONTH\",\"tagKey\":\"team\",$x}")" "$G" "gina with {$x}: exactly her own answer"
+done
+for x in '"tag":"team:blue"' '"tag":"owner:zoe"' '"tag":"team:blue&tenant=hank"' '"tag":"team:blue\\,x&tenant=hank#"' '"tagKey":"owner","tag":"team:blue"'; do
+  o=$(tags_page gina "{\"month\":\"$MONTH\",$x}")
+  expect "$(jq -c '[.tagRows, .tagValues, .tagTotals, .total, .tagKeys]' <<<"$o")" '[[],[],[],41,["env","team"]]' "gina with {$x}: no row, no amount, and her own choices"
+done
+o=$(tags_page gina "{\"month\":\"$MONTH\",\"tagKey\":\"owner\"}"); own_only "$o" 41 'blue|zoe|hank' && expect "$(values "$o")" "(none)=41" "gina by a key only hank uses: all Untagged, none of his values" || fail "gina by owner: $o"
+# Through a RESTAction of her own making: the guard (as cluster-admin, so nothing but the guard refuses), and no right to write one in the first place.
+TAGS_G=$(rapi team-gina showback-tenant-costs | jq -r '.spec.api[] | select(.name == "tags") | .path'); BY_G=$(rapi team-gina showback-tenant-costs | jq -r '.spec.api[] | select(.name == "byTag") | .path')
+contains "$TAGS_G" '"/v1/tags?tenant=gina&from="' "the choices are pinned to gina, from the label"
+for p in "$TAGS_G" "$BY_G"; do
+  allow_stage team-gina showback-tenant-costs "$p"
+  deny team-gina showback-tenant-costs "$(sed 's/tenant=gina/tenant=hank/' <<<"$p")"
+  deny team-gina showback-tenant-costs "$(sed 's/tenant=gina&//' <<<"$p")"
+  deny team-gina showback-tenant-costs "$(sed 's/tenant=gina/tenant=gina\&tenant=hank/' <<<"$p")"
+  deny team-hank showback-tenant-costs "$p"
+  deny team-gina showback-tenant-composition "$p"
+  deny team-gina my-tags "$p"
+done
+deny team-gina showback-tenant-costs "/v1/tags"
+deny team-gina showback-tenant-costs "/v1/tags?tenant=hank"
+deny team-gina showback-tenant-costs "/v1/showback?tenant=hank&tag=team:blue"
+k -n team-gina delete restaction showback-tenant-costs >/dev/null; waitFor 120 sh -c "kubectl -n team-gina get restaction showback-tenant-costs" || fail "team-gina: not regenerated"
+expect "$(tags_page gina "{\"month\":\"$MONTH\",\"tagKey\":\"team\"}")" "$G" "after the probes the generated RESTAction is back, with the same answer"
+for v in create update patch delete; do expect "$(k auth can-i $v restactions.templates.krateo.io -n team-gina --as gina 2>/dev/null)" no "gina cannot $v a RESTAction in her own namespace"; done
+expect "$(k auth can-i get restactions.templates.krateo.io/showback-tenant-costs -n team-gina --as gina 2>/dev/null)" yes "gina reads her own RESTAction"
+expect "$(k auth can-i get restactions.templates.krateo.io/showback-tenant-costs -n team-hank --as gina 2>/dev/null)" no "...and not hank's"
+for w in selects/costs-tags-key tables/costs-tags-values; do expect "$(k auth can-i get "${w%/*}.widgets.templates.krateo.io/${w#*/}" -n team-hank --as gina 2>/dev/null)" no "gina cannot read hank's $w"; done
+# The API itself: no tenant, and two.
+expect "$(tget /v1/tags | tail -1)" 401 "GET /v1/tags without a tenant and without an admin's token: 401"
+expect "$(tget '/v1/showback?tag=team:blue' | tail -1)" 401 "GET /v1/showback by a tag without a tenant: 401"
+expect "$(tget '/v1/tags?tenant=gina&tenant=hank' | tail -1)" 400 "GET /v1/tags with two tenants: 400"
+# PLANTED FAULTS, through the same check: a RESTAction that reads the other tenant's choices, one that names no tenant filter for the rows, and a lost Untagged row.
+RG=$(rapi team-gina showback-tenant-costs)
+for n in tags byTag; do
+  bad=$(page_of "$(jq -c --arg n "$n" '(.spec.api[] | select(.name == $n) | .path) |= sub("tenant=gina"; "tenant=hank")' <<<"$RG")" "{\"month\":\"$MONTH\",\"tagKey\":\"team\"}")
+  if own_only "$bad" 41 "$OTHER_GINA"; then fail "PLANTED FAULT not caught: the $n stage reads hank's"; elif grep -qw blue <<<"$bad"; then pass "PLANTED FAULT caught: a $n stage that reads the other tenant's shows his value"; else fail "the planted $n stage did not read hank's: $bad"; fi
+done
+bad=$(jq -c '.tagValues |= map(select(.tagun | not))' <<<"$G"); own_only "$bad" 41 "$OTHER_GINA" && fail "PLANTED FAULT not caught: the Untagged row is missing" || pass "PLANTED FAULT caught: without its Untagged row the values do not add up"
+k -n $NS delete pod tag-reader --wait=false >/dev/null
+
 echo; [ "$FAILS" -gt 0 ] && { echo "$FAILS check(s) failed"; exit 1; }; echo "platform pieces proven on kind"

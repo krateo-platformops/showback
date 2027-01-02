@@ -419,7 +419,7 @@ utexts = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 helpers = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../helm/showback/templates/_helpers.tpl")).read() + open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../helm/showback/templates/portal/_composition-widgets.tpl")).read()
 for k, v in utexts.items():
     pairs = (f'stringValue: "{v["en"]}", stringValueKey: "{k}"', f'"{v["en"]}": "{k}"', f'title: {v["en"]}\n        titleKey: {k}')
-    check(any(x in helpers for x in pairs) or k.endswith(".price-per") and f'stringValueKey: "{k}"' in helpers, f"{k}: written next to its English text {v['en']!r}")
+    check(any(x in helpers for x in pairs) or ".price-per" in k and re.search(r'(?:stringValueKey|"' + re.escape(v["en"].split(" per ")[-1].rstrip("s")) + r's?"): "' + re.escape(k) + '"', helpers) is not None, f"{k}: written next to its English text {v['en']!r}")
 check(set(re.findall(r"app[.]showback[.]usage[.](?:unit-|different|not-available|average|price-)[a-z-]+", helpers)) == set(utexts), "usage-texts.json holds exactly the keys the cells use")
 texts_all = {**texts, **utexts}
 check(all(set(texts_all[k]) == {"en", "it", "where", "params"} and texts_all[k]["where"] for k in texts_all), "every key has en, it, where and params")

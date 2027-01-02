@@ -1,4 +1,4 @@
-// Package usage says what a measured quantity means to a person.
+// Package units says what a measured quantity means to a person.
 //
 // A metric is either a LEVEL (cores, GiB: a record states how much was held during its window, so what was used is the level times the
 // window's length: core-hours) or a COUNT (requests, an amount: what was used is the sum itself). Neither the record nor its unit says which,
