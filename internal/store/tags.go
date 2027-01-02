@@ -25,6 +25,25 @@ var ReservedTagNames = map[string]bool{
 	"sandbox_run_id": true, "charge": true, "charge_type": true, "krateo.io/request-defaults": true,
 }
 
+// CollectorTagKeys are the keys the usage collector writes into the records it sends, to mark them (the record of a whole project, a window filled
+// afterwards, the last record of a project that is gone, the platform it was read from). Nobody tagged anything with them, so they are left out of
+// the tag catalogue and the per-tag-set rollup like the reserved names. They are a list of their own because they are never REFUSED in a record or a
+// revision: ValidateTags doesn't read this list. Exact keys, not the whole prefix: cmp.krateo.io/openstack-project is a tag people split costs by.
+var CollectorTagKeys = map[string]bool{
+	"cmp.krateo.io/project-row": true, "cmp.krateo.io/filled": true, "cmp.krateo.io/ended": true, "cmp.krateo.io/child": true,
+}
+
+// platformKeys are all keys that are not tags of the owner: what ddl/026 leaves out.
+func platformKeys() []string {
+	out := make([]string, 0, len(ReservedTagNames)+len(CollectorTagKeys))
+	for _, m := range []map[string]bool{ReservedTagNames, CollectorTagKeys} {
+		for k := range m {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 // ValidateTags refuses tags beyond the bounds: at most MaxTags entries; a key of 1..63 bytes of letters, digits and . _ / -; a value of
 // 1..63 bytes, valid UTF-8, no control character; and no reserved name as a key.
 func ValidateTags(tags map[string]string) error {

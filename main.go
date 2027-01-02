@@ -32,6 +32,7 @@ import (
 	"github.com/krateo-platformops/showback/internal/startup"
 	"github.com/krateo-platformops/showback/internal/store"
 	"github.com/krateo-platformops/showback/internal/telemetry"
+	"github.com/krateo-platformops/showback/internal/tenantaccess"
 	"github.com/krateo-platformops/showback/internal/units"
 )
 
@@ -51,6 +52,15 @@ func main() {
 			os.Exit(1)
 		}
 		log.Info("no budget alert is left")
+		return
+	}
+	// The chart's clean-up hook after an upgrade: remove the Roles and RoleBindings earlier releases made for the tenant pages. It needs no store.
+	if len(os.Args) > 1 && os.Args[1] == "remove-old-access" {
+		if err := removeOldAccess(log, os.Getenv("ACCESS_PAGES")); err != nil {
+			log.Error("removing the old access to the tenant pages", slog.Any("err", err))
+			os.Exit(1)
+		}
+		log.Info("no old access object is left")
 		return
 	}
 
@@ -562,4 +572,23 @@ func removeBudgetAlerts(namespace string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	return budget.RemoveAllAlerts(ctx, dyn, namespace, 20*time.Second, 2*time.Second)
+}
+
+// removeOldAccess waits at most 4 minutes (inside Helm's default hook wait) until no old Role or RoleBinding of a tenant page has been there for
+// 20 seconds. enabled lists the pages of this release, comma separated.
+func removeOldAccess(log *slog.Logger, enabled string) error {
+	if enabled == "" {
+		return errors.New("ACCESS_PAGES is required")
+	}
+	rc, err := rest.InClusterConfig()
+	if err != nil {
+		return err
+	}
+	dyn, err := dynamic.NewForConfig(rc)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	return tenantaccess.Remove(ctx, dyn, tenantaccess.Options{On: strings.Split(enabled, ","), Settle: 20 * time.Second, Every: 2 * time.Second, Log: log})
 }

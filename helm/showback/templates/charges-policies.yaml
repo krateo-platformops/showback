@@ -74,8 +74,8 @@ spec:
 {{- /*
 The tenant's read access to its own Charges: in every tenant namespace (krateo.io/tenant=true and a non-empty krateo.io/tenant-user label),
 a namespaced Role (get and list on charges) and a RoleBinding to the user of the label. The user is read from the label, never from the
-namespace name; never a ClusterRole. The namespace label identity.krateo.io/access with the exact value "none" leaves the user without the
-Role and the RoleBinding: both are applied from a list that is empty for such a namespace, which removes what the policy generated before.
+namespace name; never a ClusterRole. With the namespace label identity.krateo.io/access at the exact value "none" the Role has no rules
+(showback.accessList), so the user reads none of them.
 */}}
 {{- $docs := list }}
 {{- range $d := regexSplit "\n---\n" (include "showback.charges.tenantObjects" (dict "ns" "__NS__" "user" "__USER__" "root" .)) -1 }}
@@ -109,6 +109,9 @@ spec:
   matchConditions:
     - name: has-tenant
       expression: 'object.metadata.?labels["krateo.io/tenant-user"].orValue("") != ""'
+    # objectSelector also matches an update whose OLD object had the label; this looks at the namespace as it is now.
+    - name: is-tenant
+      expression: 'object.metadata.?labels["krateo.io/tenant"].orValue("") == "true"'
   variables:
     - name: tenant
       expression: 'string(object.metadata.labels["krateo.io/tenant-user"])'
@@ -117,7 +120,7 @@ spec:
     # The namespace and the user enter the objects as VALUES (the name of the namespace, variables.tenant), never as spliced text.
     - name: access
       expression: |-
-        variables.blocked ? [] : [{{ range $i, $d := $docs }}{{ if $i }}, {{ end }}{{ include "showback.celValue" $d }}{{ end }}]
+        {{ include "showback.accessList" $docs }}
   generate:
     - expression: generator.Apply(object.metadata.name, variables.access)
 {{- end }}

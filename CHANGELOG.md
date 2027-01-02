@@ -2,12 +2,25 @@
 
 ## Unreleased
 
+### Changed (a change of a tenant page writes each object once)
+
+- **What.** The policies of the tenant pages (Cost showback, Costs, Budgets) generate the widgets with `synchronize` off. With it on, Kyverno wrote all widgets of a page again once for every widget of it, at each change and at each pass, in every tenant namespace.
+- **Who may read a page** is a policy of its own now, with `synchronize` on: `showback-tenant-page-access`, `showback-tenant-costs-access`, `showback-tenant-budgets-access`. The Role and RoleBinding in a tenant namespace are named `showback-page-access`, `showback-costs-access`, `showback-budgets-access` (were `showback-*-reader`); what they allow is unchanged. A blocked customer's cost roles are emptied instead of removed (namespace label `identity.krateo.io/access=none`), the one for the charges too; without the label their rules are back. A namespace that is no longer a tenant's loses its access to the pages and to its charges.
+- **Different from before:** a deleted part of the page comes back with Kyverno's next pass, by default within an hour (before: at once). The same holds for an edited one. A tenant's user can do neither with this chart's rights.
+- **Before you upgrade:** nothing to set. A Job runs after every upgrade and removes the old Roles and RoleBindings once the new ones are there; it holds its rights (list and delete of those three names, get of the three new ones, get of namespaces) for the run only. **An upgrade takes at least 20 seconds longer.** The Job fails the upgrade when one is left after 4 minutes; its log names the object, what it waited for and what to do: `kubectl -n <release namespace> logs -l app.kubernetes.io/name=showback-access-cleanup --tail=5`. The users keep the page meanwhile. Run the upgrade again once the cause is gone; core-provider does that by itself and does not roll back.
+- **Going back:** the earlier release makes the old names again; for some seconds in between a tenant's user may not read the pages. Check afterwards that no Role or RoleBinding `showback-*-access` is left.
+
+### Changed (the usage collector's marks are not tags)
+
+- **What.** The keys `cmp.krateo.io/project-row`, `cmp.krateo.io/filled`, `cmp.krateo.io/ended` and `cmp.krateo.io/child`, with which cmp-usage-collector marks its records, are left out of the tag catalogue and the per-tag-set rollup, so they are no choice on a Costs page, for a tenant and for an administrator. `cmp.krateo.io/openstack-project` stays: costs can be split by it. Records that carry the marks are accepted and rated as before; no sum changes.
+- **Before you upgrade:** nothing. The first start recreates the per-tag-set rollup view; the table and every rolled-up day are kept. A saved read over several tags that names one of the four keys is refused; `/v1/showback` with a single `tagKey` answers as before. Going back keeps the recreated view.
+
 ### Added (a tenant splits its own costs by tag)
 
 - **What.** The tenant Costs page has the two choices of the admin Costs tab, **Group by tag** and **Only this tag**, over the tenant's own tags of the month picked: the total per currency, one row per tag value with *Untagged* as a row of its own, and the rows behind them by service and metric. The values and *Untagged* add up to the total of the page. At most 5 tags at once and 2000 rows; past either the page says so and shows no cut list. The quantity of each row has its unit. A month without tags shows the page as it was. A failed read shows a notice in this section and leaves the rest of the page alone.
 - **How.** Two more stages in `showback-tenant-costs`: `tags` (`GET /v1/tags`, the choices) and `byTag` (`GET /v1/showback` with the chosen tags). The tenant comes from the namespace's label, as in every other stage, and the guard policy admits exactly these two paths, for this RESTAction only.
 - **What a tenant can read now:** its own tag keys and values. The reader is the one person the page's Role is bound to. Values are shown as they were written, so personal names don't belong in tags.
-- **Before you upgrade:** nothing to set. The Role `showback-costs-reader` names eleven more widgets, `get` only, in the tenant's own namespace (reviewed in `hack/grants/tenant-grants.expected.yaml`); no new RESTAction and no ClusterRole. The frontend and frontend-crds floor is unchanged: the texts are the ones of the admin tab, and the average price has one sentence per unit (seven new keys `app.showback.usage.price-per-*`); an earlier frontend shows the English text. Going back to the previous chart removes the section; nothing is stored.
+- **Before you upgrade:** nothing to set. The tenant's Role for the Costs page names eleven more widgets, `get` only, in the tenant's own namespace (reviewed in `hack/grants/tenant-grants.expected.yaml`); no new RESTAction and no ClusterRole. The frontend and frontend-crds floor is unchanged: the texts are the ones of the admin tab, and the average price has one sentence per unit (seven new keys `app.showback.usage.price-per-*`); an earlier frontend shows the English text. Going back to the previous chart removes the section; nothing is stored.
 
 ### Added (the Costs pages show usage in core-hours and GiB-hours, with the unit)
 

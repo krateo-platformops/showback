@@ -1,0 +1,126 @@
+{{- /*
+Up to 0.18.3 the policies of the tenant pages made the Role and RoleBinding of the tenant's user themselves (showback-page-reader, showback-costs-reader,
+showback-budgets-reader). Policies of their own make them now, under new names (tenant-access-generating-policies.yaml), so the old
+ones have no policy any more. This Job deletes them after every upgrade; where none is
+left it only looks. In a namespace that keeps its access it waits until the new Role and RoleBinding are there, so nobody is without the page; in
+a blocked one it deletes at once. It takes only what carries Kyverno's labels of those policies. It ends red when something is left at its deadline.
+The ServiceAccount, ClusterRole and ClusterRoleBinding exist for the run only, failed or not; a failed Job stays, for its log.
+
+NOTHING RUNS AT AN UNINSTALL, for the reason given in budgets-alerts-cleanup.yaml. Never add a pre-delete or post-delete hook here.
+*/}}
+{{- if and .Values.portal.enabled .Values.tenantView.enabled }}
+{{- $name := printf "%s-access-cleanup" (include "showback.fullname" . | trunc 40 | trimSuffix "-") }}
+{{- $pages := list "page" }}
+{{- if include "showback.costs.on" . }}
+{{- $pages = append $pages "costs" }}
+{{- if .Values.compositionShowback.budgets.enabled }}{{ $pages = append $pages "budgets" }}{{ end }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+rules:
+  # the old objects, by name: a list with a name asks for that one name (metadata.name) in every namespace.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    resourceNames: [showback-page-reader, showback-costs-reader, showback-budgets-reader]
+    verbs: [list, delete]
+  # the objects that take their place, by name.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings]
+    resourceNames: [showback-page-access, showback-costs-access, showback-budgets-access]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded,hook-failed
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "showback.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 290
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: showback-access-cleanup
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ $name }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: cleanup
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [remove-old-access]
+          env:
+            # The pages this release still has: for one it no longer has nothing takes the old Role's place, so it isn't waited for.
+            - name: ACCESS_PAGES
+              value: {{ $pages | join "," | quote }}
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+{{- end }}

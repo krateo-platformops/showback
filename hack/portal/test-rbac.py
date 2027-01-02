@@ -34,7 +34,7 @@ finally:
     shutil.rmtree(tmp)
 
 # What the GeneratingPolicies generate in a tenant namespace.
-GENERATED = ("showback-tenant-page", "showback-tenant-costs", "showback-tenant-costs-page", "showback-tenant-restaction")
+GENERATED = ("showback-tenant-page", "showback-tenant-page-access", "showback-tenant-costs", "showback-tenant-costs-page", "showback-tenant-costs-access", "showback-tenant-restaction")
 generated = []
 for name in GENERATED:
     pol = next((d for d in docs if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name), None)

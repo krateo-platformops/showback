@@ -74,7 +74,7 @@ UsageRecord ──POST /v1/usage──▶ usage_records (ReplacingMergeTree, ded
 | `POST` | `/v1/usage` | Ingest UsageRecords (object or array). Idempotent: `recordId` defaults to a deterministic hash of the usage window **and its source** (`source`, org, tenant, blueprint, resource, metric, window start), so two sources never collide on one window. |
 | `POST` | `/v1/pricelists` | Upsert price periods; closes overlapping open periods. The next usage row is rated with them. |
 | `GET` | `/v1/pricelists` | List price periods. Needs a reader token (see [Read authorization](#read-authorization-breaking-since-the-composition-level-pages)). |
-| `GET` | `/v1/tags` | The tag keys and values found in a range (`from`, `to`, `tenant`, `blueprint`, `metric`), with the spend each carries. Read like `/v1/showback`. |
+| `GET` | `/v1/tags` | The tag keys and values found in a range (`from`, `to`, `tenant`, `blueprint`, `metric`), with the spend each carries. Read like `/v1/showback`. The platform's own keys are not in it (the marks of the usage collector, `cmp.krateo.io/project-row`, `filled`, `ended` and `child`, among them), and a read over several tags refuses them; `/v1/showback` with one of them as its single `tagKey` still answers; `cmp.krateo.io/openstack-project` is in it. |
 | `GET` | `/v1/showback` | Query rollups; name one `tenant` or send a reader token. Params: `org`, `tenant`, `blueprint`, `metric`, `from`, `to`, `granularity=daily\|monthly`, `tagKey` (`*` = all keys, `untagged` = null bucket), `tagValue`. With `tagKey=*` never sum the returned rows across different `tagKey` values (each key is a complete partitioning of spend). With one `tagKey` the rows are that key's values plus its remainder (`untagged: true`, empty `tagValue`): together the total. Several tags: `tag=key:value` (repeated, ANDed) and `tagKey` (repeated, group by) read a rollup where each record is in one row (`tags`, `untaggedKeys`), so any sum is exact. Each row also says what was used as a person reads it: `usage` and `usageUnit` (see [Usage as people read it](#usage-as-people-read-it)). |
 | `POST` | `/v1/admin/rerate` | Recompute a window (`from`, `to` required). |
 | `POST` | `/v1/admin/remeter` | Re-derive the ledger windows of a range (`from`, `to` required), then re-rate it. Admin writers only. See [Derivation](#derivation-and-the-checker). |
@@ -858,7 +858,8 @@ Optional, with Kyverno (`policies.kyverno.io/v1` `ValidatingPolicy`, `MutatingPo
   the object carried.
 - `showback-tenant-charges` (GeneratingPolicy): in every tenant namespace (label `krateo.io/tenant=true` and a non-empty `krateo.io/tenant-user`) a
   Role `showback-charges-reader` (get and list on `charges`) and a RoleBinding to the user of the label: a tenant reads the Charges of its own
-  namespace only, never a ClusterRole. The grants Kyverno's background controller needs ship with the chart (`rbac.aggregateToKyverno`).
+  namespace only, never a ClusterRole. In a namespace with the label `identity.krateo.io/access=none` this Role and the Roles of the tenant pages
+  have no rules, so the user reads nothing there; without the label the rules are back. The grants Kyverno's background controller needs ship with the chart (`rbac.aggregateToKyverno`).
 
 The service reads the resources with a dynamic client; with more than one replica the controllers run in each (idempotent writes).
 
@@ -878,17 +879,34 @@ A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds
   the same path text, so a tenant still reaches only its own rows.
 - Tenant page, for every tenant: the GeneratingPolicy `showback-tenant-page` (cluster-scoped, rendered when `portal.enabled`)
   watches namespaces labelled `krateo.io/tenant=true` with a non-empty `krateo.io/tenant-user` label, the same selector as the
-  RESTAction policy, and generates in each the page widgets and a namespaced Role and RoleBinding (both named
-  `showback-page-reader`) that let that tenant's user (the label's value) read exactly the page's widgets and the one
+  RESTAction policy, and generates in each the page widgets. A second one, `showback-tenant-page-access`, generates a namespaced Role
+  and RoleBinding (both named `showback-page-access`) that let that tenant's user (the label's value) read exactly the page's widgets and the one
   RESTAction, and nothing else (never a ClusterRole). Tenants that exist at install are covered (`generateExisting`) and so are
-  tenants onboarded later: nobody edits values. `synchronize` is on, as for the RESTAction: the page is removed with its
-  namespace, a deleted or edited object is put back, and a changed page reaches every tenant at the next `helm upgrade`. The objects are
+  tenants onboarded later: nobody edits values. `synchronize` is on for the Role, the RoleBinding and the RESTAction: a deleted or
+  edited one is put back at once. It is off for the widgets, because with it Kyverno writes all widgets of a page again once for every
+  widget. A deleted part of the page comes back with Kyverno's next pass, by default within an hour; so does an edited one (`BACKGROUND_SCAN_INTERVAL` of its background controller, one hour by
+  default), or as soon as its namespace changes.
+  **How long a pass takes** depends mostly on Kyverno's own limit of requests to the API server (`clientRateLimitQPS` of the background controller, 100 a
+  second by default). A pass writes about 100 objects per tenant namespace with every page on, with two requests each: about 2 seconds
+  per namespace at the default, so about 4 minutes for 120 namespaces (calculated). Measured with 122 to 124 namespaces and a limit of 200: 124 to
+  143 seconds, 93 objects per namespace. A pass must end before the next one begins, and a new namespace waits behind a pass that is running.
+  A changed page reaches every tenant at the next `helm upgrade`, and the page goes with its
+  namespace. After an uninstall the widgets stay in the tenant namespaces; nobody can read them, because the Role goes. The objects are
   rendered from the same template as the static path (`showback.portal.tenantObjects`), so they cannot drift.
   The grants Kyverno's controllers need ship with the chart (`rbac.aggregateToKyverno`, default true): ClusterRoles labelled
   `rbac.kyverno.io/aggregate-to-background-controller` (create/update/patch/delete on the RESTAction and, with `portal`, on exactly the
   ten widget kinds of the page, `roles` and `rolebindings`; to create the tenant Role the controller must hold what it grants, which
   these cover) and `aggregate-to-reports-controller` (read RESTActions). They are for Kyverno's own controllers, never bound to a
   tenant. Set it false only when the Kyverno install values carry the same grants.
+- **After an upgrade a Job removes the old access objects.** Up to 0.18.3 the Role and RoleBinding of each tenant page were named
+  `showback-page-reader`, `showback-costs-reader` and `showback-budgets-reader` and came from the page's own policy. The Job `<release>-access-cleanup`
+  deletes them once the new ones are there (at once in a namespace with `identity.krateo.io/access=none`), and only those with Kyverno's label of that
+  policy. It runs after every upgrade for at least 20 seconds and fails the upgrade when something is left after 4 minutes: the
+  Job's log names each object, what it waited for and what to do, and the users keep the page meanwhile. Once the cause is gone, run the upgrade again;
+  core-provider repeats a failed upgrade by itself and does not roll back (its status names only the Job that failed, read the details with
+  `kubectl -n <release namespace> logs -l app.kubernetes.io/name=showback-access-cleanup --tail=5`). Its rights exist for the run only. Going back to an earlier release: its policies make the old names again and Kyverno removes the
+  new ones with their policies; for some seconds in between a
+  tenant's user may not read the pages. Check afterwards that no Role or RoleBinding `showback-*-access` is left.
 - `portal.tenant.namespaces` and `portal.tenant.users` are DEPRECATED and kept only as an explicit override: a listed namespace
   is rendered by Helm (the same objects, the user read from its label at install or given in `users`; the render fails when it
   cannot tell who the user is) and the policy skips it, for a namespace whose label cannot be read. Leave them empty.
@@ -899,8 +917,8 @@ A fifth block, off by default (with it off the chart renders exactly what it ren
 `portal.enabled`, `tenantView.enabled` and `compositionShowback.enabled` (the admin page lists the resources that block installs) and Kyverno, and the
 frontend-crds floor of the chart (the widgets used are all declared there).
 
-- **Tenant "Costs" page** (sidebar `/costs`, generated in every tenant namespace by two GeneratingPolicies, `showback-tenant-costs` (the two RESTActions) and `showback-tenant-costs-page` (the widgets and a namespaced
-  Role and RoleBinding `showback-costs-reader` for that tenant's user only; two, so no policy expression outgrows the existing page policy): month to date, the AI credit used against the allowance (a bar), a data
+- **Tenant "Costs" page** (sidebar `/costs`, generated in every tenant namespace by three GeneratingPolicies, `showback-tenant-costs` (the RESTActions), `showback-tenant-costs-page` (the widgets, `synchronize` off as for the page above) and `showback-tenant-costs-access` (a namespaced
+  Role and RoleBinding `showback-costs-access` for that tenant's user only): month to date, the AI credit used against the allowance (a bar), a data
   status chip (up to date, or out of date with the failure class of the feed, or "no data reported yet"), and a table of the month's compositions with
   their blueprint, state and cost, including the tenant's child platform composition (`portal.composition.platformBlueprints`), then the tenant-wide
   **Charges** line, the AI usage and anything attributed to no composition, so the lines add up to the total. A click on a composition opens, on the same
@@ -941,7 +959,7 @@ frontend-crds floor of the chart (the widgets used are all declared there).
   tenant's own tags of the month, then the total per currency, one row per tag value (*Untagged* is a row of its own; several tags read `key=value, key=–`) and the rows by
   service and metric. All three tables are summed from the same whole ten-thousandths, and the values with *Untagged* add up to the month's total. The section is there only
   when the month has tags, or when they could not be read (then it holds a notice). The API's own words `*` and `untagged` are not taken as tag keys on this page.
-  Tag values are free text and are shown as they were written, to the one person the namespace belongs to (Role `showback-costs-reader`): **personal names don't belong in tags**.
+  Tag values are free text and are shown as they were written, to the one person the namespace belongs to (Role `showback-costs-access`): **personal names don't belong in tags**.
   Known limit: the *Month to date* tile adds up the amounts in USD only, as before; the tag tables show one total per currency, so they equal the tile when the prices are in USD.
   `hack/kind/platform-e2e.sh` (step 11) checks it with two tenants that use the same key with different values.
 - **Export of that view** (CSV, JSON or PDF) is the **Export control of the Table widget** that the chart does not replace: the frontend sends snowplow's

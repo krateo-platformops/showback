@@ -54,22 +54,22 @@ check(len(ten) == 15, f"tenant page: 15 widgets, a month filter but no tenant Se
 import re
 pol = next(d for d in gen if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-page")
 check(not any(v["name"] == "objects" for v in pol["spec"]["variables"]) and "json.unmarshal" not in json.dumps(pol["spec"]), "the policy parses no JSON string in CEL: the page is a generate template (Kyverno charges every CEL evaluation of a background request to one shared budget)")
-generated = L.template_objects(pol, "acme", "acme")
+generated = L.page_objects(gen, "showback-tenant-page", "acme", "acme")
 check(len(pol["spec"]["generate"][0]["template"]["value"]) > 1000 and "((object.metadata.name))" in pol["spec"]["generate"][0]["template"]["value"], "the namespace enters through the placeholder ((object.metadata.name))")
 static = [d for d in on if d["metadata"].get("namespace") == "acme" and d["kind"] != "GeneratingPolicy"]
 key = lambda d: (d["kind"], d["metadata"]["name"])
 check(len(generated) == len(static) == 17 and sorted(map(key, generated)) == sorted(map(key, static)), f"generated and static render the same objects ({len(generated)} and {len(static)}: 15 widgets, Role, RoleBinding)")
 check(all(g == next(d for d in static if key(d) == key(g)) for g in generated), "every generated object is identical to the static one, field for field")
-# 1c. the access label: a namespace marked identity.krateo.io/access=none gets the page but neither the Role nor the RoleBinding
-blocked = L.template_objects(pol, "acme", "acme", blocked=True)
-check(sorted(map(key, blocked)) == sorted(k for k in map(key, generated) if k[0] not in ("Role", "RoleBinding")) and len(blocked) == 15,
-      f"access=none: the 15 widgets stay, the Role and the RoleBinding are not generated ({len(blocked)})")
-check(sum(1 for d in generated if d["kind"] in ("Role", "RoleBinding")) == 2 and not [d for d in blocked if d["kind"] in ("Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding")],
-      "PLANTED CONTROL: without the label the same policy does generate the Role and the RoleBinding")
-check(next(v["expression"] for v in pol["spec"]["variables"] if v["name"] == "blocked") == 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"',
+# 1c. the access label: in a namespace marked identity.krateo.io/access=none the page is the same and the Role has no rules
+blocked = L.page_objects(gen, "showback-tenant-page", "acme", "acme", blocked=True)
+pol_access = next(d for d in gen if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-page-access")
+check(blocked == L.emptied(generated) and [d["rules"] for d in blocked if d["kind"] == "Role"] == [[]],
+      f"access=none: the same {len(blocked)} objects, only the Role has no rules")
+check(blocked != generated and [d for d in generated if d["kind"] == "Role" and d["rules"]], "PLANTED CONTROL: without the label the same policies generate the Role with its rules")
+check(next(v["expression"] for v in pol_access["spec"]["variables"] if v["name"] == "blocked") == 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"',
       "the access label is read from the namespace itself, and only the exact value none blocks")
 check(not [d for d in gen if d["metadata"].get("namespace") == "acme"], "no static tenant objects when portal.tenant.namespaces is empty (the policy alone serves the tenants)")
-check(any(c["expression"] == '!(object.metadata.name in ["acme"])' for c in next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-page")["spec"]["matchConditions"]), "a namespace rendered by Helm is skipped by the policy (never two owners)")
+check(all(any(c["expression"] == '!(object.metadata.name in ["acme"])' for c in next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == n)["spec"]["matchConditions"]) for n in ("showback-tenant-page", "showback-tenant-page-access")), "a namespace rendered by Helm is skipped by both policies (never two owners)")
 
 # 2. CRD validation, strict, plus the planted control
 for d in widgets:

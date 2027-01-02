@@ -104,8 +104,8 @@ escaped as `\((`, the template's own escape, before the placeholders are put in.
 {{- end }}
 
 {{/*
-The access label of a tenant namespace. A namespace that carries identity.krateo.io/access with the exact value "none" gets no
-Role and no RoleBinding for its user from the tenant page policies; any other value, or no label, leaves access as it is.
+The access label of a tenant namespace. In a namespace that carries identity.krateo.io/access with the exact value "none" the Roles of
+its user have no rules (showback.accessList); any other value, or no label, leaves access as it is.
 */}}
 {{- define "showback.accessLabel" -}}identity.krateo.io/access{{- end }}
 
@@ -144,6 +144,26 @@ dyn([ {{- join ", " $p -}} ])
 {{- end -}}
 {{- else -}}dyn({{ toJson . }})
 {{- end -}}
+{{- end }}
+
+{{/*
+The Roles and RoleBindings of a tenant's user (decoded, with the placeholders) as a CEL list, for every policy that gives a tenant access. In a
+namespace whose access is "none" (variables.blocked) each Role is the same Role WITHOUT RULES, never left out of the list: what is in the list
+is written at each change of the namespace and again at each of Kyverno's passes. Every policy that makes a Role for a tenant takes its list from here.
+Call: include "showback.accessList" $docs
+*/}}
+{{- define "showback.accessList" -}}
+{{- $items := list -}}
+{{- range $d := . -}}
+{{- if eq $d.kind "Role" -}}
+{{- $p := list -}}
+{{- range $k, $v := $d }}{{ $p = append $p (printf "%s: %s%s" ($k | toJson) (eq $k "rules" | ternary "variables.blocked ? dyn([]) : " "") (include "showback.celValue" $v)) }}{{ end -}}
+{{- $items = append $items (printf "dyn({%s})" (join ", " $p)) -}}
+{{- else -}}
+{{- $items = append $items (include "showback.celValue" $d) -}}
+{{- end -}}
+{{- end -}}
+[{{ join ", " $items }}]
 {{- end }}
 
 {{/*

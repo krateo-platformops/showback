@@ -41,7 +41,7 @@ check(not [d for d in off if "budgets" in d["metadata"].get("name", "") and d["k
       "budgets off: no Budgets page, no RESTAction, no policy is rendered")
 admin = [d for d in docs if d["metadata"].get("namespace") == NS and (d["metadata"]["name"].startswith("budgets-") or d["metadata"]["name"] in ("page-budgets-admin", "showback-budgets-platform"))]
 pol = next(d for d in docs if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-budgets-page")
-tenant = L.template_objects(pol, "acme", "acme")
+tenant = L.page_objects(docs, "showback-tenant-budgets-page", "acme", "acme")
 widgets = [d for d in admin + tenant if d["apiVersion"].startswith(L.GROUP)]
 na, nt = len([d for d in admin if d["apiVersion"].startswith(L.GROUP)]), len([d for d in tenant if d["apiVersion"].startswith(L.GROUP)])
 check((na, nt) == (8, 5), f"admin page: 8 widgets (page, header, table, empty, retry, create button, add form, change form); tenant page: 5 (page, header, table, empty, retry): {na}, {nt}")
@@ -309,8 +309,7 @@ def budget_widgets(extra):
     finally:
         shutil.rmtree(tmp)
     ad = [d for d in ds if d["metadata"].get("namespace") == NS and (d["metadata"]["name"].startswith("budgets-") or d["metadata"]["name"] == "page-budgets-admin") and d["apiVersion"].startswith(L.GROUP)]
-    p = next(d for d in ds if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-budgets-page")
-    return ds, ad + [d for d in L.template_objects(p, "acme", "acme") if d["apiVersion"].startswith(L.GROUP)]
+    return ds, ad + [d for d in L.page_objects(ds, "showback-tenant-budgets-page", "acme", "acme") if d["apiVersion"].startswith(L.GROUP)]
 word = re.compile(r"\btenants?\b", re.I)
 _, w_default = budget_widgets([])
 _, w_org = budget_widgets(["--set", "tenancy.word=organization"])

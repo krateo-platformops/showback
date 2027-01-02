@@ -177,14 +177,14 @@ tests:
       - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {krateo.io/tenant: "true"}}
         documentIndex: 2
       # The tenant's read access: get and list on charges, in its own namespace, to the user of the label, never a ClusterRole.
-      # Applied from the list `access`, which is empty for a namespace marked identity.krateo.io/access=none.
+      # Applied from the list `access`, in which the Role has no rules for a namespace marked identity.krateo.io/access=none.
       - equal: {path: 'spec.generate[0].expression', value: 'generator.Apply(object.metadata.name, variables.access)'}
         documentIndex: 2
       - lengthEqual: {path: spec.generate, count: 1}
         documentIndex: 2
       - equal: {path: 'spec.variables[1].expression', value: 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
         documentIndex: 2
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '^variables.blocked \? \[\] : \['}
+      - matchRegex: {path: 'spec.variables[2].expression', pattern: '^\[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*"rules": variables.blocked \? dyn\(\[\]\) : dyn\(\[dyn\(\{'}
         documentIndex: 2
       - matchRegex: {path: 'spec.variables[2].expression', pattern: '"resources": dyn\(\[dyn\("charges"\)\]\), "verbs": dyn\(\[dyn\("get"\), dyn\("list"\)\]\)'}
         documentIndex: 2
@@ -195,6 +195,7 @@ tests:
       - notMatchRegex: {path: 'spec.variables[2].expression', pattern: 'ClusterRole|__NS__|__USER__'}
         documentIndex: 2
       - notMatchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'access'}
+      - equal: {path: 'spec.matchConditions[1].expression', value: 'object.metadata.?labels["krateo.io/tenant"].orValue("") == "true"'}
         documentIndex: 2
 
   - it: ships the grants Kyverno's background controller needs for the tenant Role

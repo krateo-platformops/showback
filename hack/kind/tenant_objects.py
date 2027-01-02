@@ -9,13 +9,15 @@
   objects   RENDERED.yaml NS USER [NS USER]...
                                     what the chart's policies declare for those tenants, expanded offline from the policies' own text
                                     (generate templates as Kyverno renders them, the RESTAction literal evaluated), as a JSON List
+  writes    METRICS.txt G/R,G/R...  the creates, updates and patches of those group/resources so far, from the API server's metrics
+  managers  LIVE.json USERS.tsv     the field managers on the objects of those namespaces, comma separated (kubectl get --show-managed-fields)
   rename    LIST.json OLD=NEW...    the objects of the namespaces OLD with every string equal to OLD replaced by NEW
   compare   EXPECTED.json LIVE.json NS...
                                     the objects of those namespaces in both lists, without what differs by run (uid, timestamps,
                                     resourceVersion, managedFields, the trigger and policy labels Kyverno adds), field for field:
                                     prints a unified diff and exits 1 when they differ. No object, field or rule is excluded by name.
 """
-import copy, difflib, json, os, sys
+import copy, difflib, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "portal"))
@@ -91,6 +93,18 @@ def main():
         print(len(miss))
         for m in miss[:10]:
             print("missing", *m, file=sys.stderr)
+    elif cmd == "writes":
+        want, total = set(sys.argv[3].split(",")), 0.0
+        for line in open(sys.argv[2]):
+            if line.startswith("apiserver_request_total{"):
+                labels = dict(re.findall(r'(\w+)="([^"]*)"', line))
+                if f'{labels["group"]}/{labels["resource"]}' in want and labels["verb"] in ("POST", "PUT", "PATCH", "APPLY") and not labels["subresource"] and not labels["dry_run"]:
+                    total += float(line.rsplit(None, 1)[1])
+        print(int(total))
+    elif cmd == "managers":
+        tenants = {line.split()[0] for line in open(sys.argv[3])}
+        print(",".join(sorted({f.get("manager", "?") for i in json.load(open(sys.argv[2]))["items"] if i["metadata"].get("namespace") in tenants
+                               for f in i["metadata"].get("managedFields") or [{}]})))
     elif cmd == "objects":
         pairs = sys.argv[3:]
         print(json.dumps({"apiVersion": "v1", "kind": "List", "items": declared(sys.argv[2], list(zip(pairs[::2], pairs[1::2])))}))

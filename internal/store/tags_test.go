@@ -56,7 +56,7 @@ func TestValidateTags(t *testing.T) {
 	}
 }
 
-// The reserved names the rollup leaves out (ddl/026) are exactly store.ReservedTagNames: a name in one list and not the other would let a
+// The names the rollup leaves out (ddl/026) are exactly store.ReservedTagNames and store.CollectorTagKeys: a name in one list and not the other would let a
 // tag pose as a platform key, or hide a real tag.
 func TestReservedTagNamesMatchTheRollup(t *testing.T) {
 	raw, err := ddl.FS.ReadFile("026_mv_showback_daily_by_tags.sql")
@@ -64,15 +64,15 @@ func TestReservedTagNamesMatchTheRollup(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(raw)
-	for k := range ReservedTagNames {
+	for _, k := range platformKeys() {
 		if !strings.Contains(s, "'"+k+"'") {
 			t.Errorf("ddl/026 does not leave out the reserved name %q", k)
 		}
 	}
 	i := strings.Index(s, "has([")
 	j := strings.Index(s[i:], "]")
-	if n := strings.Count(s[i:i+j], "'") / 2; n != len(ReservedTagNames) {
-		t.Errorf("ddl/026 lists %d names, ReservedTagNames has %d", n, len(ReservedTagNames))
+	if n := strings.Count(s[i:i+j], "'") / 2; n != len(platformKeys()) {
+		t.Errorf("ddl/026 lists %d names, the platform has %d", n, len(platformKeys()))
 	}
 }
 

@@ -272,6 +272,33 @@ def policy_objects(policy, ns, user, blocked=False):
     return _expression_objects(policy, g[0], ns, user, blocked)
 
 
+ACCESS_POLICY = {"showback-tenant-page": "showback-tenant-page-access", "showback-tenant-costs-page": "showback-tenant-costs-access",
+                 "showback-tenant-budgets-page": "showback-tenant-budgets-access"}
+
+
+def emptied(objs):
+    """The same objects with no rules in their Roles: what a namespace with identity.krateo.io/access=none must get."""
+    return [{**d, "rules": []} if d["kind"] == "Role" else d for d in objs]
+
+
+def page_objects(docs, page, ns, user, blocked=False):
+    """Everything one tenant page consists of in namespace ns: what its policy makes (widgets, RESTActions; synchronize off) and then what its access
+    policy makes (the Role and the RoleBinding of the user; synchronize on). Refuses a page whose two parts are not separated that way."""
+    def pol(name):
+        return next(d for d in docs if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
+    w, a = pol(page), pol(ACCESS_POLICY[page])
+    sync = lambda p: p["spec"]["evaluation"]["synchronize"]["enabled"]
+    assert sync(w) is False and sync(a) is True, f"{page}: the widgets are not synchronized, the access is"
+    parts = policy_objects(w, ns, user, blocked), policy_objects(a, ns, user, blocked)
+    assert not [d for d in parts[0] if d["kind"] in ("Role", "RoleBinding")], f"{page}: the page's policy makes no Role and no RoleBinding"
+    assert all(d["kind"] in ("Role", "RoleBinding") for d in parts[1]), f"{page}: the access policy makes nothing else"
+    same = lambda p: [p["spec"]["matchConstraints"], [c for c in p["spec"]["matchConditions"] if c["name"] != "is-tenant"], p["spec"]["evaluation"]["generateExisting"]]
+    assert same(w) == same(a), f"{page}: both policies select the same namespaces"
+    assert [c["expression"] for c in a["spec"]["matchConditions"] if c["name"] == "is-tenant"] == ['object.metadata.?labels["krateo.io/tenant"].orValue("") == "true"'], \
+        f"{page}: a namespace that loses the tenant label loses the access"
+    return parts[0] + parts[1]
+
+
 def presets(widgets):
     """The URL-bound single Selects of ONE page that stand for a value while the address lacks their parameter: a `defaultValue`, or a
     widgetDataTemplate that writes one. frontend (up to 1.8.234) cannot hold two of them on one page: each takes the other's parameter into its own

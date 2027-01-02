@@ -35,6 +35,8 @@ try:
     check(len(schemas) > 20, f"loaded {len(schemas)} widget CRD schemas from frontend-crds {ver} (the chart's floor)")
     off = L.render(tmp, *BASE)
     on = L.render(tmp, *BASE, "--set", "portal.composition.enabled=true")
+    every = L.render(tmp, *BASE, "--set", "portal.composition.enabled=true", "--set", "compositionShowback.charges.policies.enabled=true",
+                     "--set", "compositionShowback.budgets.enabled=true", "--set", "compositionShowback.alert.enabled=false")
     gates = {}
     for name, args in {
         "no portal": ["--set", "tenantView.enabled=true", "--set", "compositionShowback.enabled=true", "--set", "portal.composition.enabled=true"],
@@ -59,15 +61,22 @@ def carried(name):
     """The JSON document a generating policy carries, with its placeholders substituted as the policy does."""
     pol = next(d for d in on if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
     check(not any(v["name"] == "objects" for v in pol["spec"]["variables"]) and "json.unmarshal" not in json.dumps(pol["spec"]), f"{name}: no JSON string is parsed in CEL: the objects are a generate template")
-    return pol, L.template_objects(pol, "acme", "acme")
+    return pol, L.page_objects(on, name, "acme", "acme") if name in L.ACCESS_POLICY else L.template_objects(pol, "acme", "acme")
 
 
 pol, gen_ra = carried("showback-tenant-costs")
 pol_page, gen_page = carried("showback-tenant-costs-page")
 gen = gen_ra + gen_page
-gen_page_blocked = L.template_objects(pol_page, "acme", "acme", blocked=True)
-check(not [d for d in gen_page_blocked if d["kind"] in ("Role", "RoleBinding")] and len(gen_page_blocked) == len(gen_page) - 2 and sum(1 for d in gen_page if d["kind"] in ("Role", "RoleBinding")) == 2,
-      "access=none: the tenant Costs page policy generates its widgets but neither its Role nor its RoleBinding (and without the label it does: planted control)")
+gen_page_blocked = L.page_objects(on, "showback-tenant-costs-page", "acme", "acme", blocked=True)
+check(gen_page_blocked == L.emptied(gen_page) and gen_page_blocked != gen_page, "access=none: the tenant Costs page is the same, only its Role has no rules (and without the label it has: planted control)")
+# Every policy of the chart that gives a tenant access follows the label, and by emptying its Roles: none may be added that leaves them out or ignores it.
+givers = [d for d in every if d["kind"] == "GeneratingPolicy" and '"kind": dyn("Role")' in json.dumps(d["spec"]).replace('\\"', '"')]
+check(sorted(d["metadata"]["name"] for d in givers) == ["showback-tenant-budgets-access", "showback-tenant-charges", "showback-tenant-costs-access", "showback-tenant-page-access"],
+      f"the policies that make a Role for a tenant: {sorted(d['metadata']['name'] for d in givers)}")
+for g in givers:
+    free, none = (L.policy_objects(g, "acme", "acme", blocked=b) for b in (False, True))
+    check(none == L.emptied(free) and sum(1 for d in free if d["kind"] == "Role" and d["rules"]) == 1 == sum(1 for d in none if d["kind"] == "Role"),
+          f"{g['metadata']['name']}: with access=none the same objects, the Role without rules")
 check(not [d for d in gen_ra if d["kind"] in ("Role", "RoleBinding")] and len(pol["spec"]["generate"]) == 1, "the RESTAction policy generates no Role and no RoleBinding, so it needs no access label")
 tw = [d for d in gen if d["apiVersion"].startswith(L.GROUP)]
 ras = {d["metadata"]["name"]: d for d in gen if d["kind"] == "RESTAction"}
