@@ -28,8 +28,8 @@ all of its widgets again once per widget.
 # namespace name. synchronize is on: an edited or deleted Role or RoleBinding is put back. When the namespace stops being a tenant the Role stays without
 # rules. The policy looks at every namespace, so that it does this also at the next pass or start of Kyverno's controller; where there is no such Role it
 # makes nothing.
-# With the namespace label identity.krateo.io/access at the exact value "none" the Role has no rules, so the user reads nothing of the page; any
-# other value, or no label, gives the rules back. The Role is emptied, not removed (why: showback.accessList). The widgets stay.
+# With the namespace label identity.krateo.io/access at the exact value "none" the Role has no rules and there is no RoleBinding, so the user
+# reads nothing of the page; any other value, or no label, gives both back. The Role is emptied, not removed (why: showback.accessList). The widgets stay.
 # The object names differ from those of the releases in which the page's own policy made them (showback-*-reader): Kyverno leaves an object alone that
 # carries another policy's label. The old ones are removed after the upgrade (access-cleanup.yaml).
 apiVersion: policies.kyverno.io/v1

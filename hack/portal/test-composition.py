@@ -68,15 +68,15 @@ pol, gen_ra = carried("showback-tenant-costs")
 pol_page, gen_page = carried("showback-tenant-costs-page")
 gen = gen_ra + gen_page
 gen_page_blocked = L.page_objects(on, "showback-tenant-costs-page", "acme", "acme", blocked=True)
-check(gen_page_blocked == L.emptied(gen_page) and gen_page_blocked != gen_page, "access=none: the tenant Costs page is the same, only its Role has no rules (and without the label it has: planted control)")
-# Every policy of the chart that gives a tenant access follows the label, and by emptying its Roles: none may be added that leaves them out or ignores it.
+check(gen_page_blocked == L.emptied(gen_page) and gen_page_blocked != gen_page, "access=none: the tenant Costs page is the same, its Role has no rules and there is no RoleBinding (and without the label there is: planted control)")
+# Every policy of the chart that gives a tenant access follows the label, by emptying its Role and leaving out the RoleBinding: none may be added that leaves the Role out or ignores the label.
 givers = [d for d in every if d["kind"] == "GeneratingPolicy" and '"kind": dyn("Role")' in json.dumps(d["spec"]).replace('\\"', '"')]
 check(sorted(d["metadata"]["name"] for d in givers) == ["showback-tenant-budgets-access", "showback-tenant-charges", "showback-tenant-costs-access", "showback-tenant-page-access"],
       f"the policies that make a Role for a tenant: {sorted(d['metadata']['name'] for d in givers)}")
 for g in givers:
     free, none = (L.policy_objects(g, "acme", "acme", blocked=b) for b in (False, True))
     check(none == L.emptied(free) and sum(1 for d in free if d["kind"] == "Role" and d["rules"]) == 1 == sum(1 for d in none if d["kind"] == "Role"),
-          f"{g['metadata']['name']}: with access=none the same objects, the Role without rules")
+          f"{g['metadata']['name']}: with access=none only the Role, without rules, and no RoleBinding")
     lost = L.policy_objects(g, "acme", "", former=True)
     check(lost == [d for d in none if d["kind"] == "Role"] and len(lost) == 1, f"{g['metadata']['name']}: where the tenant label is gone, the same Role without rules and nothing else")
     check(L.access_reads_now(g), f"{g['metadata']['name']}: tenant, user and block are read from the namespace when the Role is written")

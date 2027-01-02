@@ -177,7 +177,7 @@ tests:
       - notExists: {path: spec.matchConstraints.objectSelector}
         documentIndex: 2
       # The tenant's read access: get and list on charges, in its own namespace, to the user of the label, never a ClusterRole.
-      # Applied from the list `access`, in which the Role has no rules for a namespace marked identity.krateo.io/access=none.
+      # Applied from the list `access`, in which there is only the Role, without rules, for a namespace marked identity.krateo.io/access=none.
       - equal: {path: 'spec.generate[0].expression', value: 'generator.Apply(object.metadata.name, variables.access)'}
         documentIndex: 2
       - lengthEqual: {path: spec.generate, count: 1}
@@ -186,7 +186,7 @@ tests:
         documentIndex: 2
       - equal: {path: 'spec.variables[4].expression', value: '!variables.isTenant || variables.now.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
         documentIndex: 2
-      - matchRegex: {path: 'spec.variables[7].expression', pattern: '^variables.isTenant \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*"rules": variables.blocked \? dyn\(\[\]\) : dyn\(\[dyn\(\{'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '^variables.isTenant \? \(variables.blocked \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*"rules": variables.blocked \? dyn\(\[\]\) : dyn\(\[dyn\(\{'}
         documentIndex: 2
       - matchRegex: {path: 'spec.variables[7].expression', pattern: '"resources": dyn\(\[dyn\("charges"\)\]\), "verbs": dyn\(\[dyn\("get"\), dyn\("list"\)\]\)'}
         documentIndex: 2

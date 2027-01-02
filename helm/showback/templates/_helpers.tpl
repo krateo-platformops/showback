@@ -105,7 +105,7 @@ escaped as `\((`, the template's own escape, before the placeholders are put in.
 
 {{/*
 The access label of a tenant namespace. In a namespace that carries identity.krateo.io/access with the exact value "none" the Roles of
-its user have no rules (showback.accessList); any other value, or no label, leaves access as it is.
+its user have no rules and no RoleBinding (showback.accessList); any other value, or no label, leaves access as it is.
 */}}
 {{- define "showback.accessLabel" -}}identity.krateo.io/access{{- end }}
 
@@ -147,12 +147,15 @@ dyn([ {{- join ", " $p -}} ])
 {{- end }}
 
 {{/*
-The Role and RoleBinding of a tenant's user (decoded, with the placeholders) as a CEL list, for every policy that gives a tenant access. Three cases:
-  a tenant's namespace               both; where access is "none" (variables.blocked) the same Role WITHOUT RULES
+The Role and RoleBinding of a tenant's user (decoded, with the placeholders) as a CEL list, for every policy that gives a tenant access. Four cases:
+  a tenant's namespace               both
+  a tenant's, access is "none"       the same Role WITHOUT RULES, no RoleBinding (variables.blocked)
   no tenant's, our Role is there     that Role without rules (variables.leftover)
   no tenant's, no such Role          nothing
-A Role is emptied, never left out of the list: what is in the list is written at each change of the namespace, at each of Kyverno's passes and when its
-controller starts. Every policy that makes a Role for a tenant takes its variables (showback.accessVariables) and its list from here.
+The Role is emptied, never left out of the list: what is in the list is written at each change of the namespace, at each of Kyverno's passes and when its
+controller starts, so the access ends whatever else is there. The RoleBinding is left out, because Kyverno puts back what is in the list: whoever ends a
+person's access deletes every binding that names them and must find none afterwards. Every policy that makes a Role for a tenant takes its variables
+(showback.accessVariables) and its list from here.
 Call: include "showback.accessList" $docs
 */}}
 {{- define "showback.accessList" -}}
@@ -168,7 +171,7 @@ Call: include "showback.accessList" $docs
 {{- $items = append $items (include "showback.celValue" $d) -}}
 {{- end -}}
 {{- end -}}
-variables.isTenant ? [{{ join ", " $items }}] : (variables.leftover ? [{{ first $roles }}] : [])
+variables.isTenant ? (variables.blocked ? [{{ first $roles }}] : [{{ join ", " $items }}]) : (variables.leftover ? [{{ first $roles }}] : [])
 {{- end }}
 
 {{/*

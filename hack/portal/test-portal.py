@@ -67,11 +67,11 @@ for what, change in (("another selector on the page", lambda w, a: w["spec"]["ma
     try: L.page_objects(other, "showback-tenant-page", "acme", "acme"); seen = ""
     except AssertionError as e: seen = str(e)
     check("namespace" in seen, f"PLANTED CONTROL: {what} is refused ({seen})")
-# 1c. the access label: in a namespace marked identity.krateo.io/access=none the page is the same and the Role has no rules
+# 1c. the access label: in a namespace marked identity.krateo.io/access=none the page is the same, the Role has no rules and there is no RoleBinding
 blocked = L.page_objects(gen, "showback-tenant-page", "acme", "acme", blocked=True)
 pol_access = next(d for d in gen if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-page-access")
 check(blocked == L.emptied(generated) and [d["rules"] for d in blocked if d["kind"] == "Role"] == [[]],
-      f"access=none: the same {len(blocked)} objects, only the Role has no rules")
+      f"access=none: the same page, the Role without rules and no RoleBinding ({len(blocked)} objects)")
 check(blocked != generated and [d for d in generated if d["kind"] == "Role" and d["rules"]], "PLANTED CONTROL: without the label the same policies generate the Role with its rules")
 check(next(v["expression"] for v in pol_access["spec"]["variables"] if v["name"] == "blocked") == '!variables.isTenant || variables.now.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"',
       "the access label is read from the namespace itself, and only the exact value none blocks")

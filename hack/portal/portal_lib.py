@@ -162,7 +162,7 @@ def template_objects(policy, ns, user, blocked=False):
 def _cel_value(src, ns, tenant, path=None, blocked=False, former=False):
     """Evaluate the small CEL subset the showback-tenant-restaction policy is written in: map and list literals, single- and double-quoted
     strings, true/false, dyn(...), `'a' + variables.tenant + 'b'`, string(object.metadata.name), variables.tenant, variables.path, and
-    `variables.blocked ? A : B`, `variables.isTenant ? A : (variables.leftover ? B : [])`. With `former` the namespace has lost its tenant label and
+    `variables.blocked ? A : B`, `variables.isTenant ? (variables.blocked ? A : B) : (variables.leftover ? A : [])`. With `former` the namespace has lost its tenant label and
     still has the policy's Role; otherwise it is a tenant's.
     Anything else is a failure, never a silent pass."""
     pos = 0
@@ -290,14 +290,14 @@ def access_reads_now(p):
     v = {x["name"]: x["expression"] for x in p["spec"]["variables"]}
     old = set(re.findall(r"\bobject\.[A-Za-z_.?]+", " ".join(v.values()) + " ".join(c["expression"] for c in p["spec"].get("matchConditions", []))))
     return v["now"] == 'dyn(resource.Get("v1", "namespaces", "", object.metadata.name))' and old == {"object.metadata.name", "object.metadata.uid"} \
-        and v["access"].startswith("variables.isTenant ? [") and "] : (variables.leftover ? [" in v["access"] and v["access"].rstrip().endswith("] : [])") \
+        and v["access"].startswith("variables.isTenant ? (variables.blocked ? [") and "]) : (variables.leftover ? [" in v["access"] and v["access"].rstrip().endswith("] : [])") \
         and all(k in v["isTenant"] for k in ("variables.stands", '"krateo.io/tenant"', '"krateo.io/tenant-user"')) and "deletionTimestamp" in v["stands"] \
         and "objectSelector" not in p["spec"]["matchConstraints"] and "namespaceSelector" not in p["spec"]["matchConstraints"]
 
 
 def emptied(objs):
-    """The same objects with no rules in their Roles: what a namespace with identity.krateo.io/access=none must get."""
-    return [{**d, "rules": []} if d["kind"] == "Role" else d for d in objs]
+    """The same objects with no rules in their Roles and without the RoleBindings: what a namespace with identity.krateo.io/access=none must get."""
+    return [{**d, "rules": []} if d["kind"] == "Role" else d for d in objs if d["kind"] != "RoleBinding"]
 
 
 def page_objects(docs, page, ns, user, blocked=False):

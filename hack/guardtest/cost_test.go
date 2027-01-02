@@ -225,7 +225,8 @@ func TestWhoGetsAccessIsDecidedByTheNamespaceAsItIs(t *testing.T) {
 		}{
 			{"a tenant's namespace", ns(tenant), nil, "Role with rules, RoleBinding"},
 			{"a tenant's namespace with its Role", ns(tenant), ours, "Role with rules, RoleBinding"},
-			{"access is none", ns(none), ours, "Role without rules, RoleBinding"},
+			{"access is none", ns(none), ours, "Role without rules"},
+			{"access is none, no Role yet", ns(none), nil, "Role without rules"},
 			{"an ordinary namespace", ns(map[string]any{}), nil, ""},
 			{"an ordinary namespace without any label", map[string]any{"metadata": map[string]any{"name": name, "uid": uid}}, nil, ""},
 			{"the label lost, our Role left", ns(map[string]any{"krateo.io/tenant-user": "user-0123456789"}), ours, "Role without rules"},

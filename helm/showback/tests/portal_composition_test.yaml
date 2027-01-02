@@ -189,8 +189,8 @@ tests:
       - equal: {path: 'spec.variables[0].expression', value: 'dyn(resource.Get("v1", "namespaces", "", object.metadata.name))'}
       - matchRegex: {path: 'spec.variables[2].expression', pattern: '^variables.stands && variables.now.metadata.\?labels\[\?"krateo.io/tenant"\].orValue\(""\) == "true" && variables.now.metadata.\?labels\[\?"krateo.io/tenant-user"\].orValue\(""\) != ""$'}
       - equal: {path: 'spec.variables[3].expression', value: 'variables.isTenant ? string(variables.now.metadata.labels["krateo.io/tenant-user"]) : ""'}
-      - matchRegex: {path: 'spec.variables[7].expression', pattern: '\] : \(variables.leftover \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*\}\)\] : \[\]\)$'}
-  - it: the Costs access policy follows the access label, generating the Role without rules for "none"
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '\]\) : \(variables.leftover \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*\}\)\] : \[\]\)$'}
+  - it: the Costs access policy follows the access label, generating the Role without rules and no RoleBinding for "none"
     set: *on
     template: templates/portal/tenant-access-generating-policies.yaml
     documentSelector: {path: metadata.name, value: showback-tenant-costs-access}
@@ -198,7 +198,7 @@ tests:
       - equal: {path: 'spec.variables[4].name', value: blocked}
       - equal: {path: 'spec.variables[4].expression', value: '!variables.isTenant || variables.now.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
       - equal: {path: 'spec.variables[7].name', value: access}
-      - matchRegex: {path: 'spec.variables[7].expression', pattern: '^variables.isTenant \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*"rules": variables.blocked \? dyn\(\[\]\) : dyn\(\[dyn\(\{'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '^variables.isTenant \? \(variables.blocked \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*"rules": variables.blocked \? dyn\(\[\]\) : dyn\(\[dyn\(\{'}
       - notExists: {path: spec.matchConditions}
   - it: the RESTAction policy does not read the access label
     set: *on
