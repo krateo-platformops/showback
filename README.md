@@ -884,7 +884,7 @@ A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds
   and RoleBinding (both named `showback-page-access`) that let that tenant's user (the label's value) read exactly the page's widgets and the one
   RESTAction, and nothing else (never a ClusterRole). Tenants that exist at install are covered (`generateExisting`) and so are
   tenants onboarded later: nobody edits values. The access policies look at every namespace
-  and decide by what it is at that moment: one that has lost the label keeps the Role without rules, one that never was a tenant's gets nothing (two
+  and decide by what it is at that moment: one that has lost the label keeps the Role without rules, one that never was a tenant's gets nothing (three
   reads per policy). `synchronize` is on for the Role, the RoleBinding and the RESTAction: a deleted or
   edited one is put back at once. It is off for the widgets, because with it Kyverno writes all widgets of a page again once for every
   widget. A deleted part of the page comes back with Kyverno's next pass, by default within an hour; so does an edited one (`BACKGROUND_SCAN_INTERVAL` of its background controller, one hour by
@@ -892,7 +892,9 @@ A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds
   **How long a pass takes** depends mostly on Kyverno's own limit of requests to the API server (`clientRateLimitQPS` of the background controller, 100 a
   second by default). A pass writes about 100 objects per tenant namespace with every page on, with two requests each: about 2 seconds
   per namespace at the default, so about 4 minutes for 120 namespaces (calculated). Measured with 122 to 124 namespaces and a limit of 200: 124 to
-  143 seconds, 93 objects per namespace. A pass must end before the next one begins, and a new namespace waits behind a pass that is running.
+  143 seconds, 93 objects per namespace. A pass must end before the next one begins, and a new namespace waits behind a pass that is running:
+  during the hourly check a new area's pages can take up to a minute, and a change of `identity.krateo.io/access` up to a minute and a half (measured with about
+  190 namespaces, 68 of them tenants': 48 and 65 seconds; at other times 2 seconds and less).
   A changed page reaches every tenant at the next `helm upgrade`, and the page goes with its
   namespace. After an uninstall the widgets stay in the tenant namespaces; nobody can read them, because the Role goes. The objects are
   rendered from the same template as the static path (`showback.portal.tenantObjects`), so they cannot drift.
