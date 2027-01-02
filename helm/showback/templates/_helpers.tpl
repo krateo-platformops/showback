@@ -152,8 +152,7 @@ The Role and RoleBinding of a tenant's user (decoded, with the placeholders) as 
   no tenant's, our Role is there     that Role without rules (variables.leftover)
   no tenant's, no such Role          nothing
 A Role is emptied, never left out of the list: what is in the list is written at each change of the namespace, at each of Kyverno's passes and when its
-controller starts, so a right that was left over goes then, whatever the controller remembers. Every policy that makes a Role for a tenant takes its
-variables (showback.accessVariables) and its list from here.
+controller starts. Every policy that makes a Role for a tenant takes its variables (showback.accessVariables) and its list from here.
 Call: include "showback.accessList" $docs
 */}}
 {{- define "showback.accessList" -}}
@@ -176,7 +175,7 @@ variables.isTenant ? [{{ join ", " $items }}] : (variables.leftover ? [{{ first 
 What the policies that give a tenant access know of the namespace. `object` is the namespace as it was when the change was made; these read it as it is
 when the objects are written (`now`), so the order in which changes are worked off doesn't matter. A namespace that is gone, is being deleted or was made
 again under the same name is no tenant's, and nothing is written there. These policies look at every namespace, with no selector and no condition on
-labels: one that has lost its label must still be looked at, or a Role left there would stay for good. `leftover` is the Role of this very policy for this
+labels: one that has lost its label is looked at too, so that its Role is emptied. `leftover` is the Role of this very policy for this
 very namespace (Kyverno's own labels say so); a Role of somebody else with the same name is not touched. Needs `get` on namespaces and on roles for
 Kyverno's background controller (kyverno-rbac.yaml, charges-kyverno-rbac.yaml).
 Call: include "showback.accessVariables" (dict "policy" $name "docs" $docs)
