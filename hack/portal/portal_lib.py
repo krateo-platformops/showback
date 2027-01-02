@@ -312,7 +312,11 @@ def page_objects(docs, page, ns, user, blocked=False):
     assert not [d for d in parts[0] if d["kind"] in ("Role", "RoleBinding")], f"{page}: the page's policy makes no Role and no RoleBinding"
     assert all(d["kind"] in ("Role", "RoleBinding") for d in parts[1]), f"{page}: the access policy makes nothing else"
     same = lambda p: [p["spec"]["matchConstraints"], [c for c in p["spec"].get("matchConditions", []) if c["name"] != "has-tenant"], p["spec"]["evaluation"]["generateExisting"]]
-    assert same(w) == same(a), f"{page}: both policies select the same namespaces"
+    # the one difference allowed: the page's policy is for namespaces that carry the tenant label now, the access policy looks at every namespace, because
+    # one that has lost the label must lose its access (showback.accessVariables)
+    only_page = {"objectSelector": {"matchLabels": {"krateo.io/tenant": "true"}}}
+    assert not set(only_page) & set(same(a)[0]), f"{page}: the access policy looks at every namespace"
+    assert same(w) == [{**same(a)[0], **only_page}, *same(a)[1:]], f"{page}: apart from the selector on the tenant label both policies select the same namespaces"
     return parts[0] + parts[1]
 
 

@@ -60,6 +60,13 @@ static = [d for d in on if d["metadata"].get("namespace") == "acme" and d["kind"
 key = lambda d: (d["kind"], d["metadata"]["name"])
 check(len(generated) == len(static) == 17 and sorted(map(key, generated)) == sorted(map(key, static)), f"generated and static render the same objects ({len(generated)} and {len(static)}: 15 widgets, Role, RoleBinding)")
 check(all(g == next(d for d in static if key(d) == key(g)) for g in generated), "every generated object is identical to the static one, field for field")
+for what, change in (("another selector on the page", lambda w, a: w["spec"]["matchConstraints"]["objectSelector"]["matchLabels"].update({"x": "y"})), ("no selector on the page", lambda w, a: w["spec"]["matchConstraints"].pop("objectSelector")),
+                     ("a selector on the access", lambda w, a: a["spec"]["matchConstraints"].update({"objectSelector": {"matchLabels": {"krateo.io/tenant": "true"}}})),
+                     ("other operations on the access", lambda w, a: a["spec"]["matchConstraints"]["resourceRules"][0].update({"operations": ["CREATE"]})), ("another condition on the access", lambda w, a: a["spec"]["matchConditions"].append({"name": "x", "expression": "true"}))):
+    other = copy.deepcopy(gen); change(*(next(d for d in other if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == n) for n in ("showback-tenant-page", "showback-tenant-page-access")))
+    try: L.page_objects(other, "showback-tenant-page", "acme", "acme"); seen = ""
+    except AssertionError as e: seen = str(e)
+    check("namespace" in seen, f"PLANTED CONTROL: {what} is refused ({seen})")
 # 1c. the access label: in a namespace marked identity.krateo.io/access=none the page is the same and the Role has no rules
 blocked = L.page_objects(gen, "showback-tenant-page", "acme", "acme", blocked=True)
 pol_access = next(d for d in gen if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == "showback-tenant-page-access")
