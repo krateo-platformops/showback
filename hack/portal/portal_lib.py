@@ -162,7 +162,7 @@ def template_objects(policy, ns, user, blocked=False):
 def _cel_value(src, ns, tenant, path=None, blocked=False):
     """Evaluate the small CEL subset the showback-tenant-restaction policy is written in: map and list literals, single- and double-quoted
     strings, true/false, dyn(...), `'a' + variables.tenant + 'b'`, string(object.metadata.name), variables.tenant, variables.path, and
-    `variables.blocked ? A : B`.
+    `variables.blocked ? A : B` and `variables.isTenant ? A : []` (the namespace here is always a tenant's).
     Anything else is a failure, never a silent pass."""
     pos = 0
     n = len(src)
@@ -222,6 +222,8 @@ def _cel_value(src, ns, tenant, path=None, blocked=False):
             return tenant
         if word == "variables.blocked":
             return blocked
+        if word == "variables.isTenant":
+            return True
         if word == "variables.path":
             assert path is not None, "variables.path used before it is defined"
             return path
@@ -237,7 +239,7 @@ def _cel_value(src, ns, tenant, path=None, blocked=False):
         nonlocal pos
         v = atom(); ws()
         if pos < n and src[pos] == "?":
-            assert isinstance(v, bool), "a condition is variables.blocked"
+            assert isinstance(v, bool), "a condition is variables.blocked or variables.isTenant"
             pos += 1; a = expr(); ws(); assert src[pos] == ":", f"expected ':' at {pos}"; pos += 1; b = expr()
             return a if v else b
         while pos < n and src[pos] == "+":
@@ -276,6 +278,16 @@ ACCESS_POLICY = {"showback-tenant-page": "showback-tenant-page-access", "showbac
                  "showback-tenant-budgets-page": "showback-tenant-budgets-access"}
 
 
+def access_reads_now(p):
+    """A policy that gives a tenant access takes everything from the namespace read at that moment (variables.now), nothing but the name and the uid
+    from the copy it was called with, and makes nothing where the namespace is no tenant's."""
+    v = {x["name"]: x["expression"] for x in p["spec"]["variables"]}
+    old = set(re.findall(r"\bobject\.[A-Za-z_.?]+", " ".join(v.values()) + " ".join(c["expression"] for c in p["spec"].get("matchConditions", []))))
+    return v["now"] == 'dyn(resource.Get("v1", "namespaces", "", object.metadata.name))' and old == {"object.metadata.name", "object.metadata.uid"} \
+        and v["access"].startswith("variables.isTenant ? [") and v["access"].rstrip().endswith("] : []") \
+        and all(k in v["isTenant"] for k in ('"krateo.io/tenant"', '"krateo.io/tenant-user"', "deletionTimestamp"))
+
+
 def emptied(objs):
     """The same objects with no rules in their Roles: what a namespace with identity.krateo.io/access=none must get."""
     return [{**d, "rules": []} if d["kind"] == "Role" else d for d in objs]
@@ -292,10 +304,8 @@ def page_objects(docs, page, ns, user, blocked=False):
     parts = policy_objects(w, ns, user, blocked), policy_objects(a, ns, user, blocked)
     assert not [d for d in parts[0] if d["kind"] in ("Role", "RoleBinding")], f"{page}: the page's policy makes no Role and no RoleBinding"
     assert all(d["kind"] in ("Role", "RoleBinding") for d in parts[1]), f"{page}: the access policy makes nothing else"
-    same = lambda p: [p["spec"]["matchConstraints"], [c for c in p["spec"]["matchConditions"] if c["name"] != "is-tenant"], p["spec"]["evaluation"]["generateExisting"]]
+    same = lambda p: [p["spec"]["matchConstraints"], [c for c in p["spec"].get("matchConditions", []) if c["name"] != "has-tenant"], p["spec"]["evaluation"]["generateExisting"]]
     assert same(w) == same(a), f"{page}: both policies select the same namespaces"
-    assert [c["expression"] for c in a["spec"]["matchConditions"] if c["name"] == "is-tenant"] == ['object.metadata.?labels["krateo.io/tenant"].orValue("") == "true"'], \
-        f"{page}: a namespace that loses the tenant label loses the access"
     return parts[0] + parts[1]
 
 

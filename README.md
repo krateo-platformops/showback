@@ -895,7 +895,8 @@ A fourth block, off by default. It needs the portal's widget CRDs (frontend-crds
   rendered from the same template as the static path (`showback.portal.tenantObjects`), so they cannot drift.
   The grants Kyverno's controllers need ship with the chart (`rbac.aggregateToKyverno`, default true): ClusterRoles labelled
   `rbac.kyverno.io/aggregate-to-background-controller` (create/update/patch/delete on the RESTAction and, with `portal`, on exactly the
-  ten widget kinds of the page, `roles` and `rolebindings`; to create the tenant Role the controller must hold what it grants, which
+  ten widget kinds of the page, `roles` and `rolebindings`, and `get` on `namespaces`: who the tenant is and whether access is blocked is read when the
+  Role is written; to create the tenant Role the controller must hold what it grants, which
   these cover) and `aggregate-to-reports-controller` (read RESTActions). They are for Kyverno's own controllers, never bound to a
   tenant. Set it false only when the Kyverno install values carry the same grants.
 - **After an upgrade a Job removes the old access objects.** Up to 0.18.3 the Role and RoleBinding of each tenant page were named

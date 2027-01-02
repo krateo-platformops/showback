@@ -54,21 +54,13 @@ spec:
     objectSelector:
       matchLabels:
         krateo.io/tenant: "true"
+  {{- if $p.skipListed }}
   matchConditions:
-    - name: has-tenant
-      expression: 'object.metadata.?labels["krateo.io/tenant-user"].orValue("") != ""'
-    {{- if $p.skipListed }}
     - name: not-listed-in-values
       expression: '!(object.metadata.name in {{ $root.Values.portal.tenant.namespaces | default list | toJson }})'
-    {{- end }}
-    # objectSelector also matches an update whose OLD object had the label; this looks at the namespace as it is now.
-    - name: is-tenant
-      expression: 'object.metadata.?labels["krateo.io/tenant"].orValue("") == "true"'
+  {{- end }}
   variables:
-    - name: tenant
-      expression: 'string(object.metadata.labels["krateo.io/tenant-user"])'
-    - name: blocked
-      expression: 'object.metadata.?labels[?"{{ include "showback.accessLabel" $root }}"].orValue("") == "none"'
+    {{- include "showback.accessVariables" $root | nindent 4 }}
     - name: access
       expression: |-
         {{ include "showback.accessList" $parts.access }}

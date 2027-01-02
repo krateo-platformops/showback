@@ -22,6 +22,8 @@ import (
 	"testing"
 
 	"cel.dev/cel-go/cel"
+	"cel.dev/cel-go/common/types"
+	"cel.dev/cel-go/common/types/ref"
 	"gopkg.in/yaml.v3"
 )
 
@@ -81,8 +83,17 @@ func renderGenerating(t *testing.T) []genPolicy {
 	return ps
 }
 
+var namespace = map[string]any{"metadata": map[string]any{
+	"name":   "tenant-0123456789",
+	"uid":    "0f8fad5b-d9cb-469f-a165-70867728950e",
+	"labels": map[string]any{"krateo.io/tenant": "true", "krateo.io/tenant-user": "user-0123456789"},
+}}
+
 var costEnv = func() *cel.Env {
-	e, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType), cel.Variable("variables", cel.DynType))
+	// resource.Get(apiVersion, resource, namespace, name) of Kyverno: here it answers the namespace the test evaluates for.
+	get := cel.Function("Get", cel.MemberOverload("resource_get", []*cel.Type{cel.MapType(cel.StringType, cel.BoolType), cel.StringType, cel.StringType, cel.StringType, cel.StringType}, cel.DynType,
+		cel.FunctionBinding(func(...ref.Val) ref.Val { return types.DefaultTypeAdapter.NativeToValue(namespace) })))
+	e, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType), cel.Variable("variables", cel.DynType), cel.Variable("resource", cel.MapType(cel.StringType, cel.BoolType)), get)
 	if err != nil {
 		panic(err)
 	}
@@ -110,12 +121,7 @@ func cost(t *testing.T, expr string, act map[string]any) uint64 {
 var placeholder = regexp.MustCompile(`\(\(([^()]*(?:\([^()]*\))?[^()]*)\)\)`)
 
 func TestTenantPoliciesCostPerNamespace(t *testing.T) {
-	act := map[string]any{
-		"object": map[string]any{"metadata": map[string]any{
-			"name":   "tenant-0123456789",
-			"labels": map[string]any{"krateo.io/tenant": "true", "krateo.io/tenant-user": "user-0123456789"},
-		}},
-	}
+	act := map[string]any{"object": namespace, "resource": map[string]bool{}}
 	vars := map[string]any{}
 	act["variables"] = vars
 

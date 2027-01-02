@@ -149,7 +149,8 @@ dyn([ {{- join ", " $p -}} ])
 {{/*
 The Roles and RoleBindings of a tenant's user (decoded, with the placeholders) as a CEL list, for every policy that gives a tenant access. In a
 namespace whose access is "none" (variables.blocked) each Role is the same Role WITHOUT RULES, never left out of the list: what is in the list
-is written at each change of the namespace and again at each of Kyverno's passes. Every policy that makes a Role for a tenant takes its list from here.
+is written at each change of the namespace and again at each of Kyverno's passes. In a namespace that is no tenant's (variables.isTenant) the list is
+empty. Every policy that makes a Role for a tenant takes its variables (showback.accessVariables) and its list from here.
 Call: include "showback.accessList" $docs
 */}}
 {{- define "showback.accessList" -}}
@@ -163,7 +164,29 @@ Call: include "showback.accessList" $docs
 {{- $items = append $items (include "showback.celValue" $d) -}}
 {{- end -}}
 {{- end -}}
-[{{ join ", " $items }}]
+variables.isTenant ? [{{ join ", " $items }}] : []
+{{- end }}
+
+{{/*
+What the policies that give a tenant access know of the namespace. `object` is the namespace as it was when the change was made; these read it as it is
+when the objects are written (`now`), so the order in which changes are worked off doesn't matter. A namespace that is gone, is being deleted or was made
+again under the same name is no tenant's. Needs `get` on namespaces for Kyverno's background controller (kyverno-rbac.yaml, charges-kyverno-rbac.yaml).
+For the same reason these policies have no match condition on the labels of `object`.
+Call: include "showback.accessVariables" $root
+*/}}
+{{- define "showback.accessVariables" -}}
+- name: now
+  expression: 'dyn(resource.Get("v1", "namespaces", "", object.metadata.name))'
+- name: isTenant
+  expression: >-
+    variables.now != null && !has(variables.now.metadata.deletionTimestamp)
+    && string(variables.now.metadata.uid) == string(object.metadata.uid)
+    && variables.now.metadata.?labels[?"krateo.io/tenant"].orValue("") == "true"
+    && variables.now.metadata.?labels[?"krateo.io/tenant-user"].orValue("") != ""
+- name: tenant
+  expression: 'variables.isTenant ? string(variables.now.metadata.labels["krateo.io/tenant-user"]) : ""'
+- name: blocked
+  expression: 'variables.isTenant && variables.now.metadata.?labels[?"{{ include "showback.accessLabel" . }}"].orValue("") == "none"'
 {{- end }}
 
 {{/*

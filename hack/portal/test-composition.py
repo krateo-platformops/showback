@@ -77,6 +77,7 @@ for g in givers:
     free, none = (L.policy_objects(g, "acme", "acme", blocked=b) for b in (False, True))
     check(none == L.emptied(free) and sum(1 for d in free if d["kind"] == "Role" and d["rules"]) == 1 == sum(1 for d in none if d["kind"] == "Role"),
           f"{g['metadata']['name']}: with access=none the same objects, the Role without rules")
+    check(L.access_reads_now(g), f"{g['metadata']['name']}: tenant, user and block are read from the namespace when the Role is written")
 check(not [d for d in gen_ra if d["kind"] in ("Role", "RoleBinding")] and len(pol["spec"]["generate"]) == 1, "the RESTAction policy generates no Role and no RoleBinding, so it needs no access label")
 tw = [d for d in gen if d["apiVersion"].startswith(L.GROUP)]
 ras = {d["metadata"]["name"]: d for d in gen if d["kind"] == "RESTAction"}
@@ -693,6 +694,8 @@ kr = next(d for d in on if d["kind"] == "ClusterRole" and d["metadata"]["name"] 
 kinds = {x for rule in kr["rules"] for x in rule["resources"]}
 need = {d["kind"].lower() + ("es" if d["kind"].lower().endswith("x") else "s") for d in tw}
 need = {"progresses" if k == "progresss" else k for k in need}
+for n in ("showback-kyverno-background", "showback-kyverno-charges"):
+    check({"apiGroups": [""], "resources": ["namespaces"], "verbs": ["get"]} in next(d for d in every if d["kind"] == "ClusterRole" and d["metadata"]["name"] == n)["rules"], f"{n}: get on namespaces, nothing else of them")
 check(need <= kinds, f"the Kyverno background grant covers every widget kind of the tenant page (missing {sorted(need - kinds)})")
 
 print()
