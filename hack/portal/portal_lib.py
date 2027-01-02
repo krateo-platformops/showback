@@ -7,7 +7,7 @@ import yaml
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CHART = os.path.join(ROOT, "helm", "showback")
 GROUP = "widgets.templates.krateo.io"
-KYVERNO = ["--api-versions", "policies.kyverno.io/v1/GeneratingPolicy", "--api-versions", "policies.kyverno.io/v1/ValidatingPolicy"]
+KYVERNO = [a for k in ("GeneratingPolicy", "ValidatingPolicy", "MutatingPolicy") for a in ("--api-versions", "policies.kyverno.io/v1/" + k)]
 
 
 def run(*a, inp=None, check=True):
