@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed (the default peers of the ingress rule)
+
+- The default peers now include the collector's child-reader.
+
 ### Changed (a change of a tenant page writes each object once)
 
 - **What.** The policies of the tenant pages (Cost showback, Costs, Budgets) generate the widgets with `synchronize` off. With it on, Kyverno wrote all widgets of a page again once for every widget of it, at each change and at each pass, in every tenant namespace.

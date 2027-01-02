@@ -220,6 +220,7 @@ networkPolicy:
     #  - snowplow: resolves the RESTActions that read showback
     #  - cmp-usage-collector (collector): posts every tenant's usage to /v1/usage
     #  - cmp-usage-collector (host-meter): posts compute and storage rows
+    #  - cmp-usage-collector (child-reader): posts the rows of the platforms that run inside this one
     #  - trial-reaper: reads GET /v1/usage/sum
     #  - krateo-llm-usage-writer: posts gateway LLM cost
     peers:
@@ -234,6 +235,10 @@ networkPolicy:
         podLabels:
           app.kubernetes.io/name: cmp-usage-collector
           app.kubernetes.io/component: host-meter
+      - namespace: krateo-system
+        podLabels:
+          app.kubernetes.io/name: cmp-usage-collector
+          app.kubernetes.io/component: child-reader
       - namespace: krateo-system
         podLabels:
           app: trial-reaper

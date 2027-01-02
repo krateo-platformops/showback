@@ -104,6 +104,7 @@ image: {repository: ${IMAGE%%:*}, tag: "${IMAGE##*:}", pullPolicy: IfNotPresent}
 clickhouse: {address: clickhouse.$NS.svc:9000}
 auth:
   readers: [{user: "system:serviceaccount:$NS:trial-reaper", metrics: [llm_cost_usd]}]
+  writers: [{user: "system:serviceaccount:$NS:child-reader", sources: [host-meter]}]
   adminGroups: [platform-admins]
   jwt:
     issuer: krateo.io
@@ -263,6 +264,16 @@ k -n $NS create serviceaccount trial-reaper >/dev/null 2>&1 || true
 expect "$(health $NS '{"app.kubernetes.io/name":"snowplow"}')" 200 "peer snowplow (krateo-system) reaches showback"
 expect "$(health $NS '{"app.kubernetes.io/name":"cmp-usage-collector","app.kubernetes.io/component":"collector"}')" 200 "peer cmp-usage-collector collector reaches showback"
 expect "$(health $NS '{"app.kubernetes.io/name":"cmp-usage-collector","app.kubernetes.io/component":"host-meter"}')" 200 "peer host meter reaches showback"
+# The child-reader posts a row: admitted by default, and the row is stored. The same pod with another component label can't connect, whatever token it has.
+k -n $NS create serviceaccount child-reader >/dev/null 2>&1 || true
+CR='{"app.kubernetes.io/name":"cmp-usage-collector","app.kubernetes.io/component":"child-reader"}'
+post() { QSA=child-reader q $NS "$1" -X POST -H 'Content-Type: application/json' -w '\n%{http_code}' "$SB/v1/usage" \
+  -d "{\"source\":\"host-meter\",\"org\":\"e2e-org\",\"tenant\":\"$2\",\"blueprint\":\"e2e-blueprint\",\"metric\":\"m.one\",\"quantity\":1,\"unit\":\"unit\",\"windowStart\":\"2026-01-01T00:00:00Z\",\"windowEnd\":\"2026-01-01T01:00:00Z\"}"; }
+stored() { CH "SELECT count() FROM showback.usage_records FINAL WHERE tenant = '$1'"; }
+expect "$(post "$CR" peer-default | tail -1)" 202 "peer child-reader posts a usage row with the default peers"
+expect "$(stored peer-default)" 1 "...and the row is stored"
+contains "$(post '{"app.kubernetes.io/name":"cmp-usage-collector","app.kubernetes.io/component":"other"}' peer-other)" "timed out" "the same token from a pod with another component label times out"
+expect "$(stored peer-other)" 0 "...and nothing is stored"
 expect "$(health $NS '{"app":"trial-reaper"}')" 200 "peer trial-reaper reaches showback"
 expect "$(health $NS '{"app.kubernetes.io/name":"krateo-llm-usage-writer","app.kubernetes.io/component":"llm-usage-writer"}')" 200 "peer llm usage writer reaches showback"
 expect "$(health extra-ns '{"app":"extra"}')" 200 "an extraPeers peer (extra-ns, app=extra) reaches showback"
@@ -277,6 +288,19 @@ out=$(QSA=trial-reaper q $NS '{}' -w '\n%{http_code}' "$SB/v1/usage/sum?tenant=a
 echo "unlabelled pod with trial-reaper's token: $(tr '\n' ' ' <<<"$out")"
 contains "$out" "timed out" "a pod with a reader's token but no admitted label times out (not a 403)"
 case "$out" in *403*|*401*|*'"quantity"'*) fail "...it got an HTTP answer from showback";; *) pass "...and got no answer from showback at all";; esac
+
+step "7b. The child-reader's entry in extraPeers as well, and the list without it"
+ENTRY="{\"namespace\":\"$NS\",\"podLabels\":$CR}"
+peers() { k -n $NS get networkpolicy showback-api-ingress -o json | jq --argjson l "$CR" '[.spec.ingress[0].from[] | select(.podSelector.matchLabels == $l)] | length'; }
+up() { helm upgrade showback "$S/showback" -n $NS -f "$S/values.yaml" --set-string priceList.load.revision=2 --set-json "$1" --wait --timeout 10m >"$S/up7.log" 2>&1 || { cat "$S/up7.log"; fail "upgrade ($1)"; }; sleep 10; }
+up "networkPolicy.ingress.extraPeers=[$ENTRY]"
+expect "$(peers)" 2 "the entry stands twice in the rule"
+expect "$(post "$CR" peer-twice | tail -1)" 202 "...and the child-reader posts as before"
+# Planted control: the default list without the entry. Without it the calls end in a timeout, so the two rows above are the entry's work.
+OLD=$(k -n $NS get networkpolicy showback-api-ingress -o json | jq -c --argjson l "$CR" '[.spec.ingress[0].from[] | select(.podSelector.matchLabels != $l) | {namespace: .namespaceSelector.matchLabels["kubernetes.io/metadata.name"], podLabels: .podSelector.matchLabels}]')
+up "networkPolicy.ingress.peers=$OLD"
+expect "$(peers)" 0 "control: the entry is out of the rule"
+contains "$(post "$CR" peer-none)" "timed out" "control: without the entry the child-reader times out"
 
 step "8. Planted control: without the chart's grants nothing is generated"
 helm upgrade showback "$S/showback" -n $NS -f "$S/values.yaml" --set-string priceList.load.revision=2 --set rbac.aggregateToKyverno=false --wait --timeout 10m >"$S/up2.log" 2>&1 && pass "helm upgrade with rbac.aggregateToKyverno=false" || { cat "$S/up2.log"; fail "upgrade"; }
