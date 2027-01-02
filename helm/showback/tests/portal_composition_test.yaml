@@ -4,6 +4,7 @@ release: {name: t, namespace: krateo-system}
 templates:
   - templates/portal/costs-platform.yaml
   - templates/portal/costs-tenant-generating-policy.yaml
+  - templates/portal/tenant-access-generating-policies.yaml
   - templates/tenant-view-guard-policy.yaml
   - templates/kyverno-rbac.yaml
   - templates/portal/page-platform.yaml
@@ -27,7 +28,7 @@ tests:
         template: templates/tenant-view-guard-policy.yaml
       - notMatchRegex: {path: 'spec.validations[3].message', pattern: 'showback-tenant-costs'}
         template: templates/tenant-view-guard-policy.yaml
-      - lengthEqual: {path: rules, count: 3}
+      - lengthEqual: {path: rules, count: 4}
         template: templates/kyverno-rbac.yaml
         documentIndex: 0
   - it: refuses portal.composition.enabled without the portal
@@ -42,7 +43,7 @@ tests:
       - failedTemplate: {errorPattern: "needs tenantView.enabled"}
   - it: refuses portal.composition.enabled without compositionShowback
     set: {portal.enabled: true, tenantView.enabled: true, portal.composition.enabled: true}
-    template: templates/portal/costs-tenant-generating-policy.yaml
+    template: templates/portal/tenant-access-generating-policies.yaml # the first of the files Helm renders that asks for it
     asserts:
       - failedTemplate: {errorPattern: "needs compositionShowback.enabled"}
   - it: the closed schema refuses an unknown key
@@ -133,7 +134,7 @@ tests:
     documentSelector: {path: kind, value: RoleBinding}
     asserts:
       - equal: {path: subjects, value: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]}
-  - it: both tenant policies select tenant namespaces, synchronize, and read the user from the label
+  - it: both tenant policies select tenant namespaces and read the user from the label; the RESTActions are synchronized, the widgets are not
     set: *on
     template: templates/portal/costs-tenant-generating-policy.yaml
     asserts:
@@ -145,6 +146,10 @@ tests:
         documentIndex: 1
       - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {"krateo.io/tenant": "true"}}
       - equal: {path: spec.evaluation.synchronize.enabled, value: true}
+        documentIndex: 0
+      - equal: {path: spec.evaluation.synchronize.enabled, value: false}
+        documentIndex: 1
+      - equal: {path: spec.evaluation.generateExisting.enabled, value: true}
       - equal: {path: spec.evaluation.skipBackgroundRequests, value: false}
       - equal: {path: 'spec.variables[0].expression', value: 'string(object.metadata.labels["krateo.io/tenant-user"])'}
   - it: the RESTAction policy carries the two RESTActions with the tenant pinned in their paths
@@ -158,7 +163,7 @@ tests:
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: '/v1/feeds\?tenant=\(\(variables.tenant\)\)'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'kind: RESTAction'}
       - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'kind: Flex|kind: Role'}
-  - it: the page policy carries the widgets and the tenant's own Role and RoleBinding, never a ClusterRole
+  - it: the page policy carries the widgets and no Role
     set: *on
     template: templates/portal/costs-tenant-generating-policy.yaml
     documentIndex: 1
@@ -166,21 +171,35 @@ tests:
       - equal: {path: 'spec.generate[0].template.interpolate', value: cel}
       - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'json.unmarshal'}
       - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'kind: Role|ClusterRole|kind: RESTAction'}
-      - equal: {path: 'spec.generate[1].expression', value: 'generator.Apply(object.metadata.name, variables.access)'}
-      - lengthEqual: {path: spec.generate, count: 2}
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '"kind": dyn\("Role"\)[\s\S]*"name": dyn\("showback-costs-reader"\)[\s\S]*"namespace": dyn\(string\(object.metadata.name\)\)'}
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '"kind": dyn\("RoleBinding"\)[\s\S]*"subjects": dyn\(\[dyn\(\{[^\]]*"name": dyn\(variables.tenant\)'}
-      - notMatchRegex: {path: 'spec.variables[2].expression', pattern: 'ClusterRole|__NS__|__USER__'}
-  - it: the tenant Costs page policy follows the access label, generating the Role and the RoleBinding from an empty list for "none"
+      - lengthEqual: {path: spec.generate, count: 1}
+      - lengthEqual: {path: spec.variables, count: 1}
+  - it: the Costs access policy carries the tenant's own Role and RoleBinding, never a ClusterRole, with synchronize on
     set: *on
-    template: templates/portal/costs-tenant-generating-policy.yaml
-    documentIndex: 1
+    template: templates/portal/tenant-access-generating-policies.yaml
+    documentSelector: {path: metadata.name, value: showback-tenant-costs-access}
     asserts:
-      - equal: {path: 'spec.variables[1].name', value: blocked}
-      - equal: {path: 'spec.variables[1].expression', value: 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
-      - equal: {path: 'spec.variables[2].name', value: access}
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '^variables.blocked \? \[\] : \['}
-      - notMatchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'access'}
+      - equal: {path: spec.evaluation.synchronize.enabled, value: true}
+      - equal: {path: spec.evaluation.generateExisting.enabled, value: true}
+      - equal: {path: spec.generate, value: [{expression: 'generator.Apply(object.metadata.name, variables.access)'}]}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"kind": dyn\("Role"\)[\s\S]*"name": dyn\("showback-costs-access"\)[\s\S]*"namespace": dyn\(string\(object.metadata.name\)\)'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"kind": dyn\("RoleBinding"\)[\s\S]*"subjects": dyn\(\[dyn\(\{[^\]]*"name": dyn\(variables.tenant\)'}
+      - notMatchRegex: {path: 'spec.variables[7].expression', pattern: 'ClusterRole|__NS__|__USER__'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"resourceNames": dyn\(\[dyn\("costs-dates"\)\]\), "resources": dyn\(\[dyn\("rangepickers"\)\]\)'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: 'dyn\("showback-tenant-composition"\), dyn\("showback-tenant-utilization"\)'}
+      - equal: {path: 'spec.variables[0].expression', value: 'dyn(resource.Get("v1", "namespaces", "", object.metadata.name))'}
+      - matchRegex: {path: 'spec.variables[2].expression', pattern: '^variables.stands && variables.now.metadata.\?labels\[\?"krateo.io/tenant"\].orValue\(""\) == "true" && variables.now.metadata.\?labels\[\?"krateo.io/tenant-user"\].orValue\(""\) != ""$'}
+      - equal: {path: 'spec.variables[3].expression', value: 'variables.isTenant ? string(variables.now.metadata.labels["krateo.io/tenant-user"]) : ""'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '\]\) : \(variables.leftover \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*\}\)\] : \[\]\)$'}
+  - it: the Costs access policy follows the access label, generating the Role without rules and no RoleBinding for "none"
+    set: *on
+    template: templates/portal/tenant-access-generating-policies.yaml
+    documentSelector: {path: metadata.name, value: showback-tenant-costs-access}
+    asserts:
+      - equal: {path: 'spec.variables[4].name', value: blocked}
+      - equal: {path: 'spec.variables[4].expression', value: '!variables.isTenant || variables.now.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
+      - equal: {path: 'spec.variables[7].name', value: access}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '^variables.isTenant \? \(variables.blocked \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*"rules": variables.blocked \? dyn\(\[\]\) : dyn\(\[dyn\(\{'}
+      - notExists: {path: spec.matchConditions}
   - it: the RESTAction policy does not read the access label
     set: *on
     template: templates/portal/costs-tenant-generating-policy.yaml
@@ -313,7 +332,7 @@ tests:
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'name: showback-tenant-utilization\n  namespace: \(\(object.metadata.name\)\)'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: '/v1/utilization\?tenant=\(\(variables.tenant\)\)&series=false&"\s+\+ \$win'}
       - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'showback-tenant-utilization[^$]*exportJwt'}
-  - it: the tenant page carries the range Select and the utilization tables, readable by the tenant Role only by name
+  - it: the tenant page carries the range Select and the utilization tables, each of them once
     set: *on
     template: templates/portal/costs-tenant-generating-policy.yaml
     documentSelector: {path: metadata.name, value: showback-tenant-costs-page}
@@ -322,10 +341,8 @@ tests:
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'queryParam: range'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'kind: RangePicker\nmetadata:\n  name: costs-dates'}
       - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'queryParamFrom'}
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '"resourceNames": dyn\(\[dyn\("costs-dates"\)\]\), "resources": dyn\(\[dyn\("rangepickers"\)\]\)'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'name: costs-utilization\n'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'name: costs-utilization-compositions'}
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: 'dyn\("showback-tenant-composition"\), dyn\("showback-tenant-utilization"\)'}
       - matchRegex: {path: 'spec.generate[0].template.value', pattern: 'krateo.io/filter-keys: month,composition,range,from,to'}
   - it: the admin page has a Utilization tab with a range and a tenant filter, read through its own RESTAction in the showback namespace
     set: *on

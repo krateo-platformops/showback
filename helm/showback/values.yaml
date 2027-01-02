@@ -220,6 +220,7 @@ networkPolicy:
     #  - snowplow: resolves the RESTActions that read showback
     #  - cmp-usage-collector (collector): posts every tenant's usage to /v1/usage
     #  - cmp-usage-collector (host-meter): posts compute and storage rows
+    #  - cmp-usage-collector (child-reader): posts the rows of the platforms that run inside this one
     #  - trial-reaper: reads GET /v1/usage/sum
     #  - krateo-llm-usage-writer: posts gateway LLM cost
     peers:
@@ -234,6 +235,10 @@ networkPolicy:
         podLabels:
           app.kubernetes.io/name: cmp-usage-collector
           app.kubernetes.io/component: host-meter
+      - namespace: krateo-system
+        podLabels:
+          app.kubernetes.io/name: cmp-usage-collector
+          app.kubernetes.io/component: child-reader
       - namespace: krateo-system
         podLabels:
           app: trial-reaper
@@ -308,8 +313,8 @@ portal:
   tenant:
     # Every tenant namespace (label krateo.io/tenant=true and a non-empty krateo.io/tenant-user) gets the tenant variant of the
     # page automatically, including tenants that onboard after install: a Kyverno GeneratingPolicy (showback-tenant-page)
-    # generates the widgets, and a namespaced Role + RoleBinding that let that tenant's user read exactly those widgets and the
-    # showback-tenant RESTAction (never a ClusterRole). The Kyverno background controller needs create/update/patch/delete on
+    # generates the widgets, and another (showback-tenant-page-access) a namespaced Role + RoleBinding that let that tenant's user
+    # read exactly those widgets and the showback-tenant RESTAction (never a ClusterRole). The Kyverno background controller needs create/update/patch/delete on
     # the widget kinds of the page, roles and rolebindings (see the README).
     #
     # DEPRECATED, an explicit override only: a namespace listed here is rendered by Helm instead (and the policy skips it), for a

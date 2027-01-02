@@ -104,6 +104,7 @@ image: {repository: ${IMAGE%%:*}, tag: "${IMAGE##*:}", pullPolicy: IfNotPresent}
 clickhouse: {address: clickhouse.$NS.svc:9000}
 auth:
   readers: [{user: "system:serviceaccount:$NS:trial-reaper", metrics: [llm_cost_usd]}]
+  writers: [{user: "system:serviceaccount:$NS:child-reader", sources: [host-meter]}]
   adminGroups: [platform-admins]
   jwt:
     issuer: krateo.io
@@ -121,7 +122,7 @@ YAML
 helm install showback "$S/showback" -n $NS -f "$S/values.yaml" --wait --timeout 10m >"$S/helm.log" 2>&1 \
   && pass "chart installed with tenantView, networkPolicy.ingress and priceList.load on" \
   || { cat "$S/helm.log"; k -n $NS logs deploy/showback --tail=30 2>&1; abort "helm install"; }
-for p in generatingpolicy/showback-tenant-restaction generatingpolicy/showback-tenant-page validatingpolicy/showback-endpoint-guard; do
+for p in generatingpolicy/showback-tenant-restaction generatingpolicy/showback-tenant-page generatingpolicy/showback-tenant-page-access validatingpolicy/showback-endpoint-guard; do
   waitFor 120 sh -c "kubectl get $p -o jsonpath='{.status.conditionStatus.ready}' | grep -qx true" \
     && pass "$p ready" || fail "$p not ready: $(k get $p -o jsonpath='{.status.conditionStatus}')"
 done
@@ -168,24 +169,24 @@ expect "$(k get clusterrolebindings -o json | jq '[.items[] | select(.roleRef.na
 
 step "5b. The tenant page, generated into every tenant namespace"
 PAGE_KINDS=$(for r in flexes pageheaders selects paragraphs rows cards statistics barcharts tables results; do printf "%s.widgets.templates.krateo.io," $r; done); PAGE_KINDS=${PAGE_KINDS%,}
-page_objs() { k -n "$1" get "$PAGE_KINDS" -o name 2>/dev/null | wc -l | tr -d ' '; k -n "$1" get role,rolebinding -o name 2>/dev/null | grep -c showback-page-reader; }
+page_objs() { k -n "$1" get "$PAGE_KINDS" -o name 2>/dev/null | wc -l | tr -d ' '; k -n "$1" get role,rolebinding -o name 2>/dev/null | grep -c showback-page-access; }
 page_count() { echo "$(page_objs "$1" | head -1)+$(page_objs "$1" | tail -1)"; }
 # 15 widgets, a Role and a RoleBinding.
-for t in alice tenant-bob; do waitFor 120 sh -c "[ \"\$(kubectl -n $t get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n $t get rolebinding showback-page-reader" && pass "$t: the 15 page widgets exist (tenant existed before the chart)" || fail "$t: page widgets: $(page_count $t)"; done
-expect "$(k -n alice get rolebinding showback-page-reader -o jsonpath='{.subjects[0].kind}/{.subjects[0].name}')" "User/alice" "alice: bound to the user of the tenant-user label"
-expect "$(k -n tenant-bob get rolebinding showback-page-reader -o jsonpath='{.subjects[0].kind}/{.subjects[0].name}')" "User/bob" "tenant-bob: bound to bob, from the label, not the namespace name"
-expect "$(k -n alice get role showback-page-reader -o jsonpath='{.rules[-1:].resourceNames}')" '["showback-tenant"]' "the Role reads the one RESTAction, showback-tenant"
-expect "$(k get clusterrolebindings,clusterroles -o name | grep -c showback-page-reader)" 0 "never a ClusterRole"
+for t in alice tenant-bob; do waitFor 120 sh -c "[ \"\$(kubectl -n $t get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n $t get rolebinding showback-page-access" && pass "$t: the 15 page widgets exist (tenant existed before the chart)" || fail "$t: page widgets: $(page_count $t)"; done
+expect "$(k -n alice get rolebinding showback-page-access -o jsonpath='{.subjects[0].kind}/{.subjects[0].name}')" "User/alice" "alice: bound to the user of the tenant-user label"
+expect "$(k -n tenant-bob get rolebinding showback-page-access -o jsonpath='{.subjects[0].kind}/{.subjects[0].name}')" "User/bob" "tenant-bob: bound to bob, from the label, not the namespace name"
+expect "$(k -n alice get role showback-page-access -o jsonpath='{.rules[-1:].resourceNames}')" '["showback-tenant"]' "the Role reads the one RESTAction, showback-tenant"
+expect "$(k get clusterrolebindings,clusterroles -o name | grep -c showback-page-access)" 0 "never a ClusterRole"
 expect "$(k -n alice get flex page-showback -o jsonpath='{.spec.apiRef.namespace}/{.spec.apiRef.name}')" "alice/showback-tenant" "the page is bound to alice's showback-tenant"
 # Planted controls: a namespace that is not a tenant gets nothing.
 sleep 15
 for n in tenant-nouser plain-ns tenant-useronly tenant-falsy; do expect "$(page_count $n)" "0+0" "$n (not a tenant): no page object, no Role"; done
 k create ns tenant-dave >/dev/null; k label ns tenant-dave krateo.io/tenant=true krateo.io/tenant-user=dave >/dev/null
-waitFor 90 sh -c "[ \"\$(kubectl -n tenant-dave get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n tenant-dave get rolebinding showback-page-reader" && pass "a tenant created AFTER the chart gets the page, with no values edit" || fail "tenant-dave: $(page_count tenant-dave)"
-expect "$(k -n tenant-dave get rolebinding showback-page-reader -o jsonpath='{.subjects[0].name}')" dave "tenant-dave: bound to dave"
+waitFor 90 sh -c "[ \"\$(kubectl -n tenant-dave get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n tenant-dave get rolebinding showback-page-access" && pass "a tenant created AFTER the chart gets the page, with no values edit" || fail "tenant-dave: $(page_count tenant-dave)"
+expect "$(k -n tenant-dave get rolebinding showback-page-access -o jsonpath='{.subjects[0].name}')" dave "tenant-dave: bound to dave"
 # A namespace labelled AFTER it was created (the controls above, now made tenants) is picked up too.
 k label ns plain-ns krateo.io/tenant=true krateo.io/tenant-user=pat >/dev/null
-waitFor 90 sh -c "[ \"\$(kubectl -n plain-ns get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n plain-ns get rolebinding showback-page-reader" && pass "a namespace labelled later gets the page" || fail "plain-ns: $(page_count plain-ns)"
+waitFor 90 sh -c "[ \"\$(kubectl -n plain-ns get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n plain-ns get rolebinding showback-page-access" && pass "a namespace labelled later gets the page" || fail "plain-ns: $(page_count plain-ns)"
 # The objects are what the static path renders: same object bodies (labels and annotations that Kyverno adds are not compared).
 helm template t "$S/showback" -n $NS --set clickhouse.address=clickhouse.$NS.svc:9000 --api-versions policies.kyverno.io/v1/GeneratingPolicy --api-versions policies.kyverno.io/v1/ValidatingPolicy \
   --set tenantView.enabled=true --set portal.enabled=true --set 'portal.tenant.namespaces={alice}' --set portal.tenant.users.alice=alice -s templates/portal/page-tenant.yaml >"$S/static.yaml"
@@ -198,11 +199,15 @@ while read -r o; do
   if [ "$want" = "$got" ]; then same=$((same+1)); else diffs=$((diffs+1)); echo "DIFF $kind/$name"; diff <(jq -S . <<<"$want") <(jq -S . <<<"$got") | head -8; fi
 done < <(k create --dry-run=client -f "$S/static.yaml" -o json | jq -c '(.items // [.])[]')
 expect "$same/$diffs" "17/0" "all 17 generated objects of alice equal the static render (spec, rules, subjects, roleRef, krateo.io annotations)"
-# synchronize: an object deleted or edited by an admin is put back.
+# The widgets are not synchronized: a deleted one stays away until Kyverno's next pass (one hour by default) or until its namespace changes.
 k -n alice delete table.widgets.templates.krateo.io showback-usage >/dev/null
-waitFor 90 sh -c "kubectl -n alice get table.widgets.templates.krateo.io showback-usage" && pass "a deleted widget is regenerated (synchronize)" || fail "widget not regenerated"
-k -n alice patch rolebinding showback-page-reader --type=json -p '[{"op":"replace","path":"/subjects/0/name","value":"mallory"}]' >/dev/null
-waitFor 90 sh -c "[ \"\$(kubectl -n alice get rolebinding showback-page-reader -o jsonpath='{.subjects[0].name}')\" = alice ]" && pass "a RoleBinding edited to another user is put back to the label's user" || fail "RoleBinding stayed: $(k -n alice get rolebinding showback-page-reader -o jsonpath='{.subjects[0].name}')"
+sleep 20
+k -n alice get table.widgets.templates.krateo.io showback-usage >/dev/null 2>&1 && fail "a deleted widget came back at once: the widgets are synchronized again" || pass "a deleted widget does not come back at once (synchronize is off for the widgets)"
+k annotate ns alice showback.e2e/touch=1 --overwrite >/dev/null
+waitFor 90 sh -c "kubectl -n alice get table.widgets.templates.krateo.io showback-usage" && pass "...and is put back when the policy runs for its namespace" || fail "widget not regenerated"
+# The Role and the RoleBinding are synchronized: an edit is put back at once.
+k -n alice patch rolebinding showback-page-access --type=json -p '[{"op":"replace","path":"/subjects/0/name","value":"mallory"}]' >/dev/null
+waitFor 90 sh -c "[ \"\$(kubectl -n alice get rolebinding showback-page-access -o jsonpath='{.subjects[0].name}')\" = alice ]" && pass "a RoleBinding edited to another user is put back to the label's user" || fail "RoleBinding stayed: $(k -n alice get rolebinding showback-page-access -o jsonpath='{.subjects[0].name}')"
 # The page leaves with the namespace.
 k delete ns tenant-dave --wait=true --timeout=120s >/dev/null && pass "tenant-dave deleted with its page" || fail "tenant-dave not deleted"
 
@@ -259,6 +264,16 @@ k -n $NS create serviceaccount trial-reaper >/dev/null 2>&1 || true
 expect "$(health $NS '{"app.kubernetes.io/name":"snowplow"}')" 200 "peer snowplow (krateo-system) reaches showback"
 expect "$(health $NS '{"app.kubernetes.io/name":"cmp-usage-collector","app.kubernetes.io/component":"collector"}')" 200 "peer cmp-usage-collector collector reaches showback"
 expect "$(health $NS '{"app.kubernetes.io/name":"cmp-usage-collector","app.kubernetes.io/component":"host-meter"}')" 200 "peer host meter reaches showback"
+# The child-reader posts a row: admitted by default, and the row is stored. The same pod with another component label can't connect, whatever token it has.
+k -n $NS create serviceaccount child-reader >/dev/null 2>&1 || true
+CR='{"app.kubernetes.io/name":"cmp-usage-collector","app.kubernetes.io/component":"child-reader"}'
+post() { QSA=child-reader q $NS "$1" -X POST -H 'Content-Type: application/json' -w '\n%{http_code}' "$SB/v1/usage" \
+  -d "{\"source\":\"host-meter\",\"org\":\"e2e-org\",\"tenant\":\"$2\",\"blueprint\":\"e2e-blueprint\",\"metric\":\"m.one\",\"quantity\":1,\"unit\":\"unit\",\"windowStart\":\"2026-01-01T00:00:00Z\",\"windowEnd\":\"2026-01-01T01:00:00Z\"}"; }
+stored() { CH "SELECT count() FROM showback.usage_records FINAL WHERE tenant = '$1'"; }
+expect "$(post "$CR" peer-default | tail -1)" 202 "peer child-reader posts a usage row with the default peers"
+expect "$(stored peer-default)" 1 "...and the row is stored"
+contains "$(post '{"app.kubernetes.io/name":"cmp-usage-collector","app.kubernetes.io/component":"other"}' peer-other)" "timed out" "the same token from a pod with another component label times out"
+expect "$(stored peer-other)" 0 "...and nothing is stored"
 expect "$(health $NS '{"app":"trial-reaper"}')" 200 "peer trial-reaper reaches showback"
 expect "$(health $NS '{"app.kubernetes.io/name":"krateo-llm-usage-writer","app.kubernetes.io/component":"llm-usage-writer"}')" 200 "peer llm usage writer reaches showback"
 expect "$(health extra-ns '{"app":"extra"}')" 200 "an extraPeers peer (extra-ns, app=extra) reaches showback"
@@ -274,6 +289,19 @@ echo "unlabelled pod with trial-reaper's token: $(tr '\n' ' ' <<<"$out")"
 contains "$out" "timed out" "a pod with a reader's token but no admitted label times out (not a 403)"
 case "$out" in *403*|*401*|*'"quantity"'*) fail "...it got an HTTP answer from showback";; *) pass "...and got no answer from showback at all";; esac
 
+step "7b. The child-reader's entry in extraPeers as well, and the list without it"
+ENTRY="{\"namespace\":\"$NS\",\"podLabels\":$CR}"
+peers() { k -n $NS get networkpolicy showback-api-ingress -o json | jq --argjson l "$CR" '[.spec.ingress[0].from[] | select(.podSelector.matchLabels == $l)] | length'; }
+up() { helm upgrade showback "$S/showback" -n $NS -f "$S/values.yaml" --set-string priceList.load.revision=2 --set-json "$1" --wait --timeout 10m >"$S/up7.log" 2>&1 || { cat "$S/up7.log"; fail "upgrade ($1)"; }; sleep 10; }
+up "networkPolicy.ingress.extraPeers=[$ENTRY]"
+expect "$(peers)" 2 "the entry stands twice in the rule"
+expect "$(post "$CR" peer-twice | tail -1)" 202 "...and the child-reader posts as before"
+# Planted control: the default list without the entry. Without it the calls end in a timeout, so the two rows above are the entry's work.
+OLD=$(k -n $NS get networkpolicy showback-api-ingress -o json | jq -c --argjson l "$CR" '[.spec.ingress[0].from[] | select(.podSelector.matchLabels != $l) | {namespace: .namespaceSelector.matchLabels["kubernetes.io/metadata.name"], podLabels: .podSelector.matchLabels}]')
+up "networkPolicy.ingress.peers=$OLD"
+expect "$(peers)" 0 "control: the entry is out of the rule"
+contains "$(post "$CR" peer-none)" "timed out" "control: without the entry the child-reader times out"
+
 step "8. Planted control: without the chart's grants nothing is generated"
 helm upgrade showback "$S/showback" -n $NS -f "$S/values.yaml" --set-string priceList.load.revision=2 --set rbac.aggregateToKyverno=false --wait --timeout 10m >"$S/up2.log" 2>&1 && pass "helm upgrade with rbac.aggregateToKyverno=false" || { cat "$S/up2.log"; fail "upgrade"; }
 expect "$(k get clusterroles -o name | grep -c showback-kyverno)" 0 "the chart's Kyverno ClusterRoles are gone"
@@ -286,7 +314,7 @@ helm upgrade showback "$S/showback" -n $NS -f "$S/values.yaml" --set-string pric
 # Kyverno does not retry a generation it was refused: the namespace is updated (any change) to trigger it again.
 waitFor 60 sh -c "[ \"\$(kubectl auth can-i create flexes.widgets.templates.krateo.io -n default --as system:serviceaccount:kyverno:kyverno-background-controller)\" = yes ]"
 k annotate ns tenant-erin showback.e2e/retrigger=1 --overwrite >/dev/null
-waitFor 120 sh -c "[ \"\$(kubectl -n tenant-erin get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n tenant-erin get rolebinding showback-page-reader" && pass "with the grants back, tenant-erin gets its page (so the refusal was the grants)" || fail "tenant-erin: $(page_count tenant-erin)"
+waitFor 120 sh -c "[ \"\$(kubectl -n tenant-erin get $PAGE_KINDS -o name | wc -l)\" -eq 15 ] && kubectl -n tenant-erin get rolebinding showback-page-access" && pass "with the grants back, tenant-erin gets its page (so the refusal was the grants)" || fail "tenant-erin: $(page_count tenant-erin)"
 
 step "9. Composition showback: the CRDs, the controllers, the Charge policies"
 helm upgrade showback "$S/showback" -n $NS -f "$S/values.yaml" --set-string priceList.load.revision=2 \
@@ -414,7 +442,7 @@ k -n $NS create configmap llm-credit-state \
   --from-literal=alice='{"plan":"standard","planSince":null,"owner":"alice","state":"active","since":"2026-12-01T00:00:00Z","windowStart":"2026-12-01T00:00:00Z","windowEnd":"2027-01-01T00:00:00Z","spentUsd":1.25,"allowanceUsd":10,"allowanceSource":"plan","checkedAt":"2026-12-14T10:00:00Z","futureField":"ignored"}' \
   --from-literal=tenant-bob='{"plan":"trial","planSince":null,"owner":"bob","state":"suspended","reason":"trial_exhausted","since":"2026-12-02T00:00:00Z","windowStart":"2026-12-01T00:00:00Z","windowEnd":null,"spentUsd":3,"allowanceUsd":3,"allowanceSource":"plan","checkedAt":"2026-12-14T10:00:00Z"}' >/dev/null \
   && pass "the credit state ConfigMap exists (a sample, in the enforcer's contract shape)" || fail "credit ConfigMap"
-for p in generatingpolicy/showback-tenant-costs generatingpolicy/showback-tenant-costs-page; do
+for p in generatingpolicy/showback-tenant-costs generatingpolicy/showback-tenant-costs-page generatingpolicy/showback-tenant-costs-access; do
   waitFor 180 sh -c "kubectl get $p -o jsonpath='{.status.conditionStatus.ready}' | grep -qx true" \
     && pass "$p ready" || fail "$p not ready: $(k get $p -o jsonpath='{.status.conditionStatus}')"
 done
@@ -422,11 +450,11 @@ for r in showback-tenant-costs showback-tenant-composition; do
   waitFor 120 sh -c "kubectl -n alice get restaction $r" && pass "alice: the guard admitted the generated RESTAction $r" || fail "alice: $r not generated"
   waitFor 60 sh -c "kubectl -n tenant-bob get restaction $r" && pass "tenant-bob: $r generated" || fail "tenant-bob: $r not generated"
 done
-waitFor 60 sh -c "kubectl -n alice get flex page-costs && kubectl -n alice get rolebinding showback-costs-reader" && pass "alice: the Costs page and the Role binding for alice were generated" || fail "alice: no Costs page"
+waitFor 60 sh -c "kubectl -n alice get flex page-costs && kubectl -n alice get rolebinding showback-costs-access" && pass "alice: the Costs page and the Role binding for alice were generated" || fail "alice: no Costs page"
 expect "$(k auth can-i get restactions.templates.krateo.io/showback-tenant-costs -n alice --as alice 2>/dev/null)" yes "alice reads her showback-tenant-costs"
 expect "$(k auth can-i get restactions.templates.krateo.io/showback-tenant-composition -n alice --as alice 2>/dev/null)" yes "alice reads her showback-tenant-composition"
 expect "$(k auth can-i get restactions.templates.krateo.io/showback-tenant-costs -n tenant-bob --as alice 2>/dev/null)" no "alice cannot read bob's RESTActions"
-expect "$(k get clusterrolebindings,clusterroles -o name | grep -c showback-costs-reader)" 0 "never a ClusterRole for the Costs page"
+expect "$(k get clusterrolebindings,clusterroles -o name | grep -c showback-costs-access)" 0 "never a ClusterRole for the Costs page"
 rapi() { k -n "$1" get restaction "$2" -o json; }
 stage_paths() { rapi "$1" "$2" | jq -r '.spec.api[].path'; }
 render_path() { # render_path <path text> <extras json>: what snowplow evaluates at /call
@@ -626,7 +654,7 @@ step "11. Costs by tag on the tenant Costs page: two tenants, the same tag keys,
 # query, read from a pod in snowplow's network position, and the RESTAction's own filter over the answers.
 for t in gina hank; do
   k create ns "team-$t" >/dev/null; k label ns "team-$t" krateo.io/tenant=true "krateo.io/tenant-user=$t" >/dev/null
-  waitFor 180 sh -c "kubectl -n team-$t get restaction showback-tenant-costs && kubectl -n team-$t get flex costs-tags-section && kubectl -n team-$t get rolebinding showback-costs-reader" \
+  waitFor 180 sh -c "kubectl -n team-$t get restaction showback-tenant-costs && kubectl -n team-$t get flex costs-tags-section && kubectl -n team-$t get rolebinding showback-costs-access" \
     && pass "team-$t: the Costs page with the tag section was generated (the guard admitted its RESTAction)" || fail "team-$t: no Costs page"
 done
 cat <<'EOF2' | k apply --as boss --as-group admins -f - >/dev/null

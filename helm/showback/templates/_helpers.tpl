@@ -104,8 +104,8 @@ escaped as `\((`, the template's own escape, before the placeholders are put in.
 {{- end }}
 
 {{/*
-The access label of a tenant namespace. A namespace that carries identity.krateo.io/access with the exact value "none" gets no
-Role and no RoleBinding for its user from the tenant page policies; any other value, or no label, leaves access as it is.
+The access label of a tenant namespace. In a namespace that carries identity.krateo.io/access with the exact value "none" the Roles of
+its user have no rules and no RoleBinding (showback.accessList); any other value, or no label, leaves access as it is.
 */}}
 {{- define "showback.accessLabel" -}}identity.krateo.io/access{{- end }}
 
@@ -144,6 +144,72 @@ dyn([ {{- join ", " $p -}} ])
 {{- end -}}
 {{- else -}}dyn({{ toJson . }})
 {{- end -}}
+{{- end }}
+
+{{/*
+The Role and RoleBinding of a tenant's user (decoded, with the placeholders) as a CEL list, for every policy that gives a tenant access. Four cases:
+  a tenant's namespace               both
+  a tenant's, access is "none"       the same Role WITHOUT RULES, no RoleBinding (variables.blocked)
+  no tenant's, our Role is there     that Role without rules (variables.leftover)
+  no tenant's, no such Role          nothing
+The Role is emptied, never left out of the list: what is in the list is written at each change of the namespace, at each of Kyverno's passes and when its
+controller starts, so the access ends whatever else is there. The RoleBinding is left out, because Kyverno puts back what is in the list: whoever ends a
+person's access deletes every binding that names them and must find none afterwards. Every policy that makes a Role for a tenant takes its variables
+(showback.accessVariables) and its list from here.
+Call: include "showback.accessList" $docs
+*/}}
+{{- define "showback.accessList" -}}
+{{- $items := list -}}
+{{- $roles := list -}}
+{{- range $d := . -}}
+{{- if eq $d.kind "Role" -}}
+{{- $p := list -}}
+{{- range $k, $v := $d }}{{ $p = append $p (printf "%s: %s%s" ($k | toJson) (eq $k "rules" | ternary "variables.blocked ? dyn([]) : " "") (include "showback.celValue" $v)) }}{{ end -}}
+{{- $roles = append $roles (printf "dyn({%s})" (join ", " $p)) -}}
+{{- $items = append $items (last $roles) -}}
+{{- else -}}
+{{- $items = append $items (include "showback.celValue" $d) -}}
+{{- end -}}
+{{- end -}}
+variables.isTenant ? (variables.blocked ? [{{ first $roles }}] : [{{ join ", " $items }}]) : (variables.leftover ? [{{ first $roles }}] : [])
+{{- end }}
+
+{{/*
+What the policies that give a tenant access know of the namespace. `object` is the namespace as it was when the change was made; these read it as it is
+when the objects are written (`now`), so the order in which changes are worked off doesn't matter. A namespace that is gone, is being deleted or was made
+again under the same name is no tenant's, and nothing is written there. These policies look at every namespace, with no selector and no condition on
+labels: one that has lost its label is looked at too, so that its Role is emptied. `leftover` is the Role of this very policy for this
+very namespace (Kyverno's own labels say so); a Role of somebody else with the same name is not touched. Needs `get` on namespaces and on roles for
+Kyverno's background controller (kyverno-rbac.yaml, charges-kyverno-rbac.yaml).
+Call: include "showback.accessVariables" (dict "policy" $name "docs" $docs)
+*/}}
+{{- define "showback.accessVariables" -}}
+{{- $roles := list -}}
+{{- range $d := .docs }}{{ if eq $d.kind "Role" }}{{ $roles = append $roles $d.metadata.name }}{{ end }}{{ end -}}
+{{- if ne (len $roles) 1 }}{{ fail (printf "%s: a policy that gives access makes exactly one Role, not %d" .policy (len $roles)) }}{{ end -}}
+- name: now
+  expression: 'dyn(resource.Get("v1", "namespaces", "", object.metadata.name))'
+- name: stands
+  expression: >-
+    variables.now != null && !has(variables.now.metadata.deletionTimestamp)
+    && string(variables.now.metadata.uid) == string(object.metadata.uid)
+- name: isTenant
+  expression: >-
+    variables.stands
+    && variables.now.metadata.?labels[?"krateo.io/tenant"].orValue("") == "true"
+    && variables.now.metadata.?labels[?"krateo.io/tenant-user"].orValue("") != ""
+- name: tenant
+  expression: 'variables.isTenant ? string(variables.now.metadata.labels["krateo.io/tenant-user"]) : ""'
+- name: blocked
+  expression: '!variables.isTenant || variables.now.metadata.?labels[?"{{ include "showback.accessLabel" . }}"].orValue("") == "none"'
+- name: role
+  expression: 'dyn(resource.Get("rbac.authorization.k8s.io/v1", "roles", object.metadata.name, {{ first $roles | toJson }}))'
+- name: leftover
+  expression: >-
+    variables.stands && !variables.isTenant && variables.role != null
+    && variables.role.metadata.?labels[?"app.kubernetes.io/managed-by"].orValue("") == "kyverno"
+    && variables.role.metadata.?labels[?"generate.kyverno.io/policy-name"].orValue("") == {{ .policy | toJson }}
+    && variables.role.metadata.?labels[?"generate.kyverno.io/trigger-uid"].orValue("") == string(object.metadata.uid)
 {{- end }}
 
 {{/*

@@ -7,6 +7,8 @@ templates:
   - templates/portal/restaction-platform.yaml
   - templates/portal/rbac.yaml
   - templates/portal/tenant-page-generating-policy.yaml
+  - templates/portal/tenant-access-generating-policies.yaml
+  - templates/portal/access-cleanup.yaml
   - templates/kyverno-rbac.yaml
 capabilities:
   apiVersions: [policies.kyverno.io/v1/GeneratingPolicy, policies.kyverno.io/v1/ValidatingPolicy]
@@ -122,7 +124,8 @@ tests:
       - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {"krateo.io/tenant": "true"}}
       - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [namespaces]}
       - equal: {path: "spec.matchConstraints.resourceRules[0].operations", value: [CREATE, UPDATE]}
-      - equal: {path: spec.evaluation.synchronize.enabled, value: true}
+      # synchronize off: one change writes each widget once, not once per widget of the page
+      - equal: {path: spec.evaluation.synchronize.enabled, value: false}
       - equal: {path: spec.evaluation.generateExisting.enabled, value: true}
       - equal: {path: spec.evaluation.skipBackgroundRequests, value: false}
       - equal: {path: 'spec.matchConditions[0].expression', value: 'object.metadata.?labels["krateo.io/tenant-user"].orValue("") != ""'}
@@ -131,28 +134,73 @@ tests:
       # The page is a generate template: no CEL parses it, so nothing but the placeholders is charged to Kyverno's per-request budget.
       - equal: {path: 'spec.generate[0].template.interpolate', value: cel}
       - notExists: {path: 'spec.generate[0].expression'}
-      - lengthEqual: {path: spec.variables, count: 3}
-      - lengthEqual: {path: spec.generate, count: 2}
+      - lengthEqual: {path: spec.variables, count: 1}
+      - lengthEqual: {path: spec.generate, count: 1}
       - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: '__NS__|__USER__'}
-      # The Role and the RoleBinding of the tenant's user are the second entry, from the variable `access`.
       - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'kind: Role'}
-      - equal: {path: 'spec.generate[1].expression', value: 'generator.Apply(object.metadata.name, variables.access)'}
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '"kind": dyn\("Role"\)[\s\S]*"name": dyn\("showback-page-reader"\)[\s\S]*"namespace": dyn\(string\(object.metadata.name\)\)'}
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '"kind": dyn\("RoleBinding"\)[\s\S]*"subjects": dyn\(\[dyn\(\{[^\]]*"name": dyn\(variables.tenant\)'}
-      - notMatchRegex: {path: 'spec.variables[2].expression', pattern: 'ClusterRole|__NS__|__USER__'}
       - notMatchRegex: {path: 'spec.generate[0].template.value', pattern: 'json.unmarshal'}
-  - it: the tenant page policy follows the access label, generating the Role and the RoleBinding from an empty list for "none"
+  - it: the access policy makes the Role and the RoleBinding of the tenant's user, and nothing else, with synchronize on
     set: {portal.enabled: true, tenantView.enabled: true}
-    template: templates/portal/tenant-page-generating-policy.yaml
+    template: templates/portal/tenant-access-generating-policies.yaml
     asserts:
-      - equal: {path: 'spec.variables[1].name', value: blocked}
-      - equal: {path: 'spec.variables[1].expression', value: 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
-      - equal: {path: 'spec.variables[2].name', value: access}
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '^variables.blocked \? \[\] : \['}
-      # the match conditions never read the label: the policy must still run for a namespace with "none", to remove what it generated
+      - hasDocuments: {count: 1}
+      - isKind: {of: GeneratingPolicy}
+      - equal: {path: metadata.name, value: showback-tenant-page-access}
+      - equal: {path: spec.evaluation.synchronize.enabled, value: true}
+      - equal: {path: spec.evaluation.generateExisting.enabled, value: true}
+      - equal: {path: spec.evaluation.skipBackgroundRequests, value: false}
+      - notExists: {path: spec.matchConstraints.objectSelector}
+      # no condition on the labels the namespace had: who is a tenant is read when the Role is written
+      - equal: {path: 'spec.matchConditions', value: [{name: not-listed-in-values, expression: '!(object.metadata.name in [])'}]}
+      - equal: {path: 'spec.variables[0].expression', value: 'dyn(resource.Get("v1", "namespaces", "", object.metadata.name))'}
+      - matchRegex: {path: 'spec.variables[2].expression', pattern: '^variables.stands && variables.now.metadata.\?labels\[\?"krateo.io/tenant"\].orValue\(""\) == "true" && variables.now.metadata.\?labels\[\?"krateo.io/tenant-user"\].orValue\(""\) != ""$'}
+      - equal: {path: 'spec.variables[3].expression', value: 'variables.isTenant ? string(variables.now.metadata.labels["krateo.io/tenant-user"]) : ""'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '\]\) : \(variables.leftover \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*\}\)\] : \[\]\)$'}
+      - equal: {path: spec.generate, value: [{expression: 'generator.Apply(object.metadata.name, variables.access)'}]}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"kind": dyn\("Role"\)[\s\S]*"name": dyn\("showback-page-access"\)[\s\S]*"namespace": dyn\(string\(object.metadata.name\)\)'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"kind": dyn\("RoleBinding"\)[\s\S]*"subjects": dyn\(\[dyn\(\{[^\]]*"name": dyn\(variables.tenant\)'}
+      # not the old name: Kyverno would skip the object, which carries the page policy's label
+      - notMatchRegex: {path: 'spec.variables[7].expression', pattern: 'ClusterRole|__NS__|__USER__|showback-page-reader|Flex'}
+  - it: the access policy follows the access label, generating the Role without rules and no RoleBinding for "none"
+    set: {portal.enabled: true, tenantView.enabled: true}
+    template: templates/portal/tenant-access-generating-policies.yaml
+    asserts:
+      - equal: {path: 'spec.variables[4].name', value: blocked}
+      - equal: {path: 'spec.variables[4].expression', value: '!variables.isTenant || variables.now.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
+      - equal: {path: 'spec.variables[7].name', value: access}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '^variables.isTenant \? \(variables.blocked \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*"rules": variables.blocked \? dyn\(\[\]\) : dyn\(\[dyn\(\{'}
+      # the match conditions never read the label: the policy must still run for a namespace with "none", to empty the Role
       - notMatchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'access'}
-      - notMatchRegex: {path: 'spec.matchConditions[1].expression', pattern: 'access'}
-      - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {"krateo.io/tenant": "true"}}
+      - notExists: {path: spec.matchConstraints.objectSelector}
+  - it: after an upgrade, never at an install or an uninstall, a Job removes the old Roles and RoleBindings, by name only
+    set: {portal.enabled: true, tenantView.enabled: true}
+    template: templates/portal/access-cleanup.yaml
+    asserts:
+      - hasDocuments: {count: 4}
+      - equal: {path: 'metadata.annotations["helm.sh/hook"]', value: post-upgrade}
+      - isKind: {of: ClusterRole}
+        documentIndex: 1
+      - equal: {path: 'metadata.annotations["helm.sh/hook-delete-policy"]', value: "before-hook-creation,hook-succeeded,hook-failed"}
+        documentIndex: 1
+      - equal: {path: 'metadata.annotations["helm.sh/hook-delete-policy"]', value: "before-hook-creation,hook-succeeded,hook-failed"}
+        documentIndex: 2
+      - equal:
+          path: rules
+          value:
+            - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], resourceNames: [showback-page-reader, showback-costs-reader, showback-budgets-reader], verbs: [list, delete]}
+            - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], resourceNames: [showback-page-access, showback-costs-access, showback-budgets-access], verbs: [get]}
+            - {apiGroups: [""], resources: [namespaces], verbs: [get]}
+        documentIndex: 1
+      - equal: {path: 'spec.template.spec.containers[0].args', value: [remove-old-access]}
+        documentIndex: 3
+      - equal: {path: 'spec.template.spec.containers[0].env', value: [{name: ACCESS_PAGES, value: page}]}
+        documentIndex: 3
+  - it: the Job knows which pages the release has
+    set: {portal.enabled: true, tenantView.enabled: true, compositionShowback.enabled: true, portal.composition.enabled: true, compositionShowback.budgets.enabled: true}
+    template: templates/portal/access-cleanup.yaml
+    documentIndex: 3
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[0].env[0].value', value: "page,costs,budgets"}
   - it: the tenant page generated by the policy carries the translation keys of the nav entry
     set: {portal.enabled: true, tenantView.enabled: true}
     template: templates/portal/tenant-page-generating-policy.yaml
@@ -164,6 +212,11 @@ tests:
     template: templates/portal/tenant-page-generating-policy.yaml
     asserts:
       - equal: {path: 'spec.matchConditions[1].expression', value: '!(object.metadata.name in ["acme"])'}
+  - it: a namespace given as an explicit override is skipped by the access policy too
+    set: {portal.enabled: true, tenantView.enabled: true, portal.tenant.namespaces: [acme], portal.tenant.users: {acme: acme}}
+    template: templates/portal/tenant-access-generating-policies.yaml
+    asserts:
+      - equal: {path: 'spec.matchConditions[0].expression', value: '!(object.metadata.name in ["acme"])'}
   - it: Kyverno's controllers get exact grants through aggregated ClusterRoles, never bound
     set: {portal.enabled: true, tenantView.enabled: true}
     template: templates/kyverno-rbac.yaml
@@ -181,6 +234,7 @@ tests:
             - {apiGroups: [templates.krateo.io], resources: [restactions], verbs: [get, list, watch, create, update, patch, delete]}
             - {apiGroups: [widgets.templates.krateo.io], resources: [flexes, pageheaders, selects, paragraphs, rows, cards, statistics, barcharts, tables, results], verbs: [get, list, watch, create, update, patch, delete]}
             - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, list, watch, create, update, patch, delete]}
+            - {apiGroups: [""], resources: [namespaces], verbs: [get]}
         documentIndex: 0
       - equal: {path: metadata.name, value: showback-kyverno-reports}
         documentIndex: 1

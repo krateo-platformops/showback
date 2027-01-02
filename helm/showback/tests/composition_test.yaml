@@ -174,27 +174,29 @@ tests:
         documentIndex: 1
       - isKind: {of: GeneratingPolicy}
         documentIndex: 2
-      - equal: {path: spec.matchConstraints.objectSelector.matchLabels, value: {krateo.io/tenant: "true"}}
+      - notExists: {path: spec.matchConstraints.objectSelector}
         documentIndex: 2
       # The tenant's read access: get and list on charges, in its own namespace, to the user of the label, never a ClusterRole.
-      # Applied from the list `access`, which is empty for a namespace marked identity.krateo.io/access=none.
+      # Applied from the list `access`, in which there is only the Role, without rules, for a namespace marked identity.krateo.io/access=none.
       - equal: {path: 'spec.generate[0].expression', value: 'generator.Apply(object.metadata.name, variables.access)'}
         documentIndex: 2
       - lengthEqual: {path: spec.generate, count: 1}
         documentIndex: 2
-      - equal: {path: 'spec.variables[1].expression', value: 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
+      - equal: {path: 'spec.variables[0].expression', value: 'dyn(resource.Get("v1", "namespaces", "", object.metadata.name))'}
         documentIndex: 2
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '^variables.blocked \? \[\] : \['}
+      - equal: {path: 'spec.variables[4].expression', value: '!variables.isTenant || variables.now.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'}
         documentIndex: 2
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '"resources": dyn\(\[dyn\("charges"\)\]\), "verbs": dyn\(\[dyn\("get"\), dyn\("list"\)\]\)'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '^variables.isTenant \? \(variables.blocked \? \[dyn\(\{[\s\S]*"kind": dyn\("Role"\)[\s\S]*"rules": variables.blocked \? dyn\(\[\]\) : dyn\(\[dyn\(\{'}
         documentIndex: 2
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '"kind": dyn\("Role"\)'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"resources": dyn\(\[dyn\("charges"\)\]\), "verbs": dyn\(\[dyn\("get"\), dyn\("list"\)\]\)'}
         documentIndex: 2
-      - matchRegex: {path: 'spec.variables[2].expression', pattern: '"namespace": dyn\(string\(object.metadata.name\)\)'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"kind": dyn\("Role"\)'}
         documentIndex: 2
-      - notMatchRegex: {path: 'spec.variables[2].expression', pattern: 'ClusterRole|__NS__|__USER__'}
+      - matchRegex: {path: 'spec.variables[7].expression', pattern: '"namespace": dyn\(string\(object.metadata.name\)\)'}
         documentIndex: 2
-      - notMatchRegex: {path: 'spec.matchConditions[0].expression', pattern: 'access'}
+      - notMatchRegex: {path: 'spec.variables[7].expression', pattern: 'ClusterRole|__NS__|__USER__'}
+        documentIndex: 2
+      - notExists: {path: spec.matchConditions}
         documentIndex: 2
 
   - it: ships the grants Kyverno's background controller needs for the tenant Role

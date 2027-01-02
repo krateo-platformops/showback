@@ -210,7 +210,7 @@ func checkTagKey(k string) error {
 	if k == "" || len(k) > MaxTagKeyLen || !tagKeyRe.MatchString(k) {
 		return fmt.Errorf("tag key %q must be 1..%d bytes of letters, digits, '.', '_', '/' and '-'", clip(k), MaxTagKeyLen)
 	}
-	if ReservedTagNames[k] {
+	if ReservedTagNames[k] || CollectorTagKeys[k] {
 		return fmt.Errorf("%q is a reserved name, not a tag", k)
 	}
 	return nil

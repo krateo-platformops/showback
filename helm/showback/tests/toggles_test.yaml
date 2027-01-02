@@ -25,7 +25,7 @@ tests:
       - equal: {path: metadata.name, value: t-showback-api-ingress}
       - equal: {path: spec.podSelector.matchLabels, value: {app.kubernetes.io/name: showback, app.kubernetes.io/instance: t}}
       - equal: {path: "spec.ingress[0].ports", value: [{protocol: TCP, port: 8080}]}
-      - lengthEqual: {path: "spec.ingress[0].from", count: 5}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 6}
       - contains:
           path: "spec.ingress[0].from"
           content:
@@ -45,6 +45,11 @@ tests:
           path: "spec.ingress[0].from"
           content:
             namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+            podSelector: {matchLabels: {app.kubernetes.io/name: cmp-usage-collector, app.kubernetes.io/component: child-reader}}
+      - contains:
+          path: "spec.ingress[0].from"
+          content:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
             podSelector: {matchLabels: {app.kubernetes.io/name: snowplow}}
   - it: extraPeers alone keeps every default peer
     set:
@@ -52,7 +57,7 @@ tests:
       networkPolicy.ingress.extraPeers: [{namespace: ops, podLabels: {app: x}}]
     template: templates/networkpolicy.yaml
     asserts:
-      - lengthEqual: {path: "spec.ingress[0].from", count: 6}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 7}
       - contains:
           path: "spec.ingress[0].from"
           content:
@@ -63,6 +68,20 @@ tests:
           content:
             namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ops}}
             podSelector: {matchLabels: {app: x}}
+  - it: a default peer listed in extraPeers as well is rendered twice and changes nothing else
+    set:
+      networkPolicy.ingress.enabled: true
+      networkPolicy.ingress.extraPeers: [{namespace: krateo-system, podLabels: {app.kubernetes.io/name: cmp-usage-collector, app.kubernetes.io/component: child-reader}}]
+    template: templates/networkpolicy.yaml
+    asserts:
+      - lengthEqual: {path: "spec.ingress", count: 1}
+      - lengthEqual: {path: "spec.ingress[0].from", count: 7}
+      - contains:
+          path: "spec.ingress[0].from"
+          count: 2
+          content:
+            namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: krateo-system}}
+            podSelector: {matchLabels: {app.kubernetes.io/name: cmp-usage-collector, app.kubernetes.io/component: child-reader}}
   - it: peers replaces the platform set wholesale
     set:
       networkPolicy.ingress.enabled: true

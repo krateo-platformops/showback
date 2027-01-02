@@ -25,14 +25,16 @@
 #   3. what Kyverno generated for two tenants is, field for field, what this chart's policies declare (CARRIER FIDELITY: the policies' own
 #      templates expanded offline, as the apiserver would store them; nothing is excluded by name; two planted controls must fail). Whether
 #      the declared content is right is not this test's question: the portal tests and the tenant grant review (hack/grants) own that;
-#   4. a deleted generated object comes back (synchronize); a changed page template reaches every namespace; a namespace
-#      created after the policies gets its objects.
+#   4. a deleted generated object comes back (the access objects and the RESTAction at once, a widget at the next scan); a changed page template reaches every namespace; a namespace
+#      created after the policies gets its objects, also when it comes right behind a scan;
+#   5. one scan writes at most WRITES_LIMIT objects per tenant namespace, counted by the API server. Nothing here is judged by its seconds.
 # Nothing here needs a credential: it creates only namespaces, policies and the generated objects, in the cluster of KUBECONFIG.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/../.." && pwd)"
 : "${KUBECONFIG:?point KUBECONFIG at a disposable kind cluster}" "${SNOWPLOW:?snowplow checkout}" "${OLD_CHART:?chart directory of the last release}"
 TENANTS=${TENANTS:-120}
 OLD_TENANTS=${OLD_TENANTS:-15}
+WRITES_LIMIT=${WRITES_LIMIT:-120}  # writes of generated objects per tenant namespace and scan: 79 to 103 measured with 71 objects
 S="$(mktemp -d)"; trap '[ -n "${FOLLOW_PID:-}" ] && kill "$FOLLOW_PID" 2>/dev/null; rm -rf "$S"' EXIT
 export KUBECONFIG
 FAILS=0
@@ -54,6 +56,21 @@ follow() {
 }
 bglog() { cat "$S/bg.$FOLLOW.log"; }
 budget_errors() { bglog | grep -c 'cost budget' || true; }
+
+scans() { bglog | grep -c 'reconciling generate and mutateExisting policies' || true; }
+open_urs() { local o; o=$(kubectl -n kyverno get updaterequests.kyverno.io -o name 2>/dev/null) || { echo unknown; return; }; printf '%s' "$o" | grep -c . || true; }
+wait_scan() { local t=$SECONDS; until [ "$(scans)" -gt "$1" ]; do [ $((SECONDS-t)) -lt 300 ] || return 1; sleep 1; done; }  # wait_scan N: until more than N scans have begun
+queue_empty() {  # queue_empty SECONDS: until no update request is open, looked at twice with no scan begun in between; IDLE_SCANS = the scans begun so far
+  local t=$SECONDS n
+  while :; do
+    n=$(scans)
+    if [ "$(open_urs)" = 0 ]; then sleep 4; [ "$(open_urs)" = 0 ] && [ "$(scans)" = "$n" ] && { IDLE_SCANS=$n; return 0; }; fi
+    [ $((SECONDS-t)) -lt "$1" ] || return 1; sleep 2
+  done
+}
+# The API server's own counter: creates, updates and patches of the generated kinds, by whoever sent them (it has no label for the sender).
+resources() { kubectl api-resources --no-headers | awk -v kinds="$KINDS" 'BEGIN{n=split(kinds,k,",");for(i=1;i<=n;i++)w[k[i]]=1}{split($(NF-2),v,"/"); if (($NF "." v[1]) in w) print v[1] "/" $1}' | sort -u | paste -sd, -; }
+writes() { kubectl get --raw /metrics > "$S/metrics.txt" && PY writes "$S/metrics.txt" "$RES"; }
 
 render() {  # render CHART_DIR OUT [extra helm args]: the ClusterRoles Kyverno aggregates and every GeneratingPolicy of the chart
   local c=$1 out=$2; shift 2
@@ -150,6 +167,15 @@ GOT=$(changed)
 
 step "3. This chart: $TENANTS tenants that exist BEFORE the policies (generateExisting), a fresh Kyverno log"
 reset
+# CONTROL of the counter used in step 5b: without any policy, one create of every generated object in two namespaces moves it by exactly that many.
+# A wrong name or label would read as "no writes" there, and green.
+RES=$(resources)
+[ "$(tr ',' '\n' <<<"$RES" | grep -c .)" = "$(tr ',' '\n' <<<"$KINDS" | grep -c .)" ] && pass "the counter knows all generated kinds: $RES" || fail "generated kinds $KINDS, but the counter would count only $RES"
+PY objects "$S/new.yaml" count-a alice count-b bob > "$S/count.json"; N=$(PY expected "$S/new.yaml" count-a alice | wc -l | tr -d ' ')
+kubectl create ns count-a >/dev/null; kubectl create ns count-b >/dev/null
+w0=$(writes); kubectl create -f "$S/count.json" >/dev/null 2>"$S/count.err" || cat "$S/count.err"; w1=$(writes)
+[ $((w1-w0)) = $((2*N)) ] && [ "$N" -gt 0 ] && pass "CONTROL: creating 2 x $N generated objects moves the counter of writes by $((w1-w0))" || fail "CONTROL: 2 x $N objects were created, the counter of writes moved by $((w1-w0))"
+kubectl delete ns count-a count-b --wait=true --timeout=300s >/dev/null 2>&1
 tenants_file "$TENANTS"; create_tenants
 echo "$TENANTS tenant namespaces created"
 SCANS0=$(bglog | grep -c 'reconciling generate and mutateExisting policies' || true)
@@ -199,11 +225,42 @@ kubectl delete ns ref-a ref-b --wait=false >/dev/null 2>&1 || true
 step "5. A namespace created after the policies; a deleted object comes back"
 mkns late-1 late-user-1 && mkns late-2 late-user-2 && echo "late-1 late-user-1" >> "$S/tenants.tsv" && echo "late-2 late-user-2" >> "$S/tenants.tsv"
 wait_all "$S/new.yaml" 300 && pass "namespaces created after the policies get every object" || fail "late namespaces are missing objects"
-kubectl -n t-005 delete role showback-page-reader >/dev/null; kubectl -n t-007 delete flexes.widgets.templates.krateo.io page-showback >/dev/null
-kubectl -n tenant-b delete rolebinding showback-page-reader >/dev/null; kubectl -n t-100 delete restactions.templates.krateo.io showback-tenant >/dev/null
+kubectl -n t-005 delete role showback-page-access >/dev/null
+kubectl -n tenant-b delete rolebinding showback-page-access >/dev/null; kubectl -n t-100 delete restactions.templates.krateo.io showback-tenant >/dev/null
 t0=$SECONDS
 until [ "$(missing "$S/new.yaml")" = 0 ]; do [ $((SECONDS-t0)) -lt 180 ] || break; sleep 3; done
-if [ "$(missing "$S/new.yaml")" = 0 ]; then pass "four deleted objects (Role, Flex, RoleBinding, RESTAction) were put back in $((SECONDS-t0))s"; else fail "deleted objects did not come back"; cat "$S/missing.txt"; fi
+if [ "$(missing "$S/new.yaml")" = 0 ]; then pass "three deleted objects (Role, RoleBinding, RESTAction) were put back in $((SECONDS-t0))s"; else fail "deleted objects did not come back"; cat "$S/missing.txt"; fi
+# A widget is not synchronized: the next scan puts it back. The check waits for the end of that scan, however long it takes on this machine.
+n=$(scans); t0=$SECONDS
+kubectl -n t-007 delete flexes.widgets.templates.krateo.io page-showback >/dev/null
+if wait_scan "$n" && sleep 10 && queue_empty 600; then
+  [ "$(missing "$S/new.yaml")" = 0 ] && pass "a deleted widget was put back by the next scan (looked $((SECONDS-t0))s after the deletion)" || { fail "a deleted widget did not come back with the next scan"; cat "$S/missing.txt"; }
+else fail "Kyverno's queue was not empty within 600s of a scan ($(open_urs) update requests open): its scans take longer than their interval"; fi
+
+step "5b. Namespaces created right after a scan began get their objects, and a scan writes few objects"
+# Step 5 alone proves nothing about a busy Kyverno: when it happens to run before the first scan, the new namespaces never wait. Here they always
+# come behind a whole scan. A pass must end before the next one begins. The
+# work is COUNTED, not timed: the seconds depend on the machine and on Kyverno's own limit of requests per second, the writes do not.
+if queue_empty 600; then
+  n=$IDLE_SCANS; w0=$(writes)
+  if wait_scan "$n"; then
+    t0=$SECONDS; sleep 5
+    mkns late-3 late-user-3 && mkns late-4 late-user-4 && echo "late-3 late-user-3" >> "$S/tenants.tsv" && echo "late-4 late-user-4" >> "$S/tenants.tsv"
+    wait_all "$S/new.yaml" 300 && pass "namespaces created behind a scan got every object $((SECONDS-t0))s after it began" || fail "namespaces created behind a scan are missing objects"
+    if queue_empty $((600-SECONDS+t0)); then
+      w1=$(writes); p=$((IDLE_SCANS-n)); a=$(wc -l < "$S/tenants.tsv" | tr -d ' ')
+      echo "INFO  $((w1-w0)) writes for $a namespaces in $p scan(s); the queue was empty $((SECONDS-t0))s after the scan began (for information, no check)"
+      per=$(( (w1-w0+a*p-1)/(a*p) ))
+      if [ "$w1" -le "$w0" ]; then fail "the counter of writes did not move during a scan: the check counts nothing"
+      elif [ "$per" -le "$WRITES_LIMIT" ]; then pass "a scan writes $per objects per namespace (at most $WRITES_LIMIT)"
+      else fail "a scan writes $per objects per namespace, more than $WRITES_LIMIT"; fi
+      # The counter does not know who wrote. The objects do: every writer leaves its name among their field managers.
+      kubectl get "$KINDS" -A -o json --show-managed-fields > "$S/managed.json"
+      M=$(PY managers "$S/managed.json" "$S/tenants.tsv")
+      [ "$M" = "background-controller" ] && pass "the counted writes are Kyverno's: no other field manager on any generated object ($M)" || fail "somebody besides Kyverno's background controller writes the counted kinds: $M"
+    else fail "Kyverno's queue was not empty within 600s of a scan ($(open_urs) update requests open): its scans take longer than their interval"; fi
+  else fail "no scan began within 300s"; fi
+else fail "Kyverno's queue was not empty within 600s ($(open_urs) update requests open): its scans take longer than their interval"; fi
 
 step "6. A changed page template reaches every namespace"
 render "$S/new" "$S/new2.yaml" --set-string portal.nav.label="Changed by the e2e"

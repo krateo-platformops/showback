@@ -22,6 +22,9 @@ import (
 	"testing"
 
 	"cel.dev/cel-go/cel"
+	"cel.dev/cel-go/common/types"
+	"cel.dev/cel-go/common/types/ref"
+	"cel.dev/cel-go/common/types/traits"
 	"gopkg.in/yaml.v3"
 )
 
@@ -63,7 +66,7 @@ func renderGenerating(t *testing.T) []genPolicy {
 		"--api-versions", "policies.kyverno.io/v1/GeneratingPolicy", "--api-versions", "policies.kyverno.io/v1/ValidatingPolicy",
 		"--api-versions", "policies.kyverno.io/v1/MutatingPolicy",
 		"--set", "tenantView.enabled=true", "--set", "portal.enabled=true", "--set", "compositionShowback.enabled=true",
-		"--set", "compositionShowback.charges.policies.enabled=true", "--set", "portal.composition.enabled=true").CombinedOutput()
+		"--set", "compositionShowback.charges.policies.enabled=true", "--set", "portal.composition.enabled=true", "--set", "compositionShowback.budgets.enabled=true").CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -81,8 +84,26 @@ func renderGenerating(t *testing.T) []genPolicy {
 	return ps
 }
 
+var namespace = map[string]any{"metadata": map[string]any{
+	"name":   "tenant-0123456789",
+	"uid":    "0f8fad5b-d9cb-469f-a165-70867728950e",
+	"labels": map[string]any{"krateo.io/tenant": "true", "krateo.io/tenant-user": "user-0123456789"},
+}}
+
+// What resource.Get finds: "resource/namespace/name" -> object.
+var inCluster = map[string]any{"namespaces//tenant-0123456789": namespace}
+
 var costEnv = func() *cel.Env {
-	e, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType), cel.Variable("variables", cel.DynType))
+	// resource.Get(apiVersion, resource, namespace, name) of Kyverno: here it answers what the test says is in the cluster, null when there is nothing.
+	get := cel.Function("Get", cel.MemberOverload("resource_get", []*cel.Type{cel.MapType(cel.StringType, cel.BoolType), cel.StringType, cel.StringType, cel.StringType, cel.StringType}, cel.DynType,
+		cel.FunctionBinding(func(a ...ref.Val) ref.Val {
+			key := string(a[2].(types.String)) + "/" + string(a[3].(types.String)) + "/" + string(a[4].(types.String))
+			if o, there := inCluster[key]; there {
+				return types.DefaultTypeAdapter.NativeToValue(o)
+			}
+			return types.NullValue
+		})))
+	e, err := cel.NewEnv(cel.OptionalTypes(), cel.Variable("object", cel.DynType), cel.Variable("variables", cel.DynType), cel.Variable("resource", cel.MapType(cel.StringType, cel.BoolType)), get)
 	if err != nil {
 		panic(err)
 	}
@@ -110,12 +131,7 @@ func cost(t *testing.T, expr string, act map[string]any) uint64 {
 var placeholder = regexp.MustCompile(`\(\(([^()]*(?:\([^()]*\))?[^()]*)\)\)`)
 
 func TestTenantPoliciesCostPerNamespace(t *testing.T) {
-	act := map[string]any{
-		"object": map[string]any{"metadata": map[string]any{
-			"name":   "tenant-0123456789",
-			"labels": map[string]any{"krateo.io/tenant": "true", "krateo.io/tenant-user": "user-0123456789"},
-		}},
-	}
+	act := map[string]any{"object": namespace, "resource": map[string]bool{}}
 	vars := map[string]any{}
 	act["variables"] = vars
 
@@ -166,5 +182,107 @@ func TestTenantPoliciesCostPerNamespace(t *testing.T) {
 		if perUR > backgroundBudget/10 {
 			t.Errorf("%s: %d namespaces cost %d units, more than a tenth of Kyverno's per-request budget of %d", p.Metadata.Name, batch, perUR, backgroundBudget)
 		}
+	}
+}
+
+// What a policy that gives a tenant access writes in a namespace, decided from what is there NOW: evaluated by cel-go over the rendered policies.
+func TestWhoGetsAccessIsDecidedByTheNamespaceAsItIs(t *testing.T) {
+	old := inCluster
+	defer func() { inCluster = old }()
+	const name, uid = "tenant-0123456789", "0f8fad5b-d9cb-469f-a165-70867728950e"
+	ns := func(labels map[string]any, more ...string) map[string]any {
+		m := map[string]any{"name": name, "uid": uid, "labels": labels}
+		for i := 0; i+1 < len(more); i += 2 {
+			m[more[i]] = more[i+1]
+		}
+		return map[string]any{"metadata": m}
+	}
+	tenant := map[string]any{"krateo.io/tenant": "true", "krateo.io/tenant-user": "user-0123456789"}
+	none := map[string]any{"krateo.io/tenant": "true", "krateo.io/tenant-user": "user-0123456789", "identity.krateo.io/access": "none"}
+	n := 0
+	for _, p := range renderGenerating(t) {
+		vars := map[string]string{}
+		for _, v := range p.Spec.Variables {
+			vars[v.Name] = v.Expression
+		}
+		if vars["leftover"] == "" {
+			continue
+		}
+		n++
+		role := regexp.MustCompile(`object\.metadata\.name, "([a-z-]+)"`).FindStringSubmatch(vars["role"])
+		if role == nil {
+			t.Fatalf("%s: no Role name in %q", p.Metadata.Name, vars["role"])
+		}
+		made := func(policy, trigger string) map[string]any {
+			return map[string]any{"metadata": map[string]any{"name": role[1], "labels": map[string]any{"app.kubernetes.io/managed-by": "kyverno",
+				"generate.kyverno.io/policy-name": policy, "generate.kyverno.io/trigger-uid": trigger}}}
+		}
+		ours := made(p.Metadata.Name, uid)
+		for _, c := range []struct {
+			what      string
+			now, role any
+			want      string
+		}{
+			{"a tenant's namespace", ns(tenant), nil, "Role with rules, RoleBinding"},
+			{"a tenant's namespace with its Role", ns(tenant), ours, "Role with rules, RoleBinding"},
+			{"access is none", ns(none), ours, "Role without rules"},
+			{"access is none, no Role yet", ns(none), nil, "Role without rules"},
+			{"an ordinary namespace", ns(map[string]any{}), nil, ""},
+			{"an ordinary namespace without any label", map[string]any{"metadata": map[string]any{"name": name, "uid": uid}}, nil, ""},
+			{"the label lost, our Role left", ns(map[string]any{"krateo.io/tenant-user": "user-0123456789"}), ours, "Role without rules"},
+			{"both labels lost, our Role left", ns(map[string]any{}), ours, "Role without rules"},
+			{"only the user's label lost, our Role left", ns(map[string]any{"krateo.io/tenant": "true"}), ours, "Role without rules"},
+			{"no tenant, somebody else's Role", ns(map[string]any{}), map[string]any{"metadata": map[string]any{"name": role[1]}}, ""},
+			{"no tenant, another policy's Role", ns(map[string]any{}), made("another", uid), ""},
+			{"no tenant, a Role of a namespace before", ns(map[string]any{}), made(p.Metadata.Name, "another-uid"), ""},
+			{"being deleted", ns(tenant, "deletionTimestamp", "2027-01-02T00:00:00Z"), ours, ""},
+			{"made again under the same name", ns(tenant, "uid", "another-uid"), ours, ""},
+			{"gone", nil, nil, ""},
+		} {
+			inCluster = map[string]any{}
+			if c.now != nil {
+				inCluster["namespaces//"+name] = c.now
+			}
+			if c.role != nil {
+				inCluster["roles/"+name+"/"+role[1]] = c.role
+			}
+			vals := map[string]any{}
+			act := map[string]any{"object": namespace, "resource": map[string]bool{}, "variables": vals}
+			var out ref.Val
+			for _, v := range p.Spec.Variables {
+				ast, iss := costEnv.Compile(v.Expression)
+				if iss.Err() != nil {
+					t.Fatal(iss.Err())
+				}
+				prg, err := costEnv.Program(ast)
+				if err != nil {
+					t.Fatal(err)
+				}
+				val, _, err := prg.Eval(act)
+				if err != nil {
+					t.Fatalf("%s, %s, %s: %v", p.Metadata.Name, c.what, v.Name, err)
+				}
+				vals[v.Name], out = val, val
+			}
+			var got []string
+			for it := out.(traits.Lister).Iterator(); it.HasNext() == types.True; {
+				o := it.Next().(traits.Mapper)
+				kind := string(o.Get(types.String("kind")).(types.String))
+				if kind == "Role" {
+					if o.Get(types.String("rules")).(traits.Lister).Size() == types.Int(0) {
+						kind += " without rules"
+					} else {
+						kind += " with rules"
+					}
+				}
+				got = append(got, kind)
+			}
+			if g := strings.Join(got, ", "); g != c.want {
+				t.Errorf("%s, %s: wrote %q, expected %q", p.Metadata.Name, c.what, g, c.want)
+			}
+		}
+	}
+	if n != 4 {
+		t.Fatalf("expected the four policies that give access, got %d", n)
 	}
 }

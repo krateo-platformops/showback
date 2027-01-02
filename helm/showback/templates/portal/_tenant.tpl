@@ -12,7 +12,7 @@ Call: include "showback.portal.tenantObjects" (dict "ns" <namespace> "user" <use
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: showback-page-reader
+  name: showback-page-access
   namespace: {{ .ns }}
   labels:
     {{- include "showback.labels" .root | nindent 4 }}
@@ -68,14 +68,14 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: showback-page-reader
+  name: showback-page-access
   namespace: {{ .ns }}
   labels:
     {{- include "showback.labels" .root | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: showback-page-reader
+  name: showback-page-access
 subjects:
   - apiGroup: rbac.authorization.k8s.io
     kind: User

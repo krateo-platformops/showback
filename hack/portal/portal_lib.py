@@ -7,7 +7,7 @@ import yaml
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CHART = os.path.join(ROOT, "helm", "showback")
 GROUP = "widgets.templates.krateo.io"
-KYVERNO = ["--api-versions", "policies.kyverno.io/v1/GeneratingPolicy", "--api-versions", "policies.kyverno.io/v1/ValidatingPolicy"]
+KYVERNO = [a for k in ("GeneratingPolicy", "ValidatingPolicy", "MutatingPolicy") for a in ("--api-versions", "policies.kyverno.io/v1/" + k)]
 
 
 def run(*a, inp=None, check=True):
@@ -159,10 +159,11 @@ def template_objects(policy, ns, user, blocked=False):
     return out
 
 
-def _cel_value(src, ns, tenant, path=None, blocked=False):
+def _cel_value(src, ns, tenant, path=None, blocked=False, former=False):
     """Evaluate the small CEL subset the showback-tenant-restaction policy is written in: map and list literals, single- and double-quoted
     strings, true/false, dyn(...), `'a' + variables.tenant + 'b'`, string(object.metadata.name), variables.tenant, variables.path, and
-    `variables.blocked ? A : B`.
+    `variables.blocked ? A : B`, `variables.isTenant ? (variables.blocked ? A : B) : (variables.leftover ? A : [])`. With `former` the namespace has lost its tenant label and
+    still has the policy's Role; otherwise it is a tenant's.
     Anything else is a failure, never a silent pass."""
     pos = 0
     n = len(src)
@@ -194,6 +195,9 @@ def _cel_value(src, ns, tenant, path=None, blocked=False):
         c = src[pos]
         if c in "'\"":
             return string()
+        if c == "(":
+            pos += 1; v = expr(); ws(); assert src[pos] == ")", f"expected ')' at {pos}"; pos += 1
+            return v
         if c == "{":
             pos += 1; out = {}
             while True:
@@ -221,7 +225,11 @@ def _cel_value(src, ns, tenant, path=None, blocked=False):
         if word == "variables.tenant":
             return tenant
         if word == "variables.blocked":
-            return blocked
+            return blocked or former
+        if word == "variables.isTenant":
+            return not former
+        if word == "variables.leftover":
+            return former
         if word == "variables.path":
             assert path is not None, "variables.path used before it is defined"
             return path
@@ -237,7 +245,7 @@ def _cel_value(src, ns, tenant, path=None, blocked=False):
         nonlocal pos
         v = atom(); ws()
         if pos < n and src[pos] == "?":
-            assert isinstance(v, bool), "a condition is variables.blocked"
+            assert isinstance(v, bool), "a condition is variables.blocked, variables.isTenant or variables.leftover"
             pos += 1; a = expr(); ws(); assert src[pos] == ":", f"expected ':' at {pos}"; pos += 1; b = expr()
             return a if v else b
         while pos < n and src[pos] == "+":
@@ -250,18 +258,18 @@ def _cel_value(src, ns, tenant, path=None, blocked=False):
     return out
 
 
-def _expression_objects(policy, g, ns, user, blocked=False):
+def _expression_objects(policy, g, ns, user, blocked=False, former=False):
     """The objects of a `generator.Apply(object.metadata.name, variables.X)` entry, by evaluating the variable X (a CEL literal)."""
     m = re.fullmatch(r"generator\.Apply\(object\.metadata\.name, variables\.(\w+)\)", g["expression"].strip())
     assert m, f"unsupported generate expression {g['expression']!r}"
     v = {x["name"]: x["expression"] for x in policy["spec"]["variables"]}
     path = _cel_value(v["path"], ns, user) if "path" in v else None
-    objs = _cel_value(v[m.group(1)], ns, user, path, blocked)
+    objs = _cel_value(v[m.group(1)], ns, user, path, blocked, former)
     assert isinstance(objs, list) and all(isinstance(o, dict) for o in objs), "the variable is a list of objects"
     return objs
 
 
-def policy_objects(policy, ns, user, blocked=False):
+def policy_objects(policy, ns, user, blocked=False, former=False):
     """What one GeneratingPolicy generates for tenant namespace ns administered by user, expanded offline from the policy's own text:
     its generate entries, a template as Kyverno renders it and `generator.Apply(object.metadata.name, variables.X)` by evaluating the
     variable X (a CEL literal)."""
@@ -269,7 +277,47 @@ def policy_objects(policy, ns, user, blocked=False):
     if "template" in g[0]:
         return template_objects(policy, ns, user, blocked)
     assert len(g) == 1, "one generate entry"
-    return _expression_objects(policy, g[0], ns, user, blocked)
+    return _expression_objects(policy, g[0], ns, user, blocked, former)
+
+
+ACCESS_POLICY = {"showback-tenant-page": "showback-tenant-page-access", "showback-tenant-costs-page": "showback-tenant-costs-access",
+                 "showback-tenant-budgets-page": "showback-tenant-budgets-access"}
+
+
+def access_reads_now(p):
+    """A policy that gives a tenant access takes everything from the namespace read at that moment (variables.now), nothing but the name and the uid
+    from the copy it was called with. It looks at every namespace: a selector on the label would never show it one that has lost it."""
+    v = {x["name"]: x["expression"] for x in p["spec"]["variables"]}
+    old = set(re.findall(r"\bobject\.[A-Za-z_.?]+", " ".join(v.values()) + " ".join(c["expression"] for c in p["spec"].get("matchConditions", []))))
+    return v["now"] == 'dyn(resource.Get("v1", "namespaces", "", object.metadata.name))' and old == {"object.metadata.name", "object.metadata.uid"} \
+        and v["access"].startswith("variables.isTenant ? (variables.blocked ? [") and "]) : (variables.leftover ? [" in v["access"] and v["access"].rstrip().endswith("] : [])") \
+        and all(k in v["isTenant"] for k in ("variables.stands", '"krateo.io/tenant"', '"krateo.io/tenant-user"')) and "deletionTimestamp" in v["stands"] \
+        and "objectSelector" not in p["spec"]["matchConstraints"] and "namespaceSelector" not in p["spec"]["matchConstraints"]
+
+
+def emptied(objs):
+    """The same objects with no rules in their Roles and without the RoleBindings: what a namespace with identity.krateo.io/access=none must get."""
+    return [{**d, "rules": []} if d["kind"] == "Role" else d for d in objs if d["kind"] != "RoleBinding"]
+
+
+def page_objects(docs, page, ns, user, blocked=False):
+    """Everything one tenant page consists of in namespace ns: what its policy makes (widgets, RESTActions; synchronize off) and then what its access
+    policy makes (the Role and the RoleBinding of the user; synchronize on). Refuses a page whose two parts are not separated that way."""
+    def pol(name):
+        return next(d for d in docs if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
+    w, a = pol(page), pol(ACCESS_POLICY[page])
+    sync = lambda p: p["spec"]["evaluation"]["synchronize"]["enabled"]
+    assert sync(w) is False and sync(a) is True, f"{page}: the widgets are not synchronized, the access is"
+    parts = policy_objects(w, ns, user, blocked), policy_objects(a, ns, user, blocked)
+    assert not [d for d in parts[0] if d["kind"] in ("Role", "RoleBinding")], f"{page}: the page's policy makes no Role and no RoleBinding"
+    assert all(d["kind"] in ("Role", "RoleBinding") for d in parts[1]), f"{page}: the access policy makes nothing else"
+    same = lambda p: [p["spec"]["matchConstraints"], [c for c in p["spec"].get("matchConditions", []) if c["name"] != "has-tenant"], p["spec"]["evaluation"]["generateExisting"]]
+    # the one difference allowed: the page's policy is for namespaces that carry the tenant label now, the access policy looks at every namespace, because
+    # one that has lost the label must lose its access (showback.accessVariables)
+    only_page = {"objectSelector": {"matchLabels": {"krateo.io/tenant": "true"}}}
+    assert not set(only_page) & set(same(a)[0]), f"{page}: the access policy looks at every namespace"
+    assert same(w) == [{**same(a)[0], **only_page}, *same(a)[1:]], f"{page}: apart from the selector on the tenant label both policies select the same namespaces"
+    return parts[0] + parts[1]
 
 
 def presets(widgets):

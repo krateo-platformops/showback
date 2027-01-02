@@ -35,8 +35,7 @@ finally:
     shutil.rmtree(tmp)
 generated = []
 for name in ("showback-tenant-page", "showback-tenant-costs-page"):
-    pol = next(d for d in docs if d["kind"] == "GeneratingPolicy" and d["metadata"]["name"] == name)
-    generated += L.policy_objects(pol, "acme", "acme")
+    generated += L.page_objects(docs, name, "acme", "acme")
 widgets = [d for d in docs + generated if d["apiVersion"].startswith(L.GROUP)]
 check(len(widgets) == 18 + 26 + 18 + 15 + 46, f"the pages: 18 + 26 + 18 (the Costs tab) widgets in the showback namespace, 15 + 46 in a tenant namespace ({len(widgets)})")
 

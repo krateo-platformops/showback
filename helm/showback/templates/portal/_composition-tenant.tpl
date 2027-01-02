@@ -188,7 +188,7 @@ spec:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: showback-costs-reader
+  name: showback-costs-access
   namespace: {{ $ns }}
   labels:
     {{- include "showback.labels" $root | nindent 4 }}
@@ -260,14 +260,14 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: showback-costs-reader
+  name: showback-costs-access
   namespace: {{ $ns }}
   labels:
     {{- include "showback.labels" $root | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: showback-costs-reader
+  name: showback-costs-access
 subjects:
   - apiGroup: rbac.authorization.k8s.io
     kind: User

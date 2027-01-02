@@ -26,19 +26,19 @@ showback-tenant-charges:
 showback-tenant-costs:
   roleBindings: []
   roles: []
-showback-tenant-costs-page:
+showback-tenant-costs-access:
   roleBindings:
-  - name: showback-costs-reader
+  - name: showback-costs-access
     roleRef:
       apiGroup: rbac.authorization.k8s.io
       kind: Role
-      name: showback-costs-reader
+      name: showback-costs-access
     subjects:
     - apiGroup: rbac.authorization.k8s.io
       kind: User
       name: USER
   roles:
-  - name: showback-costs-reader
+  - name: showback-costs-access
     rules:
     - apiGroups:
       - templates.krateo.io
@@ -201,19 +201,25 @@ showback-tenant-costs-page:
       - tags
       verbs:
       - get
+showback-tenant-costs-page:
+  roleBindings: []
+  roles: []
 showback-tenant-page:
+  roleBindings: []
+  roles: []
+showback-tenant-page-access:
   roleBindings:
-  - name: showback-page-reader
+  - name: showback-page-access
     roleRef:
       apiGroup: rbac.authorization.k8s.io
       kind: Role
-      name: showback-page-reader
+      name: showback-page-access
     subjects:
     - apiGroup: rbac.authorization.k8s.io
       kind: User
       name: USER
   roles:
-  - name: showback-page-reader
+  - name: showback-page-access
     rules:
     - apiGroups:
       - templates.krateo.io
