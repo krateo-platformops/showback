@@ -13,7 +13,7 @@ import (
 
 // GET /v1/coverage?tenant=&from=&to=: how much of a period the compute feed actually measured. The compute feed samples fixed windows (the
 // price window); a window that was never measured leaves no row and no zero, so the costs of that time are simply missing. This read counts
-// them, so a page can say "usage was not measured for N minutes of this period; the costs shown are that much too low". It names COMPUTE
+// them, so a page can say "usage was not measured for N minutes of this period; the costs shown can be too low". It names COMPUTE
 // usage only: the external ledger is event based and the llm feed is per call, neither has windows to miss. Nothing is estimated or filled
 // in and no cost changes.
 //

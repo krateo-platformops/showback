@@ -161,8 +161,8 @@
   "params": []
  },
  "app.showback.costs.not-measured": {
-  "en": "Compute usage wasn’t measured for {n, plural, one {# minute} other {# minutes}} of this period, so the costs shown are too low.",
-  "it": "Per {n, plural, one {# minuto} other {# minuti}} di questo periodo l’uso di calcolo non è stato misurato; i costi mostrati sono quindi troppo bassi.",
+  "en": "Compute usage wasn’t measured for {n, plural, one {# minute} other {# minutes}} of this period, so the costs shown can be too low.",
+  "it": "Per {n, plural, one {# minuto} other {# minuti}} di questo periodo l’uso di calcolo non è stato misurato; i costi mostrati possono quindi essere troppo bassi.",
   "where": "Tenant Costs page and admin Costs tab: one line under the period filters, shown only when part of the period was not measured (up to 120 minutes)",
   "params": [
    {
@@ -172,8 +172,8 @@
   ]
  },
  "app.showback.costs.not-measured-long": {
-  "en": "Compute usage wasn’t measured for {h} h {m} min of this period, so the costs shown are too low.",
-  "it": "Per {h} h {m} min di questo periodo l’uso di calcolo non è stato misurato; i costi mostrati sono quindi troppo bassi.",
+  "en": "Compute usage wasn’t measured for {h} h {m} min of this period, so the costs shown can be too low.",
+  "it": "Per {h} h {m} min di questo periodo l’uso di calcolo non è stato misurato; i costi mostrati possono quindi essere troppo bassi.",
   "where": "Same line when the unmeasured time is more than 120 minutes: hours and minutes",
   "params": [
    {

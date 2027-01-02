@@ -48,14 +48,14 @@ spec:
     name: {{ .api }}
     namespace: {{ .ns }}
   widgetData:
-    text: Compute usage wasn’t measured for part of this period, so the costs shown are too low.
+    text: Compute usage wasn’t measured for part of this period, so the costs shown can be too low.
     textKey: app.showback.costs.not-measured
     type: warning
   widgetDataTemplate:
     # n minutes up to two hours, then hours and minutes; the English text is the fallback of every key
     - forPath: text
       expression: >-
-        ${ (((.coverage.missingSeconds // 0) / 60) | round) as $n | if $n > 120 then "Compute usage wasn’t measured for " + (($n / 60 | floor) | tostring) + " h " + (($n % 60) | tostring) + " min of this period, so the costs shown are too low." else "Compute usage wasn’t measured for " + ($n | tostring) + (if $n == 1 then " minute" else " minutes" end) + " of this period, so the costs shown are too low." end }
+        ${ (((.coverage.missingSeconds // 0) / 60) | round) as $n | if $n > 120 then "Compute usage wasn’t measured for " + (($n / 60 | floor) | tostring) + " h " + (($n % 60) | tostring) + " min of this period, so the costs shown can be too low." else "Compute usage wasn’t measured for " + ($n | tostring) + (if $n == 1 then " minute" else " minutes" end) + " of this period, so the costs shown can be too low." end }
     - forPath: textKey
       expression: '${ (((.coverage.missingSeconds // 0) / 60) | round) as $n | if $n > 120 then "app.showback.costs.not-measured-long" else "app.showback.costs.not-measured" end }'
     - forPath: textParams

@@ -382,7 +382,7 @@ for miss, res, want in ((0, 0, []), (600, 0, ["coverage"]), (0, 1200, ["coverage
         check(lines(c) == exp and len(lines(c)) <= 2, f"coverage: gap {miss} s, reserved {res} s, unknown start '{before}': {lines(c)}")
     c = cvg({"coverage": {"missingSeconds": miss, "useNotMeasuredSeconds": res}})
     if miss:
-        check("too low" in text("sbc-coverage", c) and "reserve" not in text("sbc-coverage", c), "coverage: the gap line says too low and nothing about reserved")
+        check("can be too low" in text("sbc-coverage", c) and "reserve" not in text("sbc-coverage", c), "coverage: the gap line says can be too low and nothing about reserved")
     if res:
         u = L.resolve(by(widgets, "sbc-coverage-use"), c)[0]
         check(u["text"] == use(20) and u["textKey"] == "app.showback.costs.use-not-measured" and u["textParams"] == {"n": 20} and "too low" not in u["text"], f"coverage: the reserved line ({u['text']})")
