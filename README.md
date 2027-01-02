@@ -860,7 +860,8 @@ Optional, with Kyverno (`policies.kyverno.io/v1` `ValidatingPolicy`, `MutatingPo
   Role `showback-charges-reader` (get and list on `charges`) and a RoleBinding to the user of the label: a tenant reads the Charges of its own
   namespace only, never a ClusterRole. In a namespace with the label `identity.krateo.io/access=none` this Role and the Roles of the tenant pages
   have no rules and no RoleBinding, so the user reads nothing there; without the label both are back. A RoleBinding that somebody deletes in such a
-  namespace stays away. The same Roles stay without rules in a namespace that is no
+  namespace stays away. A binding made before the controller restarted can stay until it is deleted; it grants nothing.
+  The same Roles stay without rules in a namespace that is no
   longer a tenant's. The grants Kyverno's background controller needs ship with the chart (`rbac.aggregateToKyverno`).
 
 The service reads the resources with a dynamic client; with more than one replica the controllers run in each (idempotent writes).
